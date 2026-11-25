@@ -12,6 +12,7 @@ pub mod outbox;
 pub mod pool;
 pub mod provisioning_repository;
 pub mod repository_rows;
+pub mod responsibility_repository;
 pub mod workflow_instance_repository;
 
 /// Default database name used in development / CI.
