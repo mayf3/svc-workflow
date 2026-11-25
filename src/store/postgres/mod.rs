@@ -9,6 +9,7 @@ pub(crate) mod import_receipt_validation;
 pub mod legacy_import_repository;
 pub mod migrations;
 pub mod outbox;
+pub mod outbox_notify;
 pub mod pool;
 pub mod provisioning_repository;
 pub mod repository_rows;
