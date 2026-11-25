@@ -17,6 +17,9 @@
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
+/// 根预算单例键（transition 事务同款）
+pub const ROOT_BUDGET_ID: &str = "root:workflow-transition";
+
 /// 记录一条 FAILED_ISOLATED / 未完成义务的责任事实。
 ///
 /// 调用方（reconciliation/执行循环）在记录进入 FAILED_ISOLATED 或发现未完成

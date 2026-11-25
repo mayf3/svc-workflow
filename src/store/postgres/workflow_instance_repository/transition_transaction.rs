@@ -68,6 +68,34 @@ pub(crate) async fn execute_workflow_transition_atomically(
     let audit_id = Uuid::new_v4();
     let target_activation_id = Uuid::new_v4();
     // ---------------------------------------------------------------
+    // Step 0b (ZERO-OPS 2B-1, night G5): 根预算执行前原子预留——单条 UPDATE
+    // 内联守卫 consumed+reserved+delta<=capacity，同事务提交：后续任何失败
+    // 回滚时预留自动撤销（原子性由事务免费提供）；CHECK 约束纵深防御。
+    // 预算耗尽 → fail-closed 拒绝执行（根预算绝不超支）。
+    // ---------------------------------------------------------------
+    {
+        let reserved = sqlx::query_scalar::<_, i64>(
+            "UPDATE workflow_root_budget
+               SET reserved = reserved + 1, updated_at = now()
+             WHERE root_id = $1 AND consumed + reserved + 1 <= capacity
+             RETURNING reserved",
+        )
+        .bind(crate::store::postgres::responsibility_repository::ROOT_BUDGET_ID)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+        if reserved.is_none() {
+            tx.commit()
+                .await
+                .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+            return Err(ExecuteWorkflowTransitionError::StorageError(
+                "root budget exhausted — execution refused fail-closed (consumed+reserved=capacity)"
+                    .to_string(),
+            ));
+        }
+    }
+
+    // ---------------------------------------------------------------
     // Step 1: Insert command receipt (idempotency gate)
     // ---------------------------------------------------------------
     let receipt_owned = try_insert_transition_receipt(
@@ -731,6 +759,16 @@ pub(crate) async fn execute_workflow_transition_atomically(
     .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
 
     if target_node.node_type_enum() == NodeType::TERMINAL {
+        // G5: TERMINAL 成功 → 预留转消费（同事务；不超支由 CHECK 保证）
+        sqlx::query(
+            "UPDATE workflow_root_budget
+               SET consumed = consumed + 1, reserved = reserved - 1, updated_at = now()
+             WHERE root_id = $1 AND reserved >= 1",
+        )
+        .bind(crate::store::postgres::responsibility_repository::ROOT_BUDGET_ID)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
         super::super::outbox::queue_forum_event(
             &mut tx,
             instance_uuid,
@@ -757,6 +795,27 @@ pub(crate) async fn execute_workflow_transition_atomically(
         // workflow_events carries at most ONE event per command (0006) and the
         // 0022 governance requires per-stage assistance receipts — the
         // escalation helper mints its OWN compliant receipts inside this tx.
+        // G5（ZERO-OPS 2B-1）: OWNER_PENDING 诞生即 FAILED_ISOLATED 前身——
+        // 同事务落持久责任记录（恢复归属=Domain Owner、等待原因=RETURN 极限、
+        // 续接原操作键、责任租约 24h 到期自动转交）。
+        sqlx::query(
+            "INSERT INTO workflow_responsibility_records
+               (workflow_instance_id, node_visit_id, recovery_owner_role, wait_reason,
+                original_op_key, lease_expires_at)
+             VALUES ($1, $2, 'domain_owner', $3, $4, now() + interval '24 hours')",
+        )
+        .bind(instance_uuid)
+        .bind(new_node_visit_id)
+        .bind(format!(
+            "RETURN policy limit reached on {} (return {} of {})",
+            transition.transition_key,
+            prior_return_count + 1,
+            max_returns_per_edge,
+        ))
+        .bind(format!("transition_committed:{}", event_id))
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
         let escalation = crate::store::postgres::workflow_instance_repository::execution_escalation::open_owner_pending_visit_tx(
             &mut tx,
             instance_uuid,
