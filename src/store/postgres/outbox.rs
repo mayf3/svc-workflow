@@ -134,7 +134,7 @@ pub(crate) async fn queue_forum_binding(
 
 /// One due outbox row (reconciler read model).
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct OutboxRow {
+pub struct OutboxRow {
     pub outbox_id: Uuid,
     pub workflow_instance_id: Uuid,
     pub outbox_kind: String,

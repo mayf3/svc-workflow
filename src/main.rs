@@ -62,6 +62,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "forum sync disabled (WORKFLOW_FORUM_SYNC_ENABLED unset) — outbox stays queued"
         );
     }
+    // ZERO-OPS 2B-2 (night G6, feat/zero-ops-2b-overnight): outbox NOTIFY 快速
+    // 路径——启动/重连严格顺序（LISTEN 专用会话 → 全量补扫 → 通知循环 +
+    // 周期兜底 sweep）。COMPLETED+Outbox 同事务已在执行路径内；此循环只加速
+    // 交付延迟，NOTIFY 丢失/队满由补扫兜底（事实永不丢失）。开关:
+    // WORKFLOW_OUTBOX_NOTIFY_ENABLED=true 显式启用（缺省关闭=保持既有轮询节奏）。
+    if std::env::var("WORKFLOW_OUTBOX_NOTIFY_ENABLED").as_deref() == Ok("true") {
+        let notify_pool = pool.clone();
+        let (_notify_shutdown_tx, notify_shutdown) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            let stats = svc_workflow::store::postgres::outbox_notify::run_notify_loop(
+                notify_pool,
+                svc_workflow::store::postgres::outbox_notify::OutboxNotifyConfig {
+                    channel: "workflow_outbox_events".to_string(),
+                    batch_limit: 100,
+                    sweep_interval_ms: 30_000,
+                },
+                |_row| async move { Ok::<(), String>(()) }, // 交付语义=轮询消费方接管；此处仅触发唤醒
+                notify_shutdown,
+            )
+            .await;
+            tracing::info!(?stats, "outbox notify loop terminated");
+        });
+        tracing::info!("outbox NOTIFY fast-path enabled (channel=workflow_outbox_events)");
+    } else {
+        tracing::info!("outbox NOTIFY fast-path disabled (WORKFLOW_OUTBOX_NOTIFY_ENABLED unset)");
+    }
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "svc-workflow HTTP server listening");
     axum::serve(listener, app)
