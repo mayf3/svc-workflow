@@ -46,9 +46,10 @@ GOAL = resolve the ACC-VAI-005 "active due intent" ambiguity with the smallest
 SUCCESS = a reviewable one-clause clarification such that
           (a) Wake on an active, current, version-matching DISPATCH_INTENT whose
               nextEligibleAt is still in the future is Applied;
-          (b) Wake on an active DISPATCH_INTENT whose nextEligibleAt is already
-              at or before the authoritative wake instant is a durable
-              ALREADY_DUE NoOp (receipt + attempt audit only);
+          (b) Wake on an active, current, version-matching DISPATCH_INTENT whose
+              nextEligibleAt is already at or before the authoritative wake
+              instant is a durable ALREADY_DUE NoOp (receipt + attempt audit
+              only);
           (c) every other accepted Wake obligation remains verbatim.
 ```
 
@@ -86,14 +87,16 @@ is clarified as follows, with no other change:
 4. `CTR-VAI-008`'s NoOp obligations are unchanged for case 2: HTTP 200 `{wakeApplied:false, reason:"ALREADY_DUE"}`, exactly one durable receipt and one attempt audit, no version increment, no Event, no eligibility fact; same principal + idempotency key + identical request replays the exact persisted outcome; a different request conflicts.
 5. Nothing else in `CTR-VAI-008` — authorization, `GLOBAL_SCHEDULER_READ` gate, 403 audit, deterministic-rejection persistence, receipt scope/hash, replay-before-fresh-state ordering, commit atomicity, or the other NoOp reasons (`INSTANCE_CLOSED`, `ACTIVATION_CLOSED`, `VISIT_NOT_CURRENT`, `VERSION_MISMATCH`) — is changed.
 6. `SVC_WORKFLOW_DISPATCH_INTENT_KEYSET_CONTINUATION_V1` is **not amended**: `CTR-DKC-004` guarantee 1 keeps its absolute wording for the current writer topology, and this Spec does not add, narrow, or accept any concurrent exception. The clarified ACC reading is what makes the two accepted texts jointly satisfiable.
-7. **Evaluation order is unchanged.** The `ALREADY_DUE` determination is reached only after all existing, unchanged checks have passed: receipt acquisition/replay classification, optional cause validation, actor (principal) validation, the instance lock and instance-state checks, activation resolution, the current-visit check, and the `expectedWorkflowStateVersion` check. It remains the last condition of the existing NoOp chain; an earlier failing check keeps its existing error or NoOp reason. This amendment does not reorder, merge, or change the precedence of any existing rejection or NoOp outcome.
+7. **Evaluation order is unchanged.** The `ALREADY_DUE` determination is reached only after all existing, unchanged checks have passed, in their existing order: receipt acquisition/replay classification; optional cause validation; actor (principal) validation; the instance `FOR UPDATE` including the Instance-existence check; activation resolution (including the `DISPATCH_INTENT` kind and `DispatchIntentNotFound`); and then the no-op chain's instance-state (`INSTANCE_CLOSED`), activation-closed (`ACTIVATION_CLOSED`), current-visit (`VISIT_NOT_CURRENT`), and `expectedWorkflowStateVersion` (`VERSION_MISMATCH`) checks. `ALREADY_DUE` follows those reasons; the residual NULL-eligibility branch continues to map to `ACTIVATION_CLOSED`. An earlier failing check keeps its existing error or NoOp reason; this amendment does not reorder, merge, or change the precedence of any existing rejection or NoOp outcome.
+
+The due-feed consumer implementation is external to this repository. `CTR-WDS-004` requires evidence about that consumer's deployed fence before a future writer is enabled, but it neither governs nor amends the external authority.
 
 The authoritative wake instant remains the database clock read already used by the command (`SELECT now()::timestamptz` in the Wake transaction). This amendment does not change that implementation; the choice of a future defer-time sampling scheme is deferred (§13).
 
 ## 4. Current State
 
 - `STATE-WDS-001` — PR #142 candidate `a22a0180ebf0775d42f9e54f09eed33a2de9ed25` on base `c50ab2ac98decceaa26138a282c34dd92ede0ddc` implements the ALREADY_DUE classification and durable NoOp exactly as clarified here: `src/store/postgres/workflow_instance_repository/wake_transaction.rs:451-501` (clock read, `current <= db_now` → `ALREADY_DUE`, audit + receipt + commit) and `:503-618` (applied effects). Observed by exact-byte source inspection, 2026-11-29. Basis: `OBS-WDS-001`.
-- `STATE-WDS-002` — The current production writer topology (base and candidate identical for this surface) can write `nextEligibleAt` only as (a) activation creation `NOW()` (`activation_facts.rs:33-63`) or (b) Wake's `db_now` (`wake_transaction.rs:451`, `:513`); the fact tables reject UPDATE/DELETE (`migrations/0023_visit_activation_v1.sql:152-162`); `SCHEDULER_DEFER` has no production writer. Consequence, **under the inspected topology, lawful initial data (`initial_next_eligible_at = activation_at = NOW()` at creation), and a normally functioning database clock**: no production path produces a not-yet-due intent, so the Wake Applied branch is unreachable and every Wake lands in a NoOp (`ALREADY_DUE` for an otherwise valid active intent). This is not a claim about arbitrary production database states: manual SQL, imported or restored historical rows carrying future timestamps, clock anomalies, and any future writer lie outside these inspected premises and are governed only by the future-writer admission gate (`CTR-WDS-004`). Observed by whole-repository source scan at the candidate head, 2026-11-29. Basis: `OBS-WDS-005`.
+- `STATE-WDS-002` — The current production writer topology (base and candidate identical for this surface) can write `nextEligibleAt` only as (a) activation creation `NOW()` (`activation_facts.rs:33-63`) or (b) Wake's `db_now` (`wake_transaction.rs:451`, `:513`); the fact tables reject UPDATE/DELETE (`migrations/0023_visit_activation_v1.sql:152-162`); `SCHEDULER_DEFER` has no production writer. Consequence, **under the inspected topology, lawful initial data (`initial_next_eligible_at = activation_at = NOW()` at creation), a normally functioning database clock, and the existing `VERSION_MISMATCH` guard on lawful API requests**: no production path produces a not-yet-due intent, so the Wake Applied branch is unreachable and every Wake lands in a NoOp (`ALREADY_DUE` for an otherwise valid active intent). The version guard is load-bearing for this bound: without it, a Wake transaction that started before an activation-creating transaction but acquired the instance lock after its commit could observe a later `activation_at` as not-yet-due; the server-generated visit and version coordinates make that interleaving outside lawful API input. This is not a claim about arbitrary production database states: manual SQL, imported or restored historical rows carrying future timestamps, clock anomalies, and any future writer lie outside these inspected premises and are governed only by the future-writer admission gate (`CTR-WDS-004`). Observed by whole-repository source scan at the candidate head, 2026-11-29. Basis: `OBS-WDS-005`.
 
 ## 5. Observations
 
@@ -149,16 +152,18 @@ The authoritative wake instant remains the database clock read already used by t
 
 ## 6. Claims and assumptions
 
-- `CLM-WDS-001` — Under the inspected writer topology, lawful initial data, and a normally functioning database clock (`OBS-WDS-005`), no production path can create a not-yet-due intent, so the Wake Applied branch is unreachable; both reproduced windows and the ACC/DKC textual tension are latent, and `CTR-DKC-004` guarantee 1 holds vacuously. Support: SUPPORTED by `OBS-WDS-003/004/005`. Uncertainty: the claim is bounded to those premises and coordinates; arbitrary database states (manual SQL, imported/restored future-dated rows, clock anomalies) and any future writer are outside it, and a topology change is exactly what §9's future obligation gates.
+- `CLM-WDS-001` — Under the inspected writer topology, lawful initial data, a normally functioning database clock, and the existing `VERSION_MISMATCH` guard (`OBS-WDS-005`), no production path can create a not-yet-due intent, so the Wake Applied branch is unreachable; both reproduced windows and the ACC/DKC textual tension are latent, and `CTR-DKC-004` guarantee 1 holds vacuously. Support: SUPPORTED by `OBS-WDS-003/004/005`. Uncertainty: the claim is bounded to those premises and coordinates; arbitrary database states (manual SQL, imported/restored future-dated rows, clock anomalies) and any future writer are outside it, and a topology change is exactly what §9's future obligation gates.
 - `CLM-WDS-002` — Reading ACC-VAI-005's "active due intent" as "active and not yet due" is the only reading jointly satisfiable with `CTR-DKC-004` guarantee 1 under the accepted writer set, and it matches the implemented and tested ALREADY_DUE behavior. Support: SUPPORTED by `OBS-WDS-001/002/003/004`.
 - `CLM-WDS-003` — The consumer fence dedupes repeated observations of the same visit regardless of `nextEligibleAt` regression, because its key is `nodeVisitId` with an identity-triple assertion; a key regression cannot mint a second attempt on the same ledger. Support: SUPPORTED by external code inspection (`OBS-WDS-005`), limited to the fence implementation and shared-ledger single-poller deployment; production enablement and multi-replica behavior remain UNKNOWN.
 - `CLM-WDS-004` — The two clock variants measured differ only in the classification instant; neither alone removes window 2, which is a visibility/commit-order property. Support: SUPPORTED by `OBS-WDS-004`.
 
 ## 7. Evidence relations
 
-- `EVD-WDS-001` — `OBS-WDS-001/002` support `CLM-WDS-002` and `CTR-WDS-001/002/003`. Coordinates: candidate `a22a0180...`, disposable PostgreSQL 16.16, 2026-11-27/28. Sufficiency: enough to accept the already-implemented NoOp semantics. Limitation: does not by itself prove production exercise of the Applied path.
-- `EVD-WDS-002` — `OBS-WDS-003/004` support `CLM-WDS-001/004` and the future-obligation scope in `CTR-WDS-004`. Coordinates: candidate `a22a0180...`, test-only overlays `e099fe4a...`/`7640ea7c...`, 2026-11-28/29. Sufficiency: enough to establish that the two interleavings are mechanically real and that the current writer topology cannot reach them. Limitation: feed response bodies are evidenced by harness stdout plus statement-log ordering; the future eligibility value is a labeled test fixture; window 1's `clock_timestamp()` comparison is a counterfactual, not an executed modified Wake.
-- `EVD-WDS-003` — `OBS-WDS-005` supports `CLM-WDS-001/003` and the admission gate wording in `CTR-WDS-004`. Coordinates: candidate head and external consumer HEAD above, 2026-11-29. Sufficiency: enough for the current-topology conclusion and for stating the fence's scope. Limitation: deployment topology, poller enablement, and exactly-once remain UNKNOWN and are listed as future verification conditions.
+Contract conformance for `CTR-WDS-001/002/003` is recorded in the committed final-head regression receipt (`docs/evidence/wake-final-20261129/final-head/`) and its evidence index, in the Conformance Record role; the Evidence relations here target the Claims and State assertions they support.
+
+- `EVD-WDS-001` — `OBS-WDS-001/002` support `CLM-WDS-002` and `STATE-WDS-001`. Coordinates: candidate `a22a0180...`, disposable PostgreSQL 16.16, 2026-11-27/28. Sufficiency: enough to accept the already-implemented NoOp semantics. Limitation: does not by itself prove production exercise of the Applied path.
+- `EVD-WDS-002` — `OBS-WDS-003/004` support `CLM-WDS-001/004`. Coordinates: candidate `a22a0180...`, test-only overlays `e099fe4a...`/`7640ea7c...`, 2026-11-28/29. Sufficiency: enough to establish that the two interleavings are mechanically real and that the current writer topology cannot reach them. Limitation: feed response bodies are evidenced by harness stdout plus statement-log ordering; the future eligibility value is a labeled test fixture; window 1's `clock_timestamp()` comparison is a counterfactual, not an executed modified Wake.
+- `EVD-WDS-003` — `OBS-WDS-005` supports `CLM-WDS-001/003`. Coordinates: candidate head and external consumer HEAD, 2026-11-29. Sufficiency: enough for the current-topology conclusion and for stating the fence's scope. Limitation: deployment topology, poller enablement, and exactly-once remain UNKNOWN and are listed as future verification conditions.
 
 ## 8. Decisions
 
@@ -170,28 +175,28 @@ The authoritative wake instant remains the database clock read already used by t
 
 ### CTR-WDS-001 — Wake Applied requires a not-yet-due intent
 
-A Wake command MUST be Applied only when the activation exists, is `DISPATCH_INTENT`, is active, is the Instance's current visit, matches `expectedWorkflowStateVersion`, and its current `nextEligibleAt` is strictly later than the authoritative wake instant used by the command. If the current `nextEligibleAt` is at or before that instant, the command MUST take the durable `ALREADY_DUE` NoOp path.
+The `ALREADY_DUE` determination MUST be evaluated only after the existing authorization, receipt-acquisition/replay, optional cause and actor validation, the instance lock and Instance-existence check, activation resolution, and the no-op chain's instance-state (`INSTANCE_CLOSED`), activation-closed (`ACTIVATION_CLOSED`), current-visit (`VISIT_NOT_CURRENT`), and `expectedWorkflowStateVersion` (`VERSION_MISMATCH`) checks, in their existing order. It follows those reasons; the residual NULL-eligibility branch continues to map to `ACTIVATION_CLOSED`. It MUST NOT change the precedence of any existing deterministic error or NoOp reason.
 
-The `ALREADY_DUE` determination MUST be evaluated only after the existing authorization, receipt-acquisition/replay, optional cause and actor validation, activation-resolution, instance-state, current-visit, and version checks have passed. It MUST remain the last condition of the existing NoOp chain and MUST NOT change the precedence of any existing deterministic error or NoOp reason.
+Subject to that order, a Wake command MUST be Applied only when the activation exists, is `DISPATCH_INTENT`, is active, is the Instance's current visit, matches `expectedWorkflowStateVersion`, and its current `nextEligibleAt` is strictly later than the authoritative wake instant used by the command. If the current `nextEligibleAt` is at or before that instant, the command MUST take the durable `ALREADY_DUE` NoOp path.
 
 ### CTR-WDS-002 — ALREADY_DUE effects are exactly the durable NoOp effects
 
-An `ALREADY_DUE` Wake MUST return HTTP 200 with `{wakeApplied:false, reason:"ALREADY_DUE"}` and MUST persist exactly one receipt and one attempt audit in one transaction. It MUST NOT increment `workflowStateVersion`, write a Workflow Event, or append an eligibility fact. Same principal + idempotency key + identical request MUST replay the exact persisted outcome; a different request MUST conflict. Deterministic rejections and the other NoOp reasons are unchanged.
+An `ALREADY_DUE` Wake MUST return HTTP 200 with `{wakeApplied:false, reason:"ALREADY_DUE"}` and MUST persist exactly one receipt and one attempt audit in one transaction on a fresh attempt. It MUST NOT increment `workflowStateVersion`, write a Workflow Event, or append an eligibility fact. Same principal + idempotency key + identical request MUST replay the exact persisted outcome without a new audit; a different request MUST conflict. Deterministic rejections and the other NoOp reasons are unchanged.
 
 ### CTR-WDS-003 — No other Wake obligation changes
 
 Receipt scope/hash binding, replay-before-fresh-state ordering, `GLOBAL_SCHEDULER_READ` authorization and 403 audit behavior, deterministic-rejection persistence and exact replay, transaction atomicity, and all other `CTR-VAI-008` obligations remain exactly as accepted. This amendment changes no wire shape, migration, or storage layout.
 
-### CTR-WDS-004 — Future writer admission obligation (operationalizes CTR-DKC-004's existing sentence)
+### CTR-WDS-004 — Future writer admission obligation (bounded obligation of this Spec)
 
-`CTR-DKC-004` already requires: "any future defer authority must preserve guarantee 1 and is out of scope here." Before any future production writer that can produce not-yet-due intents is enabled, all of the following MUST have executed evidence in that feature's authority record:
+This Spec records the admission verification it requires before any future production writer that can produce not-yet-due intents is enabled. It elaborates the preservation requirement already stated in `CTR-DKC-004` ("any future defer authority must preserve guarantee 1 and is out of scope here") into a bounded procedural gate; it does not amend that contract. Before any such writer is enabled, all of the following MUST have executed evidence in that feature's authority record:
 
 1. lock-wait-across-due window re-verified against the new writer;
 2. post-lock-to-commit MVCC window re-verified;
 3. stability of an already-returned eligibility key re-verified;
 4. eligibility-event ordering and time-field semantics defined and tested (`new_next_eligible_at`, `created_at`, Event `created_at`, Instance `updated_at`, receipt timestamps);
 5. scheduler cursorless-sweep re-discovery re-verified;
-6. the consumer's persistent per-`nodeVisitId` fence re-verified (concurrent due rows, restart, regression re-delivery);
+6. the deployed due-feed consumer's persistent per-`nodeVisitId` fence re-verified (concurrent due rows, restart, regression re-delivery); the consumer implementation is external and is not re-governed here;
 7. production poller enablement recorded;
 8. single-replica or shared-ledger deployment premise recorded;
 9. crash recovery and the UNKNOWN boundary re-verified.
@@ -205,8 +210,8 @@ Failure of any item forbids enabling the writer. This contract adds no defer imp
 - Contracts: `CTR-WDS-001`, `CTR-WDS-002`, `CTR-WDS-003`
 - Method: existing Wake codec + `28_visit_activation_v1` PostgreSQL regressions against a disposable owned cluster, plus the old-implementation negative control; replay/ALREADY_DUE cases included; Applied positive case uses the labeled future-eligibility fixture
 - Environment: disposable loopback PostgreSQL 16.16, Rust 1.98.1
-- Required evidence: executed receipts and logs bound to the exact source head (committed under `docs/evidence/wake-formal-20261127/`; experiment records in the referred report)
-- Expected result: Applied only for not-yet-due; `ALREADY_DUE` 200/`wakeApplied:false` with zero version/Event/fact deltas; same-key replay byte-identical; rejections persisted and replayed exactly; existing error/NoOp precedence unchanged, with `ALREADY_DUE` remaining the last condition of the NoOp chain
+- Required evidence: executed receipts and logs bound to the exact source head, committed under `docs/evidence/wake-formal-20261127/` (historical execution) and `docs/evidence/wake-final-20261129/` (exact-head rerun, 403 probe, window experiments, final-head run); the evidence index records each run's environment, time, and coordinates
+- Expected result: Applied only for not-yet-due; `ALREADY_DUE` 200/`wakeApplied:false` with zero version/Event/fact deltas; same-key replay byte-identical; rejections persisted and replayed exactly; existing error/NoOp precedence unchanged, with `ALREADY_DUE` following the other NoOp reasons and the residual NULL-eligibility branch still mapping to `ACTIVATION_CLOSED`
 - Failure condition: any already-due Wake producing a fact/Event/version; any replay misclassifying NoOp as Applied; any deterministic rejection returning without a committed receipt/audit
 
 ### ACC-WDS-002 — Future writer admission (CTR-WDS-004)
@@ -234,5 +239,14 @@ Failure of any item forbids enabling the writer. This contract adds no defer imp
 
 ## 13. Open questions
 
-- Decision 3 is deferred: the future `SCHEDULER_DEFER` authority must decide the authoritative instant (transaction start vs post-lock wall clock), whether `new_next_eligible_at`, eligibility `created_at`, Workflow Event `created_at`, and Instance `updated_at` share one effective instant or carry distinct definitions, and whether coordination (commit-boundary re-check or another mechanism) is required. Until then, `CTR-WDS-004` gates any such writer.
+Acceptance readiness (per `SPEC_FORMAT_V0` §13):
+
+```text
+OPEN_OWNER_DECISIONS = NONE
+NORMATIVE_TBD = NONE
+UNRESOLVED_AUTHORITY_CONFLICT = NONE
+PARTIAL_SUPERSESSION = NONE
+```
+
+- Decision 3 is deferred: the future `SCHEDULER_DEFER` authority must decide the authoritative instant (transaction start vs post-lock wall clock), whether `new_next_eligible_at`, eligibility `created_at`, Workflow Event `created_at`, and Instance `updated_at` share one effective instant or carry distinct definitions, and whether coordination (commit-boundary re-check or another mechanism) is required. Until then, `CTR-WDS-004` gates any such writer. This deferral is a non-normative follow-up; it does not change this Spec's Decisions or Contracts.
 - The reproduced window-2 residual under a future writer is not claimed closed by this Spec; it remains an admission condition, not an accepted exception.
