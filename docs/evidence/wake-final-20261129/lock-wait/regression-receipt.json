@@ -1,0 +1,48 @@
+{
+  "status": "PASS_LOCAL_PG_REGRESSIONS",
+  "suite": "wake",
+  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/candidate-tree",
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "e062ad22cdd8f33756f47e9ada576ee3cfe718546c1b14c2eed5d38f3e2bc166",
+  "runner_sha256": "19b47d05bc3445916384f437c9b34bb7f32f56f6157231949a614d0d30b6bc6b",
+  "commands": [
+    {
+      "name": "wake-lock",
+      "arguments": [
+        "test",
+        "--offline",
+        "--locked",
+        "--test",
+        "28_visit_activation_v1",
+        "lock_wait_probe",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "test_counts": [
+        {
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "elapsed_seconds": 104.398
+    }
+  ],
+  "boundaries": [
+    "disposable local PostgreSQL, no production access",
+    "Rust/SQL regression evidence, not a proof of PostgreSQL or live-task acceptance",
+    "deferred constraint rejection is a known rollback, not lost commit acknowledgement"
+  ],
+  "test_overlay_sha256": "e099fe4ae4450ff94470bdfc058b8d4d2a0559d8ef6cc9ca68189ae929954553",
+  "comparison_clock": "same PG server wall clock, A commit bracket + B PID statement log",
+  "postgres_version": "postgres (PostgreSQL) 16.16 (Homebrew)",
+  "cargo_version": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "package_artifacts_cleaned": true,
+  "cluster_ownership_verified_before_writes": true,
+  "database_identity": "formal_tests|postgres|127.0.0.1|54683",
+  "owned_postgres_stopped": true,
+  "sources_unchanged": true
+}

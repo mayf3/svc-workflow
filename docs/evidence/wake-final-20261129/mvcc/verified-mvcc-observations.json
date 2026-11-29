@@ -1,0 +1,710 @@
+{
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "157a252ccc97478df2120f1f909ca5a916b55b92aad1b190edcfda23221eb44d",
+  "input_count": 471,
+  "git_blob_matches": 469,
+  "test_only_overlay": {
+    "tests/visit_activation_v1/mvcc_commit_probe.rs": {
+      "manifest": "cd4deb73fb6a2cffa66598033aa55dd8c59fc7c52439048cbf40f7e740efd984",
+      "git_head": null
+    },
+    "tests/visit_activation_v1/wake_receipts.rs": {
+      "manifest": "c411ffb8060b2a3491b9d437b56620a3f737936a54a5ce5a57ee1149e350005b",
+      "git_head": "8b85844ea802b4cd7741d095803ef39f326b9ac23fbe8325ebed7a4f006c463a"
+    }
+  },
+  "test_overlay_sha256": "7640ea7c1036cbc10fd23eeefef91100d829885131c6f79445b8432034ab5912",
+  "stored_receipt_sha256": "e5b921a0e7e951381b5a5e7803aecdac442bfbe869fc467c4cbfdf86b8b17307",
+  "native_stdout_sha256": "801d2c66c08cac61da7ab19dacad1ca9125a7f31fd9a75d0752cc0517a2c20ce",
+  "postgres_statement_log_sha256": "37d094ac97346fa8ce72906bd3c8e6eda2d8d0730faf81d7cb7ede9f3eed0b30",
+  "observations": [
+    {
+      "a_pid": 71427,
+      "actual_due_after_commit": {
+        "createdAt": "2026-11-28T22:49:44.450696Z",
+        "dispatchIntentId": "1f59388d-d1a0-4428-bdf7-ab960b66afd2",
+        "nextEligibleAt": "2026-11-28T22:49:46.072219Z",
+        "nodeVisitId": "d2b1d72e-c43b-4b67-9cca-1d4fca96b0d9",
+        "ownerPrincipalId": "a9c80b6f-b32d-4597-9583-74d4c7987c7f",
+        "updatedAt": "2026-11-28T22:49:46.072219Z",
+        "workflowInstanceId": "e25118d0-07c9-436c-9597-987123b124b8"
+      },
+      "actual_due_while_uncommitted": null,
+      "actual_reader_pid": 71431,
+      "after_wake_response": "2026-11-28T22:49:46.095670Z",
+      "application_clock_sample": "2026-11-28T22:49:46.072219Z",
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "b_pid": 71430,
+      "b_tx_start": "2026-11-28T22:49:46.072219Z",
+      "barrier_release_bracket": [
+        "2026-11-28T22:49:46.091515Z",
+        "2026-11-28T22:49:46.091780Z"
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "case": "commit-before-t",
+      "command_id": "997fbfe1-9420-4044-bb13-ac949e9f513b",
+      "diagnostic_lock": 4297210548035668782,
+      "eligibility_boundary_t": "2026-11-28T23:49:46.065929Z",
+      "eligibility_created_at": "2026-11-28T22:49:46.072219Z",
+      "event": {
+        "activation_id": "1f59388d-d1a0-4428-bdf7-ab960b66afd2",
+        "cause_class": "WAKE",
+        "new_next_eligible_at": "2026-11-28T22:49:46.072219+00:00",
+        "node_visit_id": "d2b1d72e-c43b-4b67-9cca-1d4fca96b0d9",
+        "previous_next_eligible_at": "2026-11-28T23:49:46.065929+00:00"
+      },
+      "event_created_at": "2026-11-28T22:49:46.072219Z",
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T22:49:46.072219+00:00",
+        "nodeVisitId": "d2b1d72e-c43b-4b67-9cca-1d4fca96b0d9",
+        "wakeApplied": true,
+        "workflowInstanceId": "e25118d0-07c9-436c-9597-987123b124b8",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "insert_blocking_pids": [
+        71427
+      ],
+      "insert_parked_observed_at": "2026-11-28T22:49:46.084980Z",
+      "insert_query": "\n        INSERT INTO workflow_dispatch_eligibility_events\n            (eligibility_event_id, activation_id,\n             previous_next_eligible_at, new_next_eligible_at,\n             cause_class, command_id)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ",
+      "insert_query_started_at": "2026-11-28T22:49:46.074585Z",
+      "other_writer_now_is_native": true,
+      "previously_returned_key_moved_backward": false,
+      "reader_search_path": "\"$user\", public",
+      "reader_start_bracket": [
+        "2026-11-28T22:49:46.088678Z",
+        "2026-11-28T22:49:46.089886Z"
+      ],
+      "receipt_completed_at": "2026-11-28T22:49:46.072219Z",
+      "receipt_created_at": "2026-11-28T22:49:46.072219Z",
+      "same_key_replay_unchanged": true,
+      "variant": "NativeNow",
+      "wait_event": "advisory",
+      "writer_receipt_rows_visible_during_wait": 0,
+      "writer_search_path": "pg_catalog, public",
+      "writer_still_parked_after_read": true,
+      "verified_postgres_witnesses": {
+        "actual_row_lock_completion": {
+          "line": 4333,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.073000+00:00",
+          "text": "2026-11-28 22:49:46.073 UTC [71430] 819 LOG:  duration: 0.004 ms  execute sqlx_s_6: SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at"
+        },
+        "actual_application_clock_query": {
+          "line": 4393,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.074000+00:00",
+          "text": "2026-11-28 22:49:46.074 UTC [71430] 819 LOG:  duration: 0.001 ms  execute sqlx_s_8: SELECT now()::timestamptz"
+        },
+        "writer_only_substituted_clock_actual_sample": [],
+        "actual_after_insert_barrier_entered": {
+          "line": 4409,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.075000+00:00",
+          "text": "2026-11-28 22:49:46.075 UTC [71430] 819 LOG:  WAKE_MVCC_PARK backend=71430 command=997fbfe1-9420-4044-bb13-ac949e9f513b previous=2026-11-28 23:49:46.065929+00 sample=2026-11-28 22:49:46.072219+00 created=2026-11-28 22:49:46.072219+00 wall=2026-11-28 22:49:46.075468+00"
+        },
+        "separate_actual_due_reader_repeatable_read": [
+          {
+            "line": 4441,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.085000+00:00",
+            "text": "2026-11-28 22:49:46.085 UTC [71431] 0 LOG:  duration: 0.005 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 4611,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.089000+00:00",
+            "text": "2026-11-28 22:49:46.089 UTC [71431] 0 LOG:  duration: 0.004 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 4883,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.097000+00:00",
+            "text": "2026-11-28 22:49:46.097 UTC [71431] 0 LOG:  duration: 0.005 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          }
+        ],
+        "separate_actual_due_reader_select": [
+          {
+            "line": 4556,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.088000+00:00",
+            "text": "2026-11-28 22:49:46.088 UTC [71431] 0 LOG:  duration: 0.031 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 4673,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.089000+00:00",
+            "text": "2026-11-28 22:49:46.089 UTC [71431] 0 LOG:  duration: 0.013 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 4945,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.098000+00:00",
+            "text": "2026-11-28 22:49:46.098 UTC [71431] 0 LOG:  duration: 0.042 ms  execute sqlx_s_4: "
+          }
+        ],
+        "separate_actual_due_reader_commits": [
+          {
+            "line": 4605,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.088000+00:00",
+            "text": "2026-11-28 22:49:46.088 UTC [71431] 0 LOG:  duration: 0.011 ms  statement: COMMIT"
+          },
+          {
+            "line": 4722,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.089000+00:00",
+            "text": "2026-11-28 22:49:46.089 UTC [71431] 0 LOG:  duration: 0.007 ms  statement: COMMIT"
+          },
+          {
+            "line": 4994,
+            "wall_millisecond_utc": "2026-11-28T22:49:46.098000+00:00",
+            "text": "2026-11-28 22:49:46.098 UTC [71431] 0 LOG:  duration: 0.006 ms  statement: COMMIT"
+          }
+        ],
+        "actual_after_insert_barrier_released": {
+          "line": 4760,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.091000+00:00",
+          "text": "2026-11-28 22:49:46.091 UTC [71430] 819 LOG:  WAKE_MVCC_RESUME backend=71430 command=997fbfe1-9420-4044-bb13-ac949e9f513b wall=2026-11-28 22:49:46.091639+00"
+        },
+        "actual_first_writer_commit": {
+          "line": 4838,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.095000+00:00",
+          "text": "2026-11-28 22:49:46.095 UTC [71430] 0 LOG:  duration: 1.103 ms  statement: COMMIT"
+        },
+        "actual_same_key_replay_transaction_commit": {
+          "line": 5042,
+          "wall_millisecond_utc": "2026-11-28T22:49:46.099000+00:00",
+          "text": "2026-11-28 22:49:46.099 UTC [71430] 0 LOG:  duration: 0.004 ms  statement: COMMIT"
+        }
+      }
+    },
+    {
+      "a_pid": 71472,
+      "actual_due_after_commit": {
+        "createdAt": "2026-11-28T22:49:46.123106Z",
+        "dispatchIntentId": "50ab1de2-e4ed-4ee3-bea9-230b0373b428",
+        "nextEligibleAt": "2026-11-28T22:49:48.611529Z",
+        "nodeVisitId": "32db2f91-07b7-4197-a2d0-da997776864c",
+        "ownerPrincipalId": "5d2ea424-3ba4-430b-abe6-80e42b38c453",
+        "updatedAt": "2026-11-28T22:49:48.611529Z",
+        "workflowInstanceId": "1236654d-cbb8-4dde-9bb9-44998080998d"
+      },
+      "actual_due_while_uncommitted": {
+        "createdAt": "2026-11-28T22:49:46.123106Z",
+        "dispatchIntentId": "50ab1de2-e4ed-4ee3-bea9-230b0373b428",
+        "nextEligibleAt": "2026-11-28T22:49:52.606040Z",
+        "nodeVisitId": "32db2f91-07b7-4197-a2d0-da997776864c",
+        "ownerPrincipalId": "5d2ea424-3ba4-430b-abe6-80e42b38c453",
+        "updatedAt": "2026-11-28T22:49:48.605746Z",
+        "workflowInstanceId": "1236654d-cbb8-4dde-9bb9-44998080998d"
+      },
+      "actual_reader_pid": 71475,
+      "after_wake_response": "2026-11-28T22:49:52.692884Z",
+      "application_clock_sample": "2026-11-28T22:49:48.611529Z",
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "b_pid": 71474,
+      "b_tx_start": "2026-11-28T22:49:48.611529Z",
+      "barrier_release_bracket": [
+        "2026-11-28T22:49:52.687733Z",
+        "2026-11-28T22:49:52.688052Z"
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "case": "cross-before-commit",
+      "command_id": "7b210282-a244-4c34-af8e-8c7b88e3bb2c",
+      "diagnostic_lock": 8001059530032956252,
+      "eligibility_boundary_t": "2026-11-28T22:49:52.606040Z",
+      "eligibility_created_at": "2026-11-28T22:49:48.611529Z",
+      "event": {
+        "activation_id": "50ab1de2-e4ed-4ee3-bea9-230b0373b428",
+        "cause_class": "WAKE",
+        "new_next_eligible_at": "2026-11-28T22:49:48.611529+00:00",
+        "node_visit_id": "32db2f91-07b7-4197-a2d0-da997776864c",
+        "previous_next_eligible_at": "2026-11-28T22:49:52.606040+00:00"
+      },
+      "event_created_at": "2026-11-28T22:49:48.611529Z",
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T22:49:48.611529+00:00",
+        "nodeVisitId": "32db2f91-07b7-4197-a2d0-da997776864c",
+        "wakeApplied": true,
+        "workflowInstanceId": "1236654d-cbb8-4dde-9bb9-44998080998d",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "insert_blocking_pids": [
+        71472
+      ],
+      "insert_parked_observed_at": "2026-11-28T22:49:48.625028Z",
+      "insert_query": "\n        INSERT INTO workflow_dispatch_eligibility_events\n            (eligibility_event_id, activation_id,\n             previous_next_eligible_at, new_next_eligible_at,\n             cause_class, command_id)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ",
+      "insert_query_started_at": "2026-11-28T22:49:48.613917Z",
+      "other_writer_now_is_native": true,
+      "previously_returned_key_moved_backward": true,
+      "reader_search_path": "\"$user\", public",
+      "reader_start_bracket": [
+        "2026-11-28T22:49:52.683330Z",
+        "2026-11-28T22:49:52.686108Z"
+      ],
+      "receipt_completed_at": "2026-11-28T22:49:48.611529Z",
+      "receipt_created_at": "2026-11-28T22:49:48.611529Z",
+      "same_key_replay_unchanged": true,
+      "variant": "NativeNow",
+      "wait_event": "advisory",
+      "writer_receipt_rows_visible_during_wait": 0,
+      "writer_search_path": "pg_catalog, public",
+      "writer_still_parked_after_read": true,
+      "verified_postgres_witnesses": {
+        "actual_row_lock_completion": {
+          "line": 5725,
+          "wall_millisecond_utc": "2026-11-28T22:49:48.612000+00:00",
+          "text": "2026-11-28 22:49:48.612 UTC [71474] 843 LOG:  duration: 0.006 ms  execute sqlx_s_6: SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at"
+        },
+        "actual_application_clock_query": {
+          "line": 5785,
+          "wall_millisecond_utc": "2026-11-28T22:49:48.613000+00:00",
+          "text": "2026-11-28 22:49:48.613 UTC [71474] 843 LOG:  duration: 0.001 ms  execute sqlx_s_8: SELECT now()::timestamptz"
+        },
+        "writer_only_substituted_clock_actual_sample": [],
+        "actual_after_insert_barrier_entered": {
+          "line": 5801,
+          "wall_millisecond_utc": "2026-11-28T22:49:48.614000+00:00",
+          "text": "2026-11-28 22:49:48.614 UTC [71474] 843 LOG:  WAKE_MVCC_PARK backend=71474 command=7b210282-a244-4c34-af8e-8c7b88e3bb2c previous=2026-11-28 22:49:52.60604+00 sample=2026-11-28 22:49:48.611529+00 created=2026-11-28 22:49:48.611529+00 wall=2026-11-28 22:49:48.614664+00"
+        },
+        "separate_actual_due_reader_repeatable_read": [
+          {
+            "line": 5833,
+            "wall_millisecond_utc": "2026-11-28T22:49:48.625000+00:00",
+            "text": "2026-11-28 22:49:48.625 UTC [71475] 0 LOG:  duration: 0.005 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 6011,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.684000+00:00",
+            "text": "2026-11-28 22:49:52.684 UTC [71475] 0 LOG:  duration: 0.011 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 6283,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.695000+00:00",
+            "text": "2026-11-28 22:49:52.695 UTC [71475] 0 LOG:  duration: 0.005 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          }
+        ],
+        "separate_actual_due_reader_select": [
+          {
+            "line": 5948,
+            "wall_millisecond_utc": "2026-11-28T22:49:48.628000+00:00",
+            "text": "2026-11-28 22:49:48.628 UTC [71475] 0 LOG:  duration: 0.059 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 6073,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.685000+00:00",
+            "text": "2026-11-28 22:49:52.685 UTC [71475] 0 LOG:  duration: 0.077 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 6345,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.696000+00:00",
+            "text": "2026-11-28 22:49:52.696 UTC [71475] 0 LOG:  duration: 0.026 ms  execute sqlx_s_4: "
+          }
+        ],
+        "separate_actual_due_reader_commits": [
+          {
+            "line": 5997,
+            "wall_millisecond_utc": "2026-11-28T22:49:48.628000+00:00",
+            "text": "2026-11-28 22:49:48.628 UTC [71475] 0 LOG:  duration: 0.018 ms  statement: COMMIT"
+          },
+          {
+            "line": 6122,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.685000+00:00",
+            "text": "2026-11-28 22:49:52.685 UTC [71475] 0 LOG:  duration: 0.028 ms  statement: COMMIT"
+          },
+          {
+            "line": 6394,
+            "wall_millisecond_utc": "2026-11-28T22:49:52.696000+00:00",
+            "text": "2026-11-28 22:49:52.696 UTC [71475] 0 LOG:  duration: 0.009 ms  statement: COMMIT"
+          }
+        ],
+        "actual_after_insert_barrier_released": {
+          "line": 6154,
+          "wall_millisecond_utc": "2026-11-28T22:49:52.687000+00:00",
+          "text": "2026-11-28 22:49:52.687 UTC [71474] 843 LOG:  WAKE_MVCC_RESUME backend=71474 command=7b210282-a244-4c34-af8e-8c7b88e3bb2c wall=2026-11-28 22:49:52.687933+00"
+        },
+        "actual_first_writer_commit": {
+          "line": 6232,
+          "wall_millisecond_utc": "2026-11-28T22:49:52.692000+00:00",
+          "text": "2026-11-28 22:49:52.692 UTC [71474] 0 LOG:  duration: 1.270 ms  statement: COMMIT"
+        },
+        "actual_same_key_replay_transaction_commit": {
+          "line": 6442,
+          "wall_millisecond_utc": "2026-11-28T22:49:52.698000+00:00",
+          "text": "2026-11-28 22:49:52.698 UTC [71474] 0 LOG:  duration: 0.004 ms  statement: COMMIT"
+        }
+      }
+    },
+    {
+      "a_pid": 71686,
+      "actual_due_after_commit": {
+        "createdAt": "2026-11-28T22:49:52.721531Z",
+        "dispatchIntentId": "5a98947d-ce14-48d3-a2f4-db407efb733b",
+        "nextEligibleAt": "2026-11-28T22:49:56.144883Z",
+        "nodeVisitId": "7ce13454-09c7-423a-a614-ff6e925efaf0",
+        "ownerPrincipalId": "16274dba-1c3a-4170-a110-18ec93af32c7",
+        "updatedAt": "2026-11-28T22:49:56.139368Z",
+        "workflowInstanceId": "b186dfe5-4c80-498f-8d04-36480471006c"
+      },
+      "actual_due_while_uncommitted": null,
+      "actual_reader_pid": 71698,
+      "after_wake_response": "2026-11-28T22:49:56.170030Z",
+      "application_clock_sample": "2026-11-28T22:49:56.144883Z",
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "b_pid": 71697,
+      "b_tx_start": "2026-11-28T22:49:56.139368Z",
+      "barrier_release_bracket": [
+        "2026-11-28T22:49:56.162779Z",
+        "2026-11-28T22:49:56.163553Z"
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "case": "commit-before-t",
+      "command_id": "65355f1e-df1c-4603-9fb3-7cd6ba628bd7",
+      "diagnostic_lock": -1624490762732683176,
+      "eligibility_boundary_t": "2026-11-28T23:49:56.124265Z",
+      "eligibility_created_at": "2026-11-28T22:49:56.139368Z",
+      "event": {
+        "activation_id": "5a98947d-ce14-48d3-a2f4-db407efb733b",
+        "cause_class": "WAKE",
+        "new_next_eligible_at": "2026-11-28T22:49:56.144883+00:00",
+        "node_visit_id": "7ce13454-09c7-423a-a614-ff6e925efaf0",
+        "previous_next_eligible_at": "2026-11-28T23:49:56.124265+00:00"
+      },
+      "event_created_at": "2026-11-28T22:49:56.139368Z",
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T22:49:56.144883+00:00",
+        "nodeVisitId": "7ce13454-09c7-423a-a614-ff6e925efaf0",
+        "wakeApplied": true,
+        "workflowInstanceId": "b186dfe5-4c80-498f-8d04-36480471006c",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "insert_blocking_pids": [
+        71686
+      ],
+      "insert_parked_observed_at": "2026-11-28T22:49:56.149135Z",
+      "insert_query": "\n        INSERT INTO workflow_dispatch_eligibility_events\n            (eligibility_event_id, activation_id,\n             previous_next_eligible_at, new_next_eligible_at,\n             cause_class, command_id)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ",
+      "insert_query_started_at": "2026-11-28T22:49:56.145678Z",
+      "other_writer_now_is_native": true,
+      "previously_returned_key_moved_backward": false,
+      "reader_search_path": "\"$user\", public",
+      "reader_start_bracket": [
+        "2026-11-28T22:49:56.156903Z",
+        "2026-11-28T22:49:56.159469Z"
+      ],
+      "receipt_completed_at": "2026-11-28T22:49:56.139368Z",
+      "receipt_created_at": "2026-11-28T22:49:56.139368Z",
+      "same_key_replay_unchanged": true,
+      "variant": "SamplePostLockWall",
+      "wait_event": "advisory",
+      "writer_receipt_rows_visible_during_wait": 0,
+      "writer_search_path": "wake_mvcc_probe, pg_catalog, public",
+      "writer_still_parked_after_read": true,
+      "verified_postgres_witnesses": {
+        "actual_row_lock_completion": {
+          "line": 7125,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.142000+00:00",
+          "text": "2026-11-28 22:49:56.142 UTC [71697] 867 LOG:  duration: 0.014 ms  execute sqlx_s_6: SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at"
+        },
+        "actual_application_clock_query": {
+          "line": 7188,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.145000+00:00",
+          "text": "2026-11-28 22:49:56.145 UTC [71697] 867 LOG:  duration: 0.524 ms  execute sqlx_s_8: SELECT now()::timestamptz"
+        },
+        "writer_only_substituted_clock_actual_sample": [
+          {
+            "line": 7185,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.145000+00:00",
+            "text": "2026-11-28 22:49:56.145 UTC [71697] 867 LOG:  WAKE_MVCC_CLOCK backend=71697 transaction_start=2026-11-28 22:49:56.139368+00 sample=2026-11-28 22:49:56.144883+00 query=SELECT now()::timestamptz"
+          }
+        ],
+        "actual_after_insert_barrier_entered": {
+          "line": 7204,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.145000+00:00",
+          "text": "2026-11-28 22:49:56.145 UTC [71697] 867 LOG:  WAKE_MVCC_PARK backend=71697 command=65355f1e-df1c-4603-9fb3-7cd6ba628bd7 previous=2026-11-28 23:49:56.124265+00 sample=2026-11-28 22:49:56.144883+00 created=2026-11-28 22:49:56.139368+00 wall=2026-11-28 22:49:56.145972+00"
+        },
+        "separate_actual_due_reader_repeatable_read": [
+          {
+            "line": 7236,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.151000+00:00",
+            "text": "2026-11-28 22:49:56.151 UTC [71698] 0 LOG:  duration: 0.056 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 7406,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.157000+00:00",
+            "text": "2026-11-28 22:49:56.157 UTC [71698] 0 LOG:  duration: 0.011 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 7678,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.174000+00:00",
+            "text": "2026-11-28 22:49:56.174 UTC [71698] 0 LOG:  duration: 0.008 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          }
+        ],
+        "separate_actual_due_reader_select": [
+          {
+            "line": 7351,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.155000+00:00",
+            "text": "2026-11-28 22:49:56.155 UTC [71698] 0 LOG:  duration: 0.081 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 7468,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.158000+00:00",
+            "text": "2026-11-28 22:49:56.158 UTC [71698] 0 LOG:  duration: 0.046 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 7740,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.175000+00:00",
+            "text": "2026-11-28 22:49:56.175 UTC [71698] 0 LOG:  duration: 0.113 ms  execute sqlx_s_4: "
+          }
+        ],
+        "separate_actual_due_reader_commits": [
+          {
+            "line": 7400,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.156000+00:00",
+            "text": "2026-11-28 22:49:56.156 UTC [71698] 0 LOG:  duration: 0.061 ms  statement: COMMIT"
+          },
+          {
+            "line": 7517,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.158000+00:00",
+            "text": "2026-11-28 22:49:56.158 UTC [71698] 0 LOG:  duration: 0.040 ms  statement: COMMIT"
+          },
+          {
+            "line": 7789,
+            "wall_millisecond_utc": "2026-11-28T22:49:56.176000+00:00",
+            "text": "2026-11-28 22:49:56.176 UTC [71698] 0 LOG:  duration: 0.025 ms  statement: COMMIT"
+          }
+        ],
+        "actual_after_insert_barrier_released": {
+          "line": 7555,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.163000+00:00",
+          "text": "2026-11-28 22:49:56.163 UTC [71697] 867 LOG:  WAKE_MVCC_RESUME backend=71697 command=65355f1e-df1c-4603-9fb3-7cd6ba628bd7 wall=2026-11-28 22:49:56.163025+00"
+        },
+        "actual_first_writer_commit": {
+          "line": 7633,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.169000+00:00",
+          "text": "2026-11-28 22:49:56.169 UTC [71697] 0 LOG:  duration: 2.053 ms  statement: COMMIT"
+        },
+        "actual_same_key_replay_transaction_commit": {
+          "line": 7837,
+          "wall_millisecond_utc": "2026-11-28T22:49:56.181000+00:00",
+          "text": "2026-11-28 22:49:56.181 UTC [71697] 0 LOG:  duration: 0.021 ms  statement: COMMIT"
+        }
+      }
+    },
+    {
+      "a_pid": 72010,
+      "actual_due_after_commit": {
+        "createdAt": "2026-11-28T22:49:56.227828Z",
+        "dispatchIntentId": "104e77f6-21b9-40b9-8172-dbab14b13534",
+        "nextEligibleAt": "2026-11-28T22:50:01.896480Z",
+        "nodeVisitId": "d6bcc281-c434-4b23-a18c-7a4434b0e14c",
+        "ownerPrincipalId": "b7344fb1-dbb9-417b-a45b-636dc1030ff4",
+        "updatedAt": "2026-11-28T22:50:01.894360Z",
+        "workflowInstanceId": "b5de6314-36e4-4b38-94c1-4049c1eb790e"
+      },
+      "actual_due_while_uncommitted": {
+        "createdAt": "2026-11-28T22:49:56.227828Z",
+        "dispatchIntentId": "104e77f6-21b9-40b9-8172-dbab14b13534",
+        "nextEligibleAt": "2026-11-28T22:50:05.888282Z",
+        "nodeVisitId": "d6bcc281-c434-4b23-a18c-7a4434b0e14c",
+        "ownerPrincipalId": "b7344fb1-dbb9-417b-a45b-636dc1030ff4",
+        "updatedAt": "2026-11-28T22:50:01.887858Z",
+        "workflowInstanceId": "b5de6314-36e4-4b38-94c1-4049c1eb790e"
+      },
+      "actual_reader_pid": 72019,
+      "after_wake_response": "2026-11-28T22:50:05.979250Z",
+      "application_clock_sample": "2026-11-28T22:50:01.896480Z",
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "b_pid": 72018,
+      "b_tx_start": "2026-11-28T22:50:01.894360Z",
+      "barrier_release_bracket": [
+        "2026-11-28T22:50:05.971007Z",
+        "2026-11-28T22:50:05.971482Z"
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "case": "cross-before-commit",
+      "command_id": "6ec39394-9425-4335-8e41-0e035be7af76",
+      "diagnostic_lock": -1753470761724526040,
+      "eligibility_boundary_t": "2026-11-28T22:50:05.888282Z",
+      "eligibility_created_at": "2026-11-28T22:50:01.894360Z",
+      "event": {
+        "activation_id": "104e77f6-21b9-40b9-8172-dbab14b13534",
+        "cause_class": "WAKE",
+        "new_next_eligible_at": "2026-11-28T22:50:01.896480+00:00",
+        "node_visit_id": "d6bcc281-c434-4b23-a18c-7a4434b0e14c",
+        "previous_next_eligible_at": "2026-11-28T22:50:05.888282+00:00"
+      },
+      "event_created_at": "2026-11-28T22:50:01.894360Z",
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T22:50:01.896480+00:00",
+        "nodeVisitId": "d6bcc281-c434-4b23-a18c-7a4434b0e14c",
+        "wakeApplied": true,
+        "workflowInstanceId": "b5de6314-36e4-4b38-94c1-4049c1eb790e",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "insert_blocking_pids": [
+        72010
+      ],
+      "insert_parked_observed_at": "2026-11-28T22:50:01.907312Z",
+      "insert_query": "\n        INSERT INTO workflow_dispatch_eligibility_events\n            (eligibility_event_id, activation_id,\n             previous_next_eligible_at, new_next_eligible_at,\n             cause_class, command_id)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ",
+      "insert_query_started_at": "2026-11-28T22:50:01.896656Z",
+      "other_writer_now_is_native": true,
+      "previously_returned_key_moved_backward": true,
+      "reader_search_path": "\"$user\", public",
+      "reader_start_bracket": [
+        "2026-11-28T22:50:05.966230Z",
+        "2026-11-28T22:50:05.969473Z"
+      ],
+      "receipt_completed_at": "2026-11-28T22:50:01.894360Z",
+      "receipt_created_at": "2026-11-28T22:50:01.894360Z",
+      "same_key_replay_unchanged": true,
+      "variant": "SamplePostLockWall",
+      "wait_event": "advisory",
+      "writer_receipt_rows_visible_during_wait": 0,
+      "writer_search_path": "wake_mvcc_probe, pg_catalog, public",
+      "writer_still_parked_after_read": true,
+      "verified_postgres_witnesses": {
+        "actual_row_lock_completion": {
+          "line": 8520,
+          "wall_millisecond_utc": "2026-11-28T22:50:01.895000+00:00",
+          "text": "2026-11-28 22:50:01.895 UTC [72018] 891 LOG:  duration: 0.007 ms  execute sqlx_s_6: SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at"
+        },
+        "actual_application_clock_query": {
+          "line": 8583,
+          "wall_millisecond_utc": "2026-11-28T22:50:01.896000+00:00",
+          "text": "2026-11-28 22:50:01.896 UTC [72018] 891 LOG:  duration: 0.058 ms  execute sqlx_s_8: SELECT now()::timestamptz"
+        },
+        "writer_only_substituted_clock_actual_sample": [
+          {
+            "line": 8580,
+            "wall_millisecond_utc": "2026-11-28T22:50:01.896000+00:00",
+            "text": "2026-11-28 22:50:01.896 UTC [72018] 891 LOG:  WAKE_MVCC_CLOCK backend=72018 transaction_start=2026-11-28 22:50:01.89436+00 sample=2026-11-28 22:50:01.89648+00 query=SELECT now()::timestamptz"
+          }
+        ],
+        "actual_after_insert_barrier_entered": {
+          "line": 8599,
+          "wall_millisecond_utc": "2026-11-28T22:50:01.896000+00:00",
+          "text": "2026-11-28 22:50:01.896 UTC [72018] 891 LOG:  WAKE_MVCC_PARK backend=72018 command=6ec39394-9425-4335-8e41-0e035be7af76 previous=2026-11-28 22:50:05.888282+00 sample=2026-11-28 22:50:01.89648+00 created=2026-11-28 22:50:01.89436+00 wall=2026-11-28 22:50:01.896809+00"
+        },
+        "separate_actual_due_reader_repeatable_read": [
+          {
+            "line": 8631,
+            "wall_millisecond_utc": "2026-11-28T22:50:01.907000+00:00",
+            "text": "2026-11-28 22:50:01.907 UTC [72019] 0 LOG:  duration: 0.004 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 8809,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.967000+00:00",
+            "text": "2026-11-28 22:50:05.967 UTC [72019] 0 LOG:  duration: 0.015 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          },
+          {
+            "line": 9081,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.983000+00:00",
+            "text": "2026-11-28 22:50:05.983 UTC [72019] 0 LOG:  duration: 0.006 ms  execute sqlx_s_2: SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+          }
+        ],
+        "separate_actual_due_reader_select": [
+          {
+            "line": 8746,
+            "wall_millisecond_utc": "2026-11-28T22:50:01.910000+00:00",
+            "text": "2026-11-28 22:50:01.910 UTC [72019] 0 LOG:  duration: 0.082 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 8871,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.968000+00:00",
+            "text": "2026-11-28 22:50:05.968 UTC [72019] 0 LOG:  duration: 0.120 ms  execute sqlx_s_4: "
+          },
+          {
+            "line": 9143,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.983000+00:00",
+            "text": "2026-11-28 22:50:05.983 UTC [72019] 0 LOG:  duration: 0.036 ms  execute sqlx_s_4: "
+          }
+        ],
+        "separate_actual_due_reader_commits": [
+          {
+            "line": 8795,
+            "wall_millisecond_utc": "2026-11-28T22:50:01.910000+00:00",
+            "text": "2026-11-28 22:50:01.910 UTC [72019] 0 LOG:  duration: 0.021 ms  statement: COMMIT"
+          },
+          {
+            "line": 8920,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.968000+00:00",
+            "text": "2026-11-28 22:50:05.968 UTC [72019] 0 LOG:  duration: 0.026 ms  statement: COMMIT"
+          },
+          {
+            "line": 9192,
+            "wall_millisecond_utc": "2026-11-28T22:50:05.983000+00:00",
+            "text": "2026-11-28 22:50:05.983 UTC [72019] 0 LOG:  duration: 0.017 ms  statement: COMMIT"
+          }
+        ],
+        "actual_after_insert_barrier_released": {
+          "line": 8952,
+          "wall_millisecond_utc": "2026-11-28T22:50:05.971000+00:00",
+          "text": "2026-11-28 22:50:05.971 UTC [72018] 891 LOG:  WAKE_MVCC_RESUME backend=72018 command=6ec39394-9425-4335-8e41-0e035be7af76 wall=2026-11-28 22:50:05.971244+00"
+        },
+        "actual_first_writer_commit": {
+          "line": 9030,
+          "wall_millisecond_utc": "2026-11-28T22:50:05.978000+00:00",
+          "text": "2026-11-28 22:50:05.978 UTC [72018] 0 LOG:  duration: 2.282 ms  statement: COMMIT"
+        },
+        "actual_same_key_replay_transaction_commit": {
+          "line": 9240,
+          "wall_millisecond_utc": "2026-11-28T22:50:05.986000+00:00",
+          "text": "2026-11-28 22:50:05.986 UTC [72018] 0 LOG:  duration: 0.005 ms  statement: COMMIT"
+        }
+      }
+    }
+  ]
+}

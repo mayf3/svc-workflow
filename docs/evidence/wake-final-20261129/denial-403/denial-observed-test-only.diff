@@ -1,0 +1,57 @@
+diff --git a/tests/visit_activation_v1/wake_receipts.rs b/tests/visit_activation_v1/wake_receipts.rs
+index 7dec99d..957aad3 100644
+--- a/tests/visit_activation_v1/wake_receipts.rs
++++ b/tests/visit_activation_v1/wake_receipts.rs
+@@ -483,3 +483,52 @@ async fn wake_commit_rejection_rolls_back_receipt_and_audit() {
+         assert_eq!(business, before, "version/Event/eligibility also roll back");
+     }
+ }
++
++/// Supplementary ACC-VAI-005/009 check using the unchanged Wake HTTP handler.
++#[tokio::test]
++async fn wake_role_denial_persists_nonsensitive_audit_without_business_effects() {
++    let fixture = Fixture::new().await;
++    let mock = common::MockJwksServer::start().await;
++    let app = build_app(fixture.pool.clone(), &mock.url, vec![]);
++    let actor = seed_agent(&fixture.pool).await;
++    let token = direct_token(actor, "workflow.execute", &mock.key_pair);
++    let key = format!("wake-role-denial-{}", Uuid::new_v4());
++    let before = fixture.business().await;
++    let (status, response) = do_post(
++        app,
++        &fixture.path(),
++        &token,
++        json!({
++            "expectedWorkflowStateVersion": fixture.version,
++            "cause": "fixture-only-never-audit-this",
++        }),
++        &key,
++    ).await;
++    assert_eq!(status, 403, "{response}");
++    assert_eq!(response["error"]["code"], "scheduler_read_role_required");
++    let audit: Vec<(String, Value)> = sqlx::query_as(
++        "SELECT resource_type, details FROM workflow_security_audits
++          WHERE principal_id = $1 AND action = 'WAKE_DISPATCH_INTENT_DENIED'"
++    ).bind(actor).fetch_all(&fixture.pool).await.unwrap();
++    assert_eq!(audit, vec![(
++        "WAKE".to_string(),
++        json!({"reason": "scheduler_read_role_required"})
++    )]);
++    let receipts: i64 = sqlx::query_scalar(
++        "SELECT count(*) FROM workflow_command_receipts
++          WHERE principal_id = $1 AND idempotency_key = $2"
++    ).bind(actor).bind(key).fetch_one(&fixture.pool).await.unwrap();
++    assert_eq!(receipts, 0);
++    let after = fixture.business().await;
++    assert_eq!(after, before);
++    println!("WAKE_ROLE_DENIAL_OBSERVED {}", json!({
++        "http_status": status,
++        "error_code": response["error"]["code"],
++        "security_audit": audit,
++        "security_audit_count": audit.len(),
++        "matching_command_receipts": receipts,
++        "workflow_business_tuple_fields": ["state_version", "workflow_events", "eligibility_events"],
++        "business_before": before,
++        "business_after": after,
++    }));
++}

@@ -1,0 +1,301 @@
+{
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "e062ad22cdd8f33756f47e9ada576ee3cfe718546c1b14c2eed5d38f3e2bc166",
+  "git_blob_matches": 469,
+  "input_count": 471,
+  "test_only_overlay": {
+    "tests/visit_activation_v1/lock_wait_probe.rs": {
+      "manifest": "d9bd403d08cb191c8e00b1fa9e3b931059dd5a6850eb999067c27125e7c43417",
+      "git_head": null
+    },
+    "tests/visit_activation_v1/wake_receipts.rs": {
+      "manifest": "d6bece5e08da289f33087ba5a8444ba8e7127cdc2ae9a122e59805f307786dd6",
+      "git_head": "8b85844ea802b4cd7741d095803ef39f326b9ac23fbe8325ebed7a4f006c463a"
+    }
+  },
+  "test_overlay_sha256": "e099fe4ae4450ff94470bdfc058b8d4d2a0559d8ef6cc9ca68189ae929954553",
+  "stored_receipt_sha256": "759cc8030b4fd48be8992eeba104ffb2a252c93fac14f1ed4f427eae4778dced",
+  "native_stdout_sha256": "4f72d20b478446ce65e287828eb29ac465cf46d1a7cdd2fb6eb2a82ffb6b4f0b",
+  "postgres_statement_log_sha256": "c186e6f87a713b53333d9d61063473e8e70358a4ed24d0e6bed6cbde007b95e5",
+  "observations": [
+    {
+      "audit": [
+        [
+          "WAKE_NO_OP",
+          "ALREADY_DUE"
+        ]
+      ],
+      "business_after": [
+        1,
+        1,
+        0
+      ],
+      "business_before": [
+        1,
+        1,
+        0
+      ],
+      "business_events": [],
+      "case": "AlreadyDueBeforeLock",
+      "clock_after_a_commit": "2026-11-28T15:26:55.232842Z",
+      "clock_after_b_complete": "2026-11-28T15:26:55.242392Z",
+      "clock_before_a_commit": "2026-11-28T15:26:55.232363Z",
+      "command_id": "50c9e741-beea-45e0-b486-554093c028c6",
+      "due_feed_after": {
+        "createdAt": "2026-11-28T15:26:49.879671Z",
+        "dispatchIntentId": "128b7887-6adb-4180-ad99-b5f996564c8a",
+        "nextEligibleAt": "2026-11-28T15:26:49.879671Z",
+        "nodeVisitId": "f42f193c-cee4-4e01-ba56-675e0ceaf91a",
+        "ownerPrincipalId": "f771ca42-a1d7-4fd8-ae81-9d623dbec31c",
+        "updatedAt": "2026-11-28T15:26:49.879671Z",
+        "workflowInstanceId": "1c67cbca-d0a0-45ca-a2c4-ade65d94274a"
+      },
+      "due_feed_initial": {
+        "createdAt": "2026-11-28T15:26:49.879671Z",
+        "dispatchIntentId": "128b7887-6adb-4180-ad99-b5f996564c8a",
+        "nextEligibleAt": "2026-11-28T15:26:49.879671Z",
+        "nodeVisitId": "f42f193c-cee4-4e01-ba56-675e0ceaf91a",
+        "ownerPrincipalId": "f771ca42-a1d7-4fd8-ae81-9d623dbec31c",
+        "updatedAt": "2026-11-28T15:26:49.879671Z",
+        "workflowInstanceId": "1c67cbca-d0a0-45ca-a2c4-ade65d94274a"
+      },
+      "due_feed_while_locked": {
+        "createdAt": "2026-11-28T15:26:49.879671Z",
+        "dispatchIntentId": "128b7887-6adb-4180-ad99-b5f996564c8a",
+        "nextEligibleAt": "2026-11-28T15:26:49.879671Z",
+        "nodeVisitId": "f42f193c-cee4-4e01-ba56-675e0ceaf91a",
+        "ownerPrincipalId": "f771ca42-a1d7-4fd8-ae81-9d623dbec31c",
+        "updatedAt": "2026-11-28T15:26:49.879671Z",
+        "workflowInstanceId": "1c67cbca-d0a0-45ca-a2c4-ade65d94274a"
+      },
+      "eligibility_facts": [],
+      "http_body": {
+        "nodeVisitId": "f42f193c-cee4-4e01-ba56-675e0ceaf91a",
+        "reason": "ALREADY_DUE",
+        "wakeApplied": false,
+        "workflowInstanceId": "1c67cbca-d0a0-45ca-a2c4-ade65d94274a"
+      },
+      "http_status": 200,
+      "key": "wake-lock-probe-AlreadyDueBeforeLock-3a638dad-7d32-4213-802c-4654be35fbee",
+      "locks": {
+        "a_pid": 56410,
+        "b_lock_query_start": "2026-11-28T15:26:55.202273Z",
+        "b_pid": 57102,
+        "b_xact_start": "2026-11-28T15:26:55.201101Z",
+        "blocking_pids": [
+          56410
+        ],
+        "observed_at": "2026-11-28T15:26:55.217004Z",
+        "query": "SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at\n               FROM workflow_instances\n              WHERE workflow_instance_id = $1\n              FOR UPDATE",
+        "still_blocked_after_due_reader": true,
+        "wait_event": "transactionid"
+      },
+      "node_visit_id": "f42f193c-cee4-4e01-ba56-675e0ceaf91a",
+      "observed_b_transaction_now": "2026-11-28T15:26:55.201101Z",
+      "post_lock_wall_clock_counterfactual": "ALREADY_DUE",
+      "receipt_completed_at": "2026-11-28T15:26:55.201101Z",
+      "replay_same_receipt_and_counts": true,
+      "target_initial_eligibility": "2026-11-28T15:26:49.879671Z",
+      "workflow_instance_id": "1c67cbca-d0a0-45ca-a2c4-ade65d94274a",
+      "scope": "Only transaction-time Wake writes executed. Wall-clock outcomes describe the counterfactual guard.",
+      "same_b_backend_select_now_wall_log": {
+        "line": 4685,
+        "text": "2026-11-28 15:26:55.233 UTC [57102] 818 LOG:  duration: 0.001 ms  execute sqlx_s_6: SELECT now()::timestamptz",
+        "wall_timestamp_utc": "2026-11-28T15:26:55.233000+00:00"
+      },
+      "hypothetical_wall_clock_effects": "ALREADY_DUE: no eligibility/business Event/version update"
+    },
+    {
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "business_events": [
+        {
+          "created_at": "2026-11-28T15:26:57.546214Z",
+          "payload": {
+            "activation_id": "3b5427b5-89c5-488e-9543-720e11964ce4",
+            "cause_class": "WAKE",
+            "new_next_eligible_at": "2026-11-28T15:26:57.546214+00:00",
+            "node_visit_id": "d06d0757-4a88-4042-a526-db0fc9fdfd61",
+            "previous_next_eligible_at": "2026-11-28T16:26:57.533533+00:00"
+          },
+          "type": "WAKE_DISPATCH_INTENT"
+        }
+      ],
+      "case": "StillFutureAfterLock",
+      "clock_after_a_commit": "2026-11-28T15:26:57.564033Z",
+      "clock_after_b_complete": "2026-11-28T15:26:57.576342Z",
+      "clock_before_a_commit": "2026-11-28T15:26:57.563492Z",
+      "command_id": "df558e59-c354-4abb-a1b4-17149f629517",
+      "due_feed_after": {
+        "createdAt": "2026-11-28T15:26:55.316737Z",
+        "dispatchIntentId": "3b5427b5-89c5-488e-9543-720e11964ce4",
+        "nextEligibleAt": "2026-11-28T15:26:57.546214Z",
+        "nodeVisitId": "d06d0757-4a88-4042-a526-db0fc9fdfd61",
+        "ownerPrincipalId": "f736b027-93a1-48e8-b9c1-10be20fe9462",
+        "updatedAt": "2026-11-28T15:26:57.546214Z",
+        "workflowInstanceId": "1036c573-3bf5-4e99-8dd2-f130f14285c7"
+      },
+      "due_feed_initial": null,
+      "due_feed_while_locked": null,
+      "eligibility_facts": [
+        {
+          "cause": "WAKE",
+          "created_at": "2026-11-28T15:26:57.546214Z",
+          "new_next_eligible_at": "2026-11-28T15:26:57.546214Z",
+          "previous_next_eligible_at": "2026-11-28T16:26:57.533533Z"
+        }
+      ],
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T15:26:57.546214+00:00",
+        "nodeVisitId": "d06d0757-4a88-4042-a526-db0fc9fdfd61",
+        "wakeApplied": true,
+        "workflowInstanceId": "1036c573-3bf5-4e99-8dd2-f130f14285c7",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "key": "wake-lock-probe-StillFutureAfterLock-1630e2bc-839b-4c04-af65-5529c756c191",
+      "locks": {
+        "a_pid": 57123,
+        "b_lock_query_start": "2026-11-28T15:26:57.548823Z",
+        "b_pid": 57466,
+        "b_xact_start": "2026-11-28T15:26:57.546214Z",
+        "blocking_pids": [
+          57123
+        ],
+        "observed_at": "2026-11-28T15:26:57.556932Z",
+        "query": "SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at\n               FROM workflow_instances\n              WHERE workflow_instance_id = $1\n              FOR UPDATE",
+        "still_blocked_after_due_reader": true,
+        "wait_event": "transactionid"
+      },
+      "node_visit_id": "d06d0757-4a88-4042-a526-db0fc9fdfd61",
+      "observed_b_transaction_now": "2026-11-28T15:26:57.546214Z",
+      "post_lock_wall_clock_counterfactual": "APPLIED",
+      "receipt_completed_at": "2026-11-28T15:26:57.546214Z",
+      "replay_same_receipt_and_counts": true,
+      "target_initial_eligibility": "2026-11-28T16:26:57.533533Z",
+      "workflow_instance_id": "1036c573-3bf5-4e99-8dd2-f130f14285c7",
+      "scope": "Only transaction-time Wake writes executed. Wall-clock outcomes describe the counterfactual guard.",
+      "same_b_backend_select_now_wall_log": {
+        "line": 6041,
+        "text": "2026-11-28 15:26:57.565 UTC [57466] 842 LOG:  duration: 0.003 ms  execute sqlx_s_6: SELECT now()::timestamptz",
+        "wall_timestamp_utc": "2026-11-28T15:26:57.565000+00:00"
+      },
+      "hypothetical_wall_clock_effects": "APPLIED: write-time semantics require a separate decision; if post-lock wall time supplies db_now, the new key/payload use it and DEFAULT now() timestamps retain transaction start"
+    },
+    {
+      "audit": [
+        [
+          "WAKE_APPLIED",
+          null
+        ]
+      ],
+      "business_after": [
+        2,
+        2,
+        2
+      ],
+      "business_before": [
+        1,
+        1,
+        1
+      ],
+      "business_events": [
+        {
+          "created_at": "2026-11-28T15:27:01.099645Z",
+          "payload": {
+            "activation_id": "d282d203-a3aa-4459-929d-75523103af91",
+            "cause_class": "WAKE",
+            "new_next_eligible_at": "2026-11-28T15:27:01.099645+00:00",
+            "node_visit_id": "e94bac9c-8ef2-4822-ad70-c4a041b37775",
+            "previous_next_eligible_at": "2026-11-28T15:27:05.088521+00:00"
+          },
+          "type": "WAKE_DISPATCH_INTENT"
+        }
+      ],
+      "case": "CrossedWhileWaiting",
+      "clock_after_a_commit": "2026-11-28T15:27:05.170167Z",
+      "clock_after_b_complete": "2026-11-28T15:27:05.183883Z",
+      "clock_before_a_commit": "2026-11-28T15:27:05.169495Z",
+      "command_id": "72c7e9cd-26dc-4acb-a038-ba14d8dce178",
+      "due_feed_after": {
+        "createdAt": "2026-11-28T15:26:57.701517Z",
+        "dispatchIntentId": "d282d203-a3aa-4459-929d-75523103af91",
+        "nextEligibleAt": "2026-11-28T15:27:01.099645Z",
+        "nodeVisitId": "e94bac9c-8ef2-4822-ad70-c4a041b37775",
+        "ownerPrincipalId": "0c4e04e5-4199-421e-9205-142e74b7565b",
+        "updatedAt": "2026-11-28T15:27:01.099645Z",
+        "workflowInstanceId": "f2798713-f222-4c88-9868-8f4feb27a6db"
+      },
+      "due_feed_initial": null,
+      "due_feed_while_locked": {
+        "createdAt": "2026-11-28T15:26:57.701517Z",
+        "dispatchIntentId": "d282d203-a3aa-4459-929d-75523103af91",
+        "nextEligibleAt": "2026-11-28T15:27:05.088521Z",
+        "nodeVisitId": "e94bac9c-8ef2-4822-ad70-c4a041b37775",
+        "ownerPrincipalId": "0c4e04e5-4199-421e-9205-142e74b7565b",
+        "updatedAt": "2026-11-28T15:27:01.088251Z",
+        "workflowInstanceId": "f2798713-f222-4c88-9868-8f4feb27a6db"
+      },
+      "eligibility_facts": [
+        {
+          "cause": "WAKE",
+          "created_at": "2026-11-28T15:27:01.099645Z",
+          "new_next_eligible_at": "2026-11-28T15:27:01.099645Z",
+          "previous_next_eligible_at": "2026-11-28T15:27:05.088521Z"
+        }
+      ],
+      "http_body": {
+        "eventSequence": 2,
+        "nextEligibleAt": "2026-11-28T15:27:01.099645+00:00",
+        "nodeVisitId": "e94bac9c-8ef2-4822-ad70-c4a041b37775",
+        "wakeApplied": true,
+        "workflowInstanceId": "f2798713-f222-4c88-9868-8f4feb27a6db",
+        "workflowStateVersion": 2
+      },
+      "http_status": 200,
+      "key": "wake-lock-probe-CrossedWhileWaiting-2f1e5248-beaf-49ea-b4e9-583c095b963b",
+      "locks": {
+        "a_pid": 57473,
+        "b_lock_query_start": "2026-11-28T15:27:01.101251Z",
+        "b_pid": 57573,
+        "b_xact_start": "2026-11-28T15:27:01.099645Z",
+        "blocking_pids": [
+          57473
+        ],
+        "observed_at": "2026-11-28T15:27:01.109509Z",
+        "query": "SELECT workflow_state_version, current_node_visit_id, cancelled, archived_at\n               FROM workflow_instances\n              WHERE workflow_instance_id = $1\n              FOR UPDATE",
+        "still_blocked_after_due_reader": true,
+        "wait_event": "transactionid"
+      },
+      "node_visit_id": "e94bac9c-8ef2-4822-ad70-c4a041b37775",
+      "observed_b_transaction_now": "2026-11-28T15:27:01.099645Z",
+      "post_lock_wall_clock_counterfactual": "ALREADY_DUE",
+      "receipt_completed_at": "2026-11-28T15:27:01.099645Z",
+      "replay_same_receipt_and_counts": true,
+      "target_initial_eligibility": "2026-11-28T15:27:05.088521Z",
+      "workflow_instance_id": "f2798713-f222-4c88-9868-8f4feb27a6db",
+      "scope": "Only transaction-time Wake writes executed. Wall-clock outcomes describe the counterfactual guard.",
+      "same_b_backend_select_now_wall_log": {
+        "line": 7401,
+        "text": "2026-11-28 15:27:05.171 UTC [57573] 877 LOG:  duration: 0.002 ms  execute sqlx_s_6: SELECT now()::timestamptz",
+        "wall_timestamp_utc": "2026-11-28T15:27:05.171000+00:00"
+      },
+      "hypothetical_wall_clock_effects": "ALREADY_DUE: no eligibility/business Event/version update"
+    }
+  ]
+}

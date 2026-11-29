@@ -1,0 +1,50 @@
+{
+  "status": "PASS_LOCAL_PG_REGRESSIONS",
+  "suite": "mvcc-commit-boundary",
+  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-final-20261129.NDfQsD/mvcc/candidate-tree",
+  "cargo_target_dir": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/cargo-target",
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "157a252ccc97478df2120f1f909ca5a916b55b92aad1b190edcfda23221eb44d",
+  "runner_sha256": "8ba41d5d5c33d0226758578922e45d35c70d98315d2409dca0ca7cbbeeb67a25",
+  "commands": [
+    {
+      "name": "wake-mvcc",
+      "arguments": [
+        "test",
+        "--offline",
+        "--locked",
+        "--test",
+        "28_visit_activation_v1",
+        "mvcc_commit_probe",
+        "--",
+        "--ignored",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "test_counts": [
+        {
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "elapsed_seconds": 40.92
+    }
+  ],
+  "boundaries": [
+    "disposable local PostgreSQL, no production access",
+    "Rust/SQL regression evidence, not a proof of PostgreSQL or live-task acceptance",
+    "writer-only exact NOW shadow is a test counterfactual, with product SQL unchanged"
+  ],
+  "test_overlay_sha256": "7640ea7c1036cbc10fd23eeefef91100d829885131c6f79445b8432034ab5912",
+  "comparison_clock": "native transaction NOW and writer-only post-row-lock wall-time sample, each with actual commit and actual repeatable-read due-feed",
+  "postgres_version": "postgres (PostgreSQL) 16.16 (Homebrew)",
+  "cargo_version": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "package_artifacts_cleaned": true,
+  "cluster_ownership_verified_before_writes": true,
+  "database_identity": "formal_tests|postgres|127.0.0.1|64105",
+  "owned_postgres_stopped": true,
+  "sources_unchanged": true
+}

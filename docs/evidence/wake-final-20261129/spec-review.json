@@ -1,0 +1,55 @@
+{
+  "schema": "svc-workflow-independent-spec-review/v1",
+  "spec_id": "SVC_WORKFLOW_WAKE_ALREADY_DUE_SEMANTICS_V1",
+  "review_kind": "independent incremental exact-revision review (fresh context, read-only); single review thread with one closure pass",
+  "review_target_head": "cec0187b4d8fb434a94404d7a7a360607b7df739",
+  "review_target_spec_blob": "617702cc1fc61a681fe3f7eb3886d9aeeca2e90b",
+  "review_target_spec_sha256": "de714dd606ad00f5be33b3342ea94daa8854d093ea2264f8c18abe29e1b697ff",
+  "reviewed_head_commit_time": "2026-11-29T09:12:10+08:00",
+  "recorded_at_utc": "2026-11-29T01:22:31.590924+00:00",
+  "scope": "the proposed Spec only; no Rust/Lean re-review",
+  "findings": [
+    {
+      "id": "F1",
+      "status": "CLOSED",
+      "summary": "AMENDMENT A changes only the interpretation of active due intent; applied/NoOp effects, authorization, receipt, replay, audit, atomicity and other NoOp reasons preserved."
+    },
+    {
+      "id": "F2",
+      "status": "CLOSED",
+      "summary": "CTR-WDS-001 evaluation-order paragraph matches wake_transaction.rs:404-471: instance lock/existence -> activation resolution -> INSTANCE_CLOSED, ACTIVATION_CLOSED, VISIT_NOT_CURRENT, VERSION_MISMATCH -> ALREADY_DUE; NULL-eligibility branch remains ACTIVATION_CLOSED."
+    },
+    {
+      "id": "F3",
+      "status": "CLOSED",
+      "summary": "The Applied-unreachable claim is bounded to the inspected topology, lawful initial data, a normal database clock, and the VERSION_MISMATCH guard; arbitrary database states are excluded."
+    },
+    {
+      "id": "F4",
+      "status": "CLOSED",
+      "summary": "CTR-WDS-004 is openly this Spec's bounded admission obligation elaborating CTR-DKC-004's preservation requirement; it amends no contract and re-governs no external consumer."
+    },
+    {
+      "id": "F5",
+      "status": "CLOSED",
+      "summary": "Accepted-immutability and named-amendment form respected; status proposed / supersedes [] correct; acceptance-readiness block present."
+    },
+    {
+      "id": "F6",
+      "status": "CLOSED",
+      "summary": "Acceptance authorizes no implementation beyond the already-accepted CTR-VAI-008 behavior and Decision 1=B."
+    },
+    {
+      "id": "F7",
+      "status": "CLOSED",
+      "summary": "Prior blocker closed: item 7 now agrees with CTR-WDS-001 and the implementation; goal (b), CTR-WDS-002 fresh-attempt/replay wording, evidence targets, and ACC evidence paths corrected."
+    }
+  ],
+  "residual_non_blocking_notes": [
+    "OBS-WDS-002 provenance cites docs/evidence/wake-formal-20261127/ for a run whose exact-head receipt is committed under docs/evidence/wake-final-20261129/exact-head-rerun/; ACC-WDS-001 names both directories. Citation precision only.",
+    "The final-head regression receipt is designated as the Conformance Record role but does not itself name CTR-WDS-001/002/003 or use SATISFIES/VIOLATES/INCONCLUSIVE. Role designation only.",
+    "CLM-WDS-001 cites OBS-WDS-005 for the VERSION_MISMATCH guard; the guard is implemented at wake_transaction.rs:462-463 and STATE-WDS-002 states the premise explicitly. Citation precision only."
+  ],
+  "verdict": "PASS",
+  "blockers": []
+}
