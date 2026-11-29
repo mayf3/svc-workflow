@@ -1,0 +1,46 @@
+{
+  "status": "PASS_LOCAL_PG_REGRESSIONS",
+  "suite": "wake-database",
+  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/denial-tree",
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "31840edfa30944d74cdc7c562740cc0a7d9aa725bbac81c0e96f6a97c42314bc",
+  "runner_sha256": "cc2770307ef3466fe1ca79ed49d99243aaa08c3ca0f07ff72335750f28131436",
+  "commands": [
+    {
+      "name": "wake-denial",
+      "arguments": [
+        "test",
+        "--locked",
+        "--test",
+        "28_visit_activation_v1",
+        "wake_receipts::wake_role_denial_persists_nonsensitive_audit_without_business_effects",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "test_counts": [
+        {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "elapsed_seconds": 32.624
+    }
+  ],
+  "boundaries": [
+    "disposable local PostgreSQL, no production access",
+    "Rust/SQL regression evidence, not a proof of PostgreSQL or live-task acceptance",
+    "deferred constraint rejection is a known rollback, not lost commit acknowledgement"
+  ],
+  "postgres_version": "postgres (PostgreSQL) 16.16 (Homebrew)",
+  "cargo_version": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "package_artifacts_cleaned": true,
+  "cluster_ownership_verified_before_writes": true,
+  "database_identity": "formal_tests|postgres|127.0.0.1|54931",
+  "owned_postgres_stopped": true,
+  "sources_unchanged": true
+}

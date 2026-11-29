@@ -13,7 +13,7 @@ Under the writer topology verified at candidate `a22a0180...` (see §5), no prod
 - the fact tables reject UPDATE/DELETE; `SCHEDULER_DEFER` has no production writer;
 - concurrent Wake regressions are additionally blocked by the `VERSION_MISMATCH` guard evaluated before the due classification.
 
-Consequence: the Wake Applied branch is unreachable today; every valid Wake lands in a NoOp (`ALREADY_DUE` for an otherwise valid active intent). Both MVCC windows and the ACC/DKC textual tension are **latent**: mechanically real (reproduced), currently unreachable. `CTR-DKC-004` guarantee 1 holds vacuously. The consumer fence (external WAE) dedupes by `nodeVisitId`, so an eligibility-key regression cannot mint a second attempt on a shared-ledger single-poller deployment — but production poller enablement and multi-replica topology are UNKNOWN, which is why Decision 2 stays at A.
+Consequence, **under the inspected writer topology, lawful initial data (`initial_next_eligible_at = activation_at = NOW()` at creation), and a normally functioning database clock**: the Wake Applied branch is unreachable today; every valid Wake lands in a NoOp (`ALREADY_DUE` for an otherwise valid active intent). Both MVCC windows and the ACC/DKC textual tension are **latent**: mechanically real (reproduced), currently unreachable. `CTR-DKC-004` guarantee 1 holds vacuously. This is not a claim about arbitrary production database states: manual SQL, imported or restored historical rows with future timestamps, clock anomalies, and any future writer are outside the inspected premises and are covered only by the future-writer admission gate (`CTR-WDS-004`). The consumer fence (external WAE) dedupes by `nodeVisitId`, so an eligibility-key regression cannot mint a second attempt on a shared-ledger single-poller deployment — but production poller enablement and multi-replica topology are UNKNOWN, which is why Decision 2 stays at A.
 
 ## 2. Window 1 — lock wait across the due instant (2026-11-28)
 
@@ -44,16 +44,23 @@ Both controls (commit before T) show no backward move. The verifier re-checked e
 
 Field-semantics observation under the post-lock variant: `new_next_eligible_at` = wall sample `22:50:01.896480` while eligibility `created_at` = transaction start `22:50:01.894360`; the due feed's `updatedAt` follows `created_at` while `nextEligibleAt` follows the wall sample — a measured split. This is exactly the open Decision 3 question and is **not** a reason to change production now.
 
-## 4. Verification chain and binding
+## 4. Verification chain, attribution, and retrievable evidence
 
-- Source head `a22a0180ebf0775d42f9e54f09eed33a2de9ed25`; 471 inputs, 469 byte-identical to the head, 2 test-only overlay files (`tests/visit_activation_v1/wake_receipts.rs` modified, `mvcc_commit_probe.rs` added).
-- Test overlay SHA-256 `7640ea7c1036cbc10fd23eeefef91100d829885131c6f79445b8432034ab5912`; runner SHA-256 `8ba41d5d5c33d0226758578922e45d35c70d98315d2409dca0ca7cbbeeb67a25`; verifier SHA-256 `13977784b16f29f4d3f3890043ca6951d5815982656029a31d85c6f0cbffbbc9`; verified observations SHA-256 `b8913c9e84bc90d72ba6f1191d27730243c082a63fcbd0a3a64020d82e919c72`.
-- PostgreSQL 16.16 (Homebrew), disposable loopback cluster; cargo/rustc 1.98.1. The runner strips `PG*`/`DATABASE_URL`/`TEST_DATABASE_URL` from the environment, verifies cluster ownership before writes, and asserts sources unchanged.
-- Window-1 evidence hashes: stdout `4f72d20b478446ce65e287828eb29ac465cf46d1a7cdd2fb6eb2a82ffb6b4f0b`, PostgreSQL log `c186e6f87a713b53333d9d61063473e8e70358a4ed24d0e6bed6cbde007b95e5`, receipt `759cc8030b4fd48be8992eeba104ffb2a252c93fac14f1ed4f427eae4778dced`, test overlay `e099fe4ae4450ff94470bdfc058b8d4d2a0559d8ef6cc9ca68189ae929954553`, runner `19b47d05bc3445916384f437c9b34bb7f32f56f6157231949a614d0d30b6bc6b`.
-- Window-2 evidence hashes: stdout `801d2c66c08cac61da7ab19dacad1ca9125a7f31fd9a75d0752cc0517a2c20ce`, PostgreSQL log `37d094ac97346fa8ce72906bd3c8e6eda2d8d0730faf81d7cb7ede9f3eed0b30`, receipt `e5b921a0e7e951381b5a5e7803aecdac442bfbe869fc467c4cbfdf86b8b17307`, source manifest `157a252ccc97478df2120f1f909ca5a916b55b92aad1b190edcfda23221eb44d`.
-- HTTP 403 probe evidence: receipt `bf2c5b2334802264e19258f1891f7e393d40cf85e1b12ab6398da124ac1e71d0`, PostgreSQL log `c4b7817381cf28e6dde33e65672da70f640a302f6fd997844042b98fa0bd7eb6`, source manifest `31840edfa30944d74cdc7c562740cc0a7d9aa725bbac81c0e96f6a97c42314bc`.
-- Independent-review artifacts: `REPORT.md` SHA-256 `c9a144a8555701efadb2d3e90a8eece07a974f7e7781269c889b3f8a3831ef61`; `REVIEW.md` SHA-256 `f261a80b1a3a356a1b0739898fb5a365f357e09f588028d8f721e6a68651c78c`.
-- Original logs are retained in their local evidence bundles and are not copied into Git; the hashes above bind the exact files. Reproduction commands are in `formal/wake/README.md` (model) and `scripts/run_formal_regressions.py` (database).
+Every execution is separately attributable; none borrows another run's coordinates. All runs used an owned disposable loopback PostgreSQL 16.16 (Homebrew) cluster, cargo 1.98.1, rustc 1.98.1.
+
+| Run | When (local) | Source coordinate | Overlay | Result | Committed evidence | Raw logs (local bundle, hash-bound) |
+|---|---|---|---|---|---|---|
+| Historical execution | 2026-11-27 | execution checkout `c50ab2a`; 470-input manifest `8d9b0917…`, all 470 bytes match final head | none | codec 2/2, PG 17/17 | `docs/evidence/wake-formal-20261127/candidate/` (SHA `6b88f810…`) | `svc-wake-pr142-20261128.we8KZl/binding/` |
+| Exact-head rerun | 2026-11-28 23:24-23:26 | clean checkout `a22a0180`; same manifest `8d9b0917…` | none | codec 2/2, PG 17/17 | `docs/evidence/wake-final-20261129/exact-head-rerun/` | `svc-wake-pr142-20261128.we8KZl/binding/candidate/` |
+| HTTP 403 supplement | 2026-11-28 23:26-23:28 | `a22a0180` + test-only overlay; 469/470 inputs identical | `denial-observed-test-only.diff` | 1/1: one rejection-only audit, zero receipts, counts `[1,1,0]` | `docs/evidence/wake-final-20261129/denial-403/` | `svc-wake-pr142-20261128.we8KZl/binding/denial/` |
+| Lock-wait window 1 | 2026-11-28 23:27 | `a22a0180` + test-only overlay; 470-input manifest `e062ad22…` | `lock-wait-test.overlay.diff` (`e099fe4a…`) | 3/3 | `docs/evidence/wake-final-20261129/lock-wait/` | `svc-wake-pr142-20261128.we8KZl/lock/run-1/` |
+| MVCC window 2, run 1 (superseded) | 2026-11-29 06:48 | `a22a0180` + earlier overlay `b5132346…`, earlier runner `67496727…` | probe tests | 4/4; provenance only | run-1 receipt (superseded marker) | `svc-wake-pr142-final-20261129.NDfQsD/mvcc/run-1/` |
+| MVCC window 2, run 2 (authoritative) | 2026-11-29 06:49-06:52 | `a22a0180` + overlay `7640ea7c…`; runner `8ba41d5d…`; verifier `13977784…` | probe tests | 4/4 verifier pass; both cross cases regress | `docs/evidence/wake-final-20261129/mvcc/` | `svc-wake-pr142-final-20261129.NDfQsD/mvcc/run-2/` |
+| Final-head regression | 2026-11-29 08:43-08:46 | final head `56bbd1b`; same manifest `8d9b0917…` | none | codec 2/2, PG 17/17, sources unchanged | `docs/evidence/wake-final-20261129/final-head/` | `svc-wake-pr142-finalhead-20261129/` |
+
+The manifest identity `8d9b0917…` across the historical execution, the exact-head rerun, and the final-head run is the byte-level statement that no code or compile input changed across those heads; the overlay runs carry their own manifests because a test file differed. `docs/evidence/wake-final-20261129/README.md` holds the full attribution, the hash table for the raw logs, and the reproduction commands; the committed runners are `run-lock.py`, `run-mvcc.py`, `run-observed-denial.py`, and `scripts/run_formal_regressions.py`. The raw PostgreSQL logs and stdout streams are not copied into Git; the table above plus the SHA-256 list in that README bind the exact local files, which are required for any future defer-regression execution.
+
+Independent-review artifacts: `REPORT.md` SHA-256 `c9a144a8…`, `REVIEW.md` SHA-256 `f261a80b…` (local evidence bundle; not copied into Git).
 
 ## 5. Writer-topology evidence (candidate coordinates)
 

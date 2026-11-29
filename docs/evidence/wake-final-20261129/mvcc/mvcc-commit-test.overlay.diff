@@ -1,0 +1,439 @@
+diff --git a/tests/visit_activation_v1/wake_receipts.rs b/tests/visit_activation_v1/wake_receipts.rs
+index 7dec99d..5012247 100644
+--- a/tests/visit_activation_v1/wake_receipts.rs
++++ b/tests/visit_activation_v1/wake_receipts.rs
+@@ -7,6 +7,9 @@ use svc_workflow::application::workflow_instance::wake::wake_dispatch_intent;
+ use svc_workflow::domain::workflow_instance::commands::WakeDispatchIntentCommand;
+ use svc_workflow::domain::workflow_instance::errors::WakeDispatchIntentError;
+ 
++#[path = "mvcc_commit_probe.rs"]
++mod mvcc_commit_probe;
++
+ struct Fixture {
+     pool: PgPool,
+     owner: Uuid,
+diff --git a/tests/visit_activation_v1/mvcc_commit_probe.rs b/tests/visit_activation_v1/mvcc_commit_probe.rs
+new file mode 100644
+index 0000000..37d1fe9
+--- /dev/null
++++ b/tests/visit_activation_v1/mvcc_commit_probe.rs
+@@ -0,0 +1,419 @@
++//! Isolated diagnostic. Both clock variants run the real Svc HTTP paths.
++//! The alternate session changes only resolution of the Wake clock query.
++
++use super::*;
++use chrono::{DateTime, Utc};
++use sqlx::postgres::PgPoolOptions;
++use std::time::Duration;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Clock {
++    NativeNow,
++    SamplePostLockWall,
++}
++
++const DIAGNOSTIC_DDL: &str = r#"
++CREATE SCHEMA IF NOT EXISTS wake_mvcc_probe;
++CREATE OR REPLACE FUNCTION wake_mvcc_probe.now() RETURNS timestamptz
++LANGUAGE plpgsql VOLATILE AS $$
++DECLARE sampled timestamptz;
++BEGIN
++    IF pg_catalog.current_query() = 'SELECT now()::timestamptz' THEN
++        sampled := pg_catalog.clock_timestamp();
++        RAISE LOG 'WAKE_MVCC_CLOCK backend=% transaction_start=% sample=% query=%',
++            pg_catalog.pg_backend_pid(), pg_catalog.now(), sampled, pg_catalog.current_query();
++        RETURN sampled;
++    END IF;
++    RETURN pg_catalog.now();
++END
++$$;
++CREATE OR REPLACE FUNCTION wake_mvcc_probe.park_after_eligibility_insert() RETURNS trigger
++LANGUAGE plpgsql AS $$
++DECLARE barrier bigint;
++BEGIN
++    barrier := NULLIF(pg_catalog.current_setting('wake_mvcc_probe.barrier', true), '')::bigint;
++    IF NEW.cause_class = 'WAKE' AND barrier IS NOT NULL THEN
++        RAISE LOG 'WAKE_MVCC_PARK backend=% command=% previous=% sample=% created=% wall=%',
++            pg_catalog.pg_backend_pid(), NEW.command_id, NEW.previous_next_eligible_at,
++            NEW.new_next_eligible_at, NEW.created_at, pg_catalog.clock_timestamp();
++        PERFORM pg_catalog.pg_advisory_xact_lock(barrier);
++        RAISE LOG 'WAKE_MVCC_RESUME backend=% command=% wall=%',
++            pg_catalog.pg_backend_pid(), NEW.command_id, pg_catalog.clock_timestamp();
++    END IF;
++    RETURN NEW;
++END
++$$;
++DO $$
++BEGIN
++    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
++                   WHERE tgname='wake_mvcc_probe_park_after_insert'
++                     AND tgrelid='public.workflow_dispatch_eligibility_events'::regclass) THEN
++        CREATE TRIGGER wake_mvcc_probe_park_after_insert
++            AFTER INSERT ON public.workflow_dispatch_eligibility_events FOR EACH ROW
++            EXECUTE FUNCTION wake_mvcc_probe.park_after_eligibility_insert();
++    END IF;
++END
++$$;
++"#;
++
++async fn clock_time(pool: &PgPool) -> DateTime<Utc> {
++    sqlx::query_scalar("SELECT pg_catalog.clock_timestamp()")
++        .fetch_one(pool)
++        .await
++        .expect("observer wall clock")
++}
++
++fn timestamp(value: &Value) -> DateTime<Utc> {
++    DateTime::parse_from_rfc3339(value.as_str().expect("timestamp string"))
++        .expect("valid timestamp")
++        .with_timezone(&Utc)
++}
++
++async fn due(app: axum::Router, token: &str, visit: Uuid) -> Option<Value> {
++    let (status, body) = do_get(app, "/internal/v1/dispatch-intents?limit=100", token).await;
++    assert_eq!(status, 200, "authorized due response: {body}");
++    let mut rows = body["items"]
++        .as_array()
++        .expect("items")
++        .iter()
++        .filter(|row| row["nodeVisitId"] == json!(visit));
++    let found = rows.next().cloned();
++    assert!(rows.next().is_none(), "visit appears at most once");
++    found
++}
++
++async fn run_case(clock: Clock, cross_before_commit: bool) {
++    let url = std::env::var("TEST_DATABASE_URL").expect("explicit isolated TEST_DATABASE_URL");
++    let owned_data_dir = std::env::var("SVC_WAKE_MVCC_TEST_DATA_DIR")
++        .expect("SVC_WAKE_MVCC_TEST_DATA_DIR from the isolated cluster runner");
++    assert!(
++        !owned_data_dir.is_empty(),
++        "explicit isolated data directory"
++    );
++    assert!(
++        url.starts_with("postgres://postgres@127.0.0.1:") && url.ends_with("/formal_tests"),
++        "use the owned loopback PostgreSQL test database"
++    );
++    let identity_pool = PgPoolOptions::new()
++        .max_connections(1)
++        .connect(&url)
++        .await
++        .unwrap();
++    let (actual_data_dir, database): (String, String) = sqlx::query_as(
++        "SELECT pg_catalog.current_setting('data_directory'), pg_catalog.current_database()",
++    )
++    .fetch_one(&identity_pool)
++    .await
++    .unwrap();
++    assert_eq!(database, "formal_tests");
++    assert_eq!(
++        actual_data_dir, owned_data_dir,
++        "owned cluster identity verified before migrations and diagnostic DDL"
++    );
++    identity_pool.close().await;
++
++    let fixture = Fixture::new().await;
++    let mut installation = fixture.pool.begin().await.unwrap();
++    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(-792341852604114637)")
++        .execute(&mut *installation)
++        .await
++        .unwrap();
++    sqlx::raw_sql(DIAGNOSTIC_DDL)
++        .execute(&mut *installation)
++        .await
++        .expect("isolated diagnostic functions and trigger");
++    installation.commit().await.unwrap();
++
++    let uuid = Uuid::new_v4();
++    let barrier = i64::from_be_bytes(uuid.as_bytes()[..8].try_into().unwrap());
++    let key = format!("wake-mvcc-probe-{uuid}");
++    let write_pool = PgPoolOptions::new()
++        .max_connections(1)
++        .connect(&url)
++        .await
++        .unwrap();
++    let read_pool = PgPoolOptions::new()
++        .max_connections(1)
++        .connect(&url)
++        .await
++        .unwrap();
++    let writer_search_path = if clock == Clock::SamplePostLockWall {
++        "wake_mvcc_probe, pg_catalog, public"
++    } else {
++        "pg_catalog, public"
++    };
++    sqlx::query(
++        "SELECT pg_catalog.set_config('search_path', $1, false),
++                pg_catalog.set_config('wake_mvcc_probe.barrier', $2, false)",
++    )
++    .bind(writer_search_path)
++    .bind(barrier.to_string())
++    .execute(&write_pool)
++    .await
++    .unwrap();
++    let (b_pid, fallback_unchanged): (i32, bool) =
++        sqlx::query_as("SELECT pg_catalog.pg_backend_pid(), now() = pg_catalog.now()")
++            .fetch_one(&write_pool)
++            .await
++            .unwrap();
++    assert!(
++        fallback_unchanged,
++        "other writer call sites retain pg_catalog.now"
++    );
++    let (reader_pid, reader_path): (i32, String) = sqlx::query_as(
++        "SELECT pg_catalog.pg_backend_pid(), pg_catalog.current_setting('search_path')",
++    )
++    .fetch_one(&read_pool)
++    .await
++    .unwrap();
++    assert_ne!(reader_pid, b_pid);
++    assert!(!reader_path.contains("wake_mvcc_probe"));
++
++    let jwks = common::MockJwksServer::start().await;
++    let write_app = build_app(write_pool.clone(), &jwks.url, vec![]);
++    let read_app = build_app(read_pool.clone(), &jwks.url, vec![]);
++    let write_token = direct_token(fixture.scheduler, "workflow.execute", &jwks.key_pair);
++    let read_token = direct_token(fixture.scheduler, "workflow.read", &jwks.key_pair);
++    let envelope = json!({"expectedWorkflowStateVersion": fixture.version});
++    let path = fixture.path();
++    let mut a = fixture.pool.begin().await.unwrap();
++    let a_pid: i32 = sqlx::query_scalar("SELECT pg_catalog.pg_backend_pid()")
++        .fetch_one(&mut *a)
++        .await
++        .unwrap();
++    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock($1)")
++        .bind(barrier)
++        .execute(&mut *a)
++        .await
++        .expect("A holds the diagnostic barrier, not an application row lock");
++
++    let trial_seconds = if cross_before_commit { 4.0 } else { 3600.0 };
++    // Fixture only. The reserved DEFER cause is not a production writer claim.
++    let t: DateTime<Utc> = sqlx::query_scalar(
++        "INSERT INTO workflow_dispatch_eligibility_events
++            (eligibility_event_id, activation_id, previous_next_eligible_at,
++             new_next_eligible_at, cause_class, command_id)
++         SELECT $1, activation_id, initial_next_eligible_at,
++                pg_catalog.clock_timestamp() + make_interval(secs => $2::double precision),
++                'SCHEDULER_DEFER', $3
++           FROM workflow_activations WHERE node_visit_id=$4
++         RETURNING new_next_eligible_at",
++    )
++    .bind(Uuid::new_v4())
++    .bind(trial_seconds)
++    .bind(Uuid::new_v4())
++    .bind(fixture.visit)
++    .fetch_one(&fixture.pool)
++    .await
++    .expect("future eligibility fixture");
++    let business_before = fixture.business().await;
++    let (wake_app, wake_path, wake_token, wake_key, wake_body) = (
++        write_app.clone(),
++        path.clone(),
++        write_token.clone(),
++        key.clone(),
++        envelope.clone(),
++    );
++    let writer = tokio::spawn(async move {
++        do_post(wake_app, &wake_path, &wake_token, wake_body, &wake_key).await
++    });
++
++    let (start, insert_start, wait, query, blockers, observed_parked): (
++        DateTime<Utc>, DateTime<Utc>, String, String, Vec<i32>, DateTime<Utc>,
++    ) = tokio::time::timeout(Duration::from_secs(8), async {
++        loop {
++            if let Some(row) = sqlx::query_as(
++                "SELECT xact_start, query_start, wait_event, query, pg_catalog.pg_blocking_pids(pid),
++                        pg_catalog.clock_timestamp()
++                   FROM pg_catalog.pg_stat_activity
++                  WHERE pid=$1 AND wait_event_type='Lock' AND wait_event='advisory'
++                    AND $2 = ANY(pg_catalog.pg_blocking_pids(pid))
++                    AND query LIKE '%INSERT INTO workflow_dispatch_eligibility_events%'",
++            )
++            .bind(b_pid)
++            .bind(a_pid)
++            .fetch_optional(&fixture.pool)
++            .await
++            .unwrap() {
++                break row;
++            }
++            assert!(!writer.is_finished(), "Wake exited without reaching the AFTER INSERT barrier");
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await
++    .expect("actual Wake INSERT reached its AFTER INSERT barrier");
++    assert!(start <= insert_start && insert_start <= observed_parked && observed_parked < t);
++    assert_eq!(
++        due(read_app.clone(), &read_token, fixture.visit).await,
++        None
++    );
++    if cross_before_commit {
++        sqlx::query(
++            "SELECT pg_catalog.pg_sleep(GREATEST(0::double precision,
++              EXTRACT(EPOCH FROM ($1::timestamptz - pg_catalog.clock_timestamp()))::double precision) + 0.075)",
++        )
++        .bind(t)
++        .execute(&fixture.pool)
++        .await
++        .unwrap();
++    }
++
++    let pre_reader = clock_time(&fixture.pool).await;
++    let while_uncommitted = due(read_app.clone(), &read_token, fixture.visit).await;
++    let post_reader = clock_time(&fixture.pool).await;
++    let still_parked: bool = sqlx::query_scalar("SELECT $1 = ANY(pg_catalog.pg_blocking_pids($2))")
++        .bind(a_pid)
++        .bind(b_pid)
++        .fetch_one(&fixture.pool)
++        .await
++        .unwrap();
++    assert!(
++        still_parked && !writer.is_finished(),
++        "Wake remains uncommitted during actual due read"
++    );
++    let uncommitted_seen: i64 = sqlx::query_scalar(
++        "SELECT count(*) FROM workflow_command_receipts WHERE principal_id=$1 AND idempotency_key=$2",
++    )
++    .bind(fixture.scheduler)
++    .bind(&key)
++    .fetch_one(&fixture.pool)
++    .await
++    .unwrap();
++    assert_eq!(uncommitted_seen, 0);
++    assert_eq!(fixture.business().await, business_before);
++    if cross_before_commit {
++        assert!(t < pre_reader);
++        let row = while_uncommitted
++            .as_ref()
++            .expect("actual due read returns old committed key T");
++        assert_eq!(timestamp(&row["nextEligibleAt"]), t);
++    } else {
++        assert!(post_reader < t);
++        assert_eq!(while_uncommitted, None);
++    }
++
++    let before_release: DateTime<Utc> = sqlx::query_scalar("SELECT pg_catalog.clock_timestamp()")
++        .fetch_one(&mut *a)
++        .await
++        .unwrap();
++    a.commit().await.expect("release diagnostic barrier");
++    let after_release = clock_time(&fixture.pool).await;
++    let (status, outcome) = tokio::time::timeout(Duration::from_secs(10), writer)
++        .await
++        .unwrap()
++        .unwrap();
++    let after_http = clock_time(&fixture.pool).await;
++    assert_eq!(status, 200, "{outcome}");
++    assert_eq!(outcome["wakeApplied"], true);
++    let command = fixture.receipt(&key, 200, &outcome).await;
++    let (previous, sample, eligibility_created): (DateTime<Utc>, DateTime<Utc>, DateTime<Utc>) =
++        sqlx::query_as(
++            "SELECT previous_next_eligible_at, new_next_eligible_at, created_at
++               FROM workflow_dispatch_eligibility_events WHERE command_id=$1",
++        )
++        .bind(command)
++        .fetch_one(&fixture.pool)
++        .await
++        .unwrap();
++    let (event, event_created): (Value, DateTime<Utc>) =
++        sqlx::query_as("SELECT event_data, created_at FROM workflow_events WHERE command_id=$1")
++            .bind(command)
++            .fetch_one(&fixture.pool)
++            .await
++            .unwrap();
++    let (receipt_created, receipt_completed): (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
++        "SELECT created_at, completed_at FROM workflow_command_receipts WHERE command_id=$1",
++    )
++    .bind(command)
++    .fetch_one(&fixture.pool)
++    .await
++    .unwrap();
++    assert_eq!(previous, t);
++    assert!(sample <= insert_start && sample < t);
++    assert_eq!(sample == start, clock == Clock::NativeNow);
++    assert!(start <= sample);
++    assert_eq!(
++        (
++            eligibility_created,
++            event_created,
++            receipt_created,
++            receipt_completed
++        ),
++        (start, start, start, start)
++    );
++    assert_eq!(timestamp(&outcome["nextEligibleAt"]), sample);
++    assert_eq!(timestamp(&event["new_next_eligible_at"]), sample);
++    assert_eq!(timestamp(&event["previous_next_eligible_at"]), t);
++    let business_after = fixture.business().await;
++    assert_eq!(
++        business_after,
++        (
++            business_before.0 + 1,
++            business_before.1 + 1,
++            business_before.2 + 1
++        )
++    );
++    let committed = due(read_app, &read_token, fixture.visit)
++        .await
++        .expect("Wake applied key is due");
++    assert_eq!(timestamp(&committed["nextEligibleAt"]), sample);
++    if let Some(row) = &while_uncommitted {
++        assert_eq!(row["dispatchIntentId"], committed["dispatchIntentId"]);
++        assert!(timestamp(&committed["nextEligibleAt"]) < timestamp(&row["nextEligibleAt"]));
++    }
++    let audit = fixture.audit(command).await;
++    assert_eq!(audit, vec![("WAKE_APPLIED".into(), None)]);
++    assert_eq!(
++        do_post(write_app, &path, &write_token, envelope, &key).await,
++        (200, outcome.clone())
++    );
++    assert_eq!(fixture.audit(command).await, audit);
++    assert_eq!(fixture.business().await, business_after);
++
++    println!(
++        "WAKE_MVCC_OBS {}",
++        json!({
++            "variant": format!("{clock:?}"), "case": if cross_before_commit { "cross-before-commit" } else { "commit-before-t" },
++            "eligibility_boundary_t": t, "command_id": command, "a_pid": a_pid, "b_pid": b_pid, "actual_reader_pid": reader_pid,
++            "writer_search_path": writer_search_path, "reader_search_path": reader_path, "other_writer_now_is_native": fallback_unchanged,
++            "b_tx_start": start, "diagnostic_lock": barrier, "application_clock_sample": sample,
++            "insert_query_started_at": insert_start, "insert_query": query, "wait_event": wait, "insert_blocking_pids": blockers,
++            "insert_parked_observed_at": observed_parked, "reader_start_bracket": [pre_reader, post_reader],
++            "actual_due_while_uncommitted": while_uncommitted, "writer_still_parked_after_read": still_parked,
++            "writer_receipt_rows_visible_during_wait": uncommitted_seen, "actual_due_after_commit": committed,
++            "barrier_release_bracket": [before_release, after_release], "after_wake_response": after_http,
++            "http_status": status, "http_body": outcome, "eligibility_created_at": eligibility_created,
++            "event": event, "event_created_at": event_created, "receipt_created_at": receipt_created,
++            "receipt_completed_at": receipt_completed, "audit": audit,
++            "business_before": business_before, "business_after": business_after,
++            "same_key_replay_unchanged": true, "previously_returned_key_moved_backward": cross_before_commit,
++        })
++    );
++    read_pool.close().await;
++    write_pool.close().await;
++}
++
++#[tokio::test]
++#[ignore = "run via the isolated owned PostgreSQL MVCC harness"]
++async fn native_now_crosses_eligibility_while_actual_insert_uncommitted() {
++    run_case(Clock::NativeNow, true).await;
++}
++
++#[tokio::test]
++#[ignore = "run via the isolated owned PostgreSQL MVCC harness"]
++async fn post_lock_wall_sample_crosses_eligibility_while_actual_insert_uncommitted() {
++    run_case(Clock::SamplePostLockWall, true).await;
++}
++
++#[tokio::test]
++#[ignore = "run via the isolated owned PostgreSQL MVCC harness"]
++async fn native_commit_before_eligibility_control() {
++    run_case(Clock::NativeNow, false).await;
++}
++
++#[tokio::test]
++#[ignore = "run via the isolated owned PostgreSQL MVCC harness"]
++async fn post_lock_wall_commit_before_eligibility_control() {
++    run_case(Clock::SamplePostLockWall, false).await;
++}

@@ -1,0 +1,328 @@
+diff --git a/tests/visit_activation_v1/wake_receipts.rs b/tests/visit_activation_v1/wake_receipts.rs
+index 7dec99d..2a057e4 100644
+--- a/tests/visit_activation_v1/wake_receipts.rs
++++ b/tests/visit_activation_v1/wake_receipts.rs
+@@ -7,6 +7,9 @@ use svc_workflow::application::workflow_instance::wake::wake_dispatch_intent;
+ use svc_workflow::domain::workflow_instance::commands::WakeDispatchIntentCommand;
+ use svc_workflow::domain::workflow_instance::errors::WakeDispatchIntentError;
+ 
++#[path = "lock_wait_probe.rs"]
++mod lock_wait_probe;
++
+ struct Fixture {
+     pool: PgPool,
+     owner: Uuid,
+diff --git a/tests/visit_activation_v1/lock_wait_probe.rs b/tests/visit_activation_v1/lock_wait_probe.rs
+new file mode 100644
+index 0000000..82cba76
+--- /dev/null
++++ b/tests/visit_activation_v1/lock_wait_probe.rs
+@@ -0,0 +1,308 @@
++//! Isolated observation of the existing Wake command and due read paths.
++
++use super::*;
++use chrono::{DateTime, Utc};
++use std::time::Duration;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Case {
++    CrossedWhileWaiting,
++    AlreadyDueBeforeLock,
++    StillFutureAfterLock,
++}
++
++async fn db_clock(pool: &PgPool) -> DateTime<Utc> {
++    sqlx::query_scalar("SELECT clock_timestamp()")
++        .fetch_one(pool)
++        .await
++        .expect("observer clock")
++}
++
++fn instant(value: &Value) -> DateTime<Utc> {
++    DateTime::parse_from_rfc3339(value.as_str().expect("timestamp string"))
++        .expect("RFC3339 timestamp")
++        .with_timezone(&Utc)
++}
++
++async fn read_due(app: axum::Router, token: &str, visit: Uuid) -> Option<Value> {
++    let (status, body) = do_get(app, "/internal/v1/dispatch-intents?limit=100", token).await;
++    assert_eq!(status, 200, "authorized owing read: {body}");
++    let rows: Vec<_> = body["items"]
++        .as_array()
++        .expect("due items")
++        .iter()
++        .filter(|row| row["nodeVisitId"] == json!(visit))
++        .cloned()
++        .collect();
++    assert!(rows.len() < 2, "target visit only once in due feed");
++    rows.into_iter().next()
++}
++
++async fn run_case(case: Case) {
++    let fixture = Fixture::new().await;
++    let jwks = common::MockJwksServer::start().await;
++    let app = build_app(fixture.pool.clone(), &jwks.url, vec![]);
++    let write_token = direct_token(fixture.scheduler, "workflow.execute", &jwks.key_pair);
++    let read_token = direct_token(fixture.scheduler, "workflow.read", &jwks.key_pair);
++    let body = json!({ "expectedWorkflowStateVersion": fixture.version });
++    let key = format!("wake-lock-probe-{case:?}-{}", Uuid::new_v4());
++    let path = fixture.path();
++
++    let mut tx_a = fixture.pool.begin().await.expect("begin transaction A");
++    let a_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
++        .fetch_one(&mut *tx_a)
++        .await
++        .unwrap();
++    let held_row: Uuid = sqlx::query_scalar(
++        "SELECT workflow_instance_id FROM workflow_instances
++          WHERE workflow_instance_id=$1 FOR UPDATE",
++    )
++    .bind(fixture.instance)
++    .fetch_one(&mut *tx_a)
++    .await
++    .expect("A holds target workflow instance row");
++    assert_eq!(held_row, fixture.instance);
++
++    // Seed only the isolated dataset. There is no claim of a production defer writer.
++    let due_at: DateTime<Utc> = if case == Case::AlreadyDueBeforeLock {
++        sqlx::query_scalar(
++            "SELECT initial_next_eligible_at FROM workflow_activations WHERE node_visit_id=$1",
++        )
++        .bind(fixture.visit)
++        .fetch_one(&fixture.pool)
++        .await
++        .unwrap()
++    } else {
++        let seconds = if case == Case::CrossedWhileWaiting {
++            4
++        } else {
++            3600
++        };
++        sqlx::query_scalar(
++            "INSERT INTO workflow_dispatch_eligibility_events
++                    (eligibility_event_id, activation_id, previous_next_eligible_at,
++                     new_next_eligible_at, cause_class, command_id)
++             SELECT $1, activation_id, initial_next_eligible_at,
++                    clock_timestamp() + make_interval(secs => $2::double precision),
++                    'SCHEDULER_DEFER', $3
++               FROM workflow_activations WHERE node_visit_id=$4
++             RETURNING new_next_eligible_at",
++        )
++        .bind(Uuid::new_v4())
++        .bind(f64::from(seconds))
++        .bind(Uuid::new_v4())
++        .bind(fixture.visit)
++        .fetch_one(&fixture.pool)
++        .await
++        .expect("synthetic future eligibility")
++    };
++    let before = fixture.business().await;
++    let b_app = app.clone();
++    let b_token = write_token.clone();
++    let b_key = key.clone();
++    let b_path = path.clone();
++    let b_body = body.clone();
++    let b = tokio::spawn(async move { do_post(b_app, &b_path, &b_token, b_body, &b_key).await });
++
++    let (b_pid, b_start, lock_query_start, wait, blockers, lock_query, observed_wait_at): (
++        i32,
++        DateTime<Utc>,
++        DateTime<Utc>,
++        String,
++        Vec<i32>,
++        String,
++        DateTime<Utc>,
++    ) = tokio::time::timeout(Duration::from_secs(8), async {
++        loop {
++            if let Some(observation) = sqlx::query_as(
++                "SELECT pid, xact_start, query_start, wait_event, pg_blocking_pids(pid),
++                        query, clock_timestamp()
++                   FROM pg_stat_activity
++                  WHERE datname=current_database() AND backend_type='client backend'
++                    AND wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(pid))
++                    AND query LIKE 'SELECT workflow_state_version, current_node_visit_id,%'
++                    AND query LIKE '%FOR UPDATE%'",
++            )
++            .bind(a_pid)
++            .fetch_optional(&fixture.pool)
++            .await
++            .expect("B lock observation")
++            {
++                break observation;
++            }
++            assert!(!b.is_finished(), "Wake exited before reaching the lock");
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await
++    .expect("B waited on A's row lock");
++    assert_ne!(a_pid, b_pid);
++
++    let due_before_crossing = read_due(app.clone(), &read_token, fixture.visit).await;
++    if case == Case::CrossedWhileWaiting {
++        assert!(b_start <= observed_wait_at && observed_wait_at < due_at);
++        assert_eq!(due_before_crossing, None, "target must start ineligible");
++        sqlx::query(
++            "SELECT pg_sleep(GREATEST(0::double precision,
++                 EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))::double precision) + 0.075)",
++        )
++        .bind(due_at)
++        .execute(&fixture.pool)
++        .await
++        .expect("wait past DB eligibility boundary");
++    }
++
++    let due_while_locked = read_due(app.clone(), &read_token, fixture.visit).await;
++    match case {
++        Case::StillFutureAfterLock => assert_eq!(due_while_locked, None),
++        _ => assert_eq!(
++            instant(&due_while_locked.as_ref().expect("authorized due result")["nextEligibleAt"]),
++            due_at,
++        ),
++    }
++    let still_blocked: bool = sqlx::query_scalar("SELECT $1 = ANY(pg_blocking_pids($2))")
++        .bind(a_pid)
++        .bind(b_pid)
++        .fetch_one(&fixture.pool)
++        .await
++        .unwrap();
++    assert!(
++        still_blocked && !b.is_finished(),
++        "B still blocked after due read"
++    );
++    let before_release: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
++        .fetch_one(&mut *tx_a)
++        .await
++        .unwrap();
++    tx_a.commit().await.expect("release A's target row lock");
++    let after_release = db_clock(&fixture.pool).await;
++    let (status, outcome) = tokio::time::timeout(Duration::from_secs(10), b)
++        .await
++        .expect("B completion after A released")
++        .expect("Wake task completed");
++    let after_completion = db_clock(&fixture.pool).await;
++
++    assert_eq!(status, 200, "{outcome}");
++    let business = fixture.business().await;
++    let command = fixture.receipt(&key, 200, &outcome).await;
++    let audit = fixture.audit(command).await;
++    let (receipt_created, receipt_completed): (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
++        "SELECT created_at, completed_at FROM workflow_command_receipts WHERE command_id=$1",
++    )
++    .bind(command)
++    .fetch_one(&fixture.pool)
++    .await
++    .unwrap();
++    let facts: Vec<(DateTime<Utc>, DateTime<Utc>, DateTime<Utc>, String)> = sqlx::query_as(
++        "SELECT previous_next_eligible_at, new_next_eligible_at, created_at, cause_class
++           FROM workflow_dispatch_eligibility_events WHERE command_id=$1",
++    )
++    .bind(command)
++    .fetch_all(&fixture.pool)
++    .await
++    .unwrap();
++    let events: Vec<(DateTime<Utc>, String, Value)> = sqlx::query_as(
++        "SELECT created_at, event_type, event_data FROM workflow_events WHERE command_id=$1",
++    )
++    .bind(command)
++    .fetch_all(&fixture.pool)
++    .await
++    .unwrap();
++    let due_after = read_due(app.clone(), &read_token, fixture.visit).await;
++    assert_eq!(
++        do_post(app, &path, &write_token, body, &key).await,
++        (200, outcome.clone()),
++        "same-key retry reproduces original envelope",
++    );
++    assert_eq!(
++        fixture.business().await,
++        business,
++        "replay produces no effect"
++    );
++    assert_eq!(fixture.audit(command).await, audit);
++    let wall_class = if due_at <= before_release {
++        "ALREADY_DUE"
++    } else if due_at > after_completion {
++        "APPLIED"
++    } else {
++        "UNRESOLVED_FROM_BOUNDS"
++    };
++    println!(
++        "WAKE_LOCK_OBS {}",
++        json!({
++            "case": format!("{case:?}"), "principle": "test fixture; same unmodified Wake Rust under both clocks",
++            "key": key, "command_id": command, "workflow_instance_id": fixture.instance, "node_visit_id": fixture.visit,
++            "target_initial_eligibility": due_at,
++            "locks": { "a_pid": a_pid, "b_pid": b_pid, "b_xact_start": b_start, "b_lock_query_start": lock_query_start,
++                "wait_event": wait, "blocking_pids": blockers, "query": lock_query, "observed_at": observed_wait_at,
++                "still_blocked_after_due_reader": still_blocked },
++            "due_feed_initial": due_before_crossing, "due_feed_while_locked": due_while_locked, "due_feed_after": due_after,
++            "clock_before_a_commit": before_release, "clock_after_a_commit": after_release,
++            "clock_after_b_complete": after_completion,
++            "observed_b_transaction_now": receipt_created, "receipt_completed_at": receipt_completed,
++            "eligibility_facts": facts.iter().map(|(prev, new, created, cause)| json!({
++                "previous_next_eligible_at": prev, "new_next_eligible_at": new, "created_at": created, "cause": cause,
++            })).collect::<Vec<_>>(),
++            "business_events": events.iter().map(|(created, kind, payload)| json!({"created_at": created, "type": kind, "payload": payload})).collect::<Vec<_>>(),
++            "business_before": before, "business_after": business, "audit": audit,
++            "http_status": status, "http_body": outcome, "replay_same_receipt_and_counts": true,
++            "post_lock_wall_clock_counterfactual": wall_class,
++        })
++    );
++
++    assert_eq!(b_start, receipt_created);
++    assert_eq!(receipt_created, receipt_completed);
++    assert!(before_release <= after_release && after_release <= after_completion);
++    match case {
++        Case::AlreadyDueBeforeLock => {
++            assert!(due_at <= b_start);
++            assert_eq!(outcome["reason"], "ALREADY_DUE");
++            assert_eq!(outcome["wakeApplied"], false);
++            assert_eq!(business, before);
++            assert!(facts.is_empty() && events.is_empty());
++            assert_eq!(
++                audit,
++                vec![("WAKE_NO_OP".into(), Some("ALREADY_DUE".into()))]
++            );
++            assert_eq!(wall_class, "ALREADY_DUE");
++        }
++        Case::CrossedWhileWaiting | Case::StillFutureAfterLock => {
++            assert!(b_start < due_at);
++            assert_eq!(outcome["wakeApplied"], true);
++            assert_eq!(business, (before.0 + 1, before.1 + 1, before.2 + 1));
++            assert_eq!(facts.len(), 1);
++            assert_eq!(events.len(), 1);
++            assert_eq!(facts[0].0, due_at);
++            assert_eq!(facts[0].1, b_start);
++            assert_eq!(facts[0].2, b_start);
++            assert_eq!(events[0].0, b_start);
++            assert_eq!(instant(&events[0].2["new_next_eligible_at"]), b_start);
++            assert_eq!(instant(&outcome["nextEligibleAt"]), b_start);
++            assert_eq!(
++                instant(&due_after.expect("due after applied")["nextEligibleAt"]),
++                b_start
++            );
++            assert_eq!(audit, vec![("WAKE_APPLIED".into(), None)]);
++            if case == Case::CrossedWhileWaiting {
++                assert_eq!(wall_class, "ALREADY_DUE");
++            } else {
++                assert_eq!(wall_class, "APPLIED");
++            }
++        }
++    }
++}
++
++#[tokio::test]
++async fn diagnostic_crosses_eligibility_during_real_lock_wait() {
++    run_case(Case::CrossedWhileWaiting).await;
++}
++
++#[tokio::test]
++async fn diagnostic_control_already_due_before_real_lock_wait() {
++    run_case(Case::AlreadyDueBeforeLock).await;
++}
++
++#[tokio::test]
++async fn diagnostic_control_still_future_after_real_lock_wait() {
++    run_case(Case::StillFutureAfterLock).await;
++}

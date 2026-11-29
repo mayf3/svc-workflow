@@ -1,0 +1,63 @@
+{
+  "status": "PASS_LOCAL_PG_REGRESSIONS",
+  "suite": "wake",
+  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/exact-tree",
+  "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
+  "source_manifest_sha256": "8d9b091703e4157dcc6c408e5e2e1588bb2e2cbcdd7146bfc618cab6cd329452",
+  "runner_sha256": "71782d1aba301612f6499eece70dfff156188a57c58c1f92c78224832d8902d2",
+  "commands": [
+    {
+      "name": "wake-codec",
+      "arguments": [
+        "test",
+        "--locked",
+        "--lib",
+        "wake_transaction::tests",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "test_counts": [
+        {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "elapsed_seconds": 91.028
+    },
+    {
+      "name": "visit-activation",
+      "arguments": [
+        "test",
+        "--locked",
+        "--test",
+        "28_visit_activation_v1",
+        "--",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "test_counts": [
+        {
+          "passed": 17,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "elapsed_seconds": 46.989
+    }
+  ],
+  "boundaries": [
+    "disposable local PostgreSQL, no production access",
+    "Rust/SQL regression evidence, not a proof of PostgreSQL or live-task acceptance",
+    "deferred constraint rejection is a known rollback, not lost commit acknowledgement"
+  ],
+  "postgres_version": "postgres (PostgreSQL) 16.16 (Homebrew)",
+  "cargo_version": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
+  "rustc_version": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "package_artifacts_cleaned": true,
+  "cluster_ownership_verified_before_writes": true,
+  "database_identity": "formal_tests|postgres|127.0.0.1|52691",
+  "owned_postgres_stopped": true,
+  "sources_unchanged": true
+}
