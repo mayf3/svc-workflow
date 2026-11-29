@@ -1,7 +1,7 @@
 ---
 spec_id: SVC_WORKFLOW_WAKE_ALREADY_DUE_SEMANTICS_V1
 title: Wake already-due semantics — bounded clarification of ACC-VAI-005 / CTR-VAI-008
-status: proposed
+status: accepted
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -10,6 +10,17 @@ repo: mayf3/svc-workflow
 date: 2026-11-29
 base_head: c50ab2ac98decceaa26138a282c34dd92ede0ddc
 candidate_head: a22a0180ebf0775d42f9e54f09eed33a2de9ed25
+accepted_date: 2026-11-29
+accepted_by: mayf3
+accepted_reviewed_head: cec0187b4d8fb434a94404d7a7a360607b7df739
+accepted_reviewed_spec_blob: 617702cc1fc61a681fe3f7eb3886d9aeeca2e90b
+accepted_reviewed_spec_sha256: de714dd606ad00f5be33b3342ea94daa8854d093ea2264f8c18abe29e1b697ff
+independent_review_record: docs/evidence/wake-final-20261129/spec-review.json
+independent_review_record_sha256: bd146d9f8af7390d5ce3d38afe36b72252d734b67398b299236df622fc6d0a67
+acceptance_record: docs/evidence/wake-final-20261129/owner-acceptance.json
+acceptance_record_sha256: e0294292c9502fda85746304db29474789bd38b10834fd2261513ab50613f3a7
+acceptance_delta_class: lifecycle_provenance_only
+semantic_delta_from_reviewed_head: none
 architecture_authority: SVC_WORKFLOW_ARCHITECTURE_V0_4_7
 scope:
   - mayf3/svc-workflow
@@ -35,7 +46,7 @@ owners:
 
 This is a bounded interpretation amendment under the repository's accepted named-amendment form (see §3). It does not supersede `SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3` and does not change any implementation. The behavior it names already exists in the PR #142 candidate and in the implementation base; this Spec makes the accepted meaning explicit, so that `ACC-VAI-005` and `CTR-DKC-004` no longer read as mutually exclusive.
 
-Status: **proposed**. Acceptance by the repository owner and independent exact-revision review are the remaining lifecycle acts; until then this Spec authorizes no new implementation beyond the already-accepted `CTR-VAI-008` behavior it interprets.
+Status: **accepted** (lifecycle/provenance delta only; the reviewed normative body is unchanged). Accepted by the repository owner on 2026-11-29 after an independent exact-revision review of head `cec0187b...` (record: `docs/evidence/wake-final-20261129/spec-review.json`). Acceptance authorizes no new implementation beyond the already-accepted `CTR-VAI-008` behavior it interprets.
 
 ## 1. Goal
 

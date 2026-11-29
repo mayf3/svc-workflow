@@ -1,0 +1,17 @@
+{
+  "schema": "svc-workflow-owner-spec-acceptance/v1",
+  "spec_id": "SVC_WORKFLOW_WAKE_ALREADY_DUE_SEMANTICS_V1",
+  "accepted_by": "mayf3 (repository owner)",
+  "accepted_date": "2026-11-29",
+  "accepted_reviewed_head": "cec0187b4d8fb434a94404d7a7a360607b7df739",
+  "accepted_reviewed_spec_blob": "617702cc1fc61a681fe3f7eb3886d9aeeca2e90b",
+  "accepted_reviewed_spec_sha256": "de714dd606ad00f5be33b3342ea94daa8854d093ea2264f8c18abe29e1b697ff",
+  "independent_review_record": "docs/evidence/wake-final-20261129/spec-review.json",
+  "independent_review_record_sha256": "bd146d9f8af7390d5ce3d38afe36b72252d734b67398b299236df622fc6d0a67",
+  "independent_review_verdict": "PASS",
+  "acceptance_basis": "Owner decision direction in the 2026-11-29 finalization task: Decision 1 = B (already-due durable ALREADY_DUE NoOp), Decision 2 = A (retain CTR-DKC-004's absolute guarantee), Decision 3 = DEFERRED (future SCHEDULER_DEFER decides time/coordination semantics), plus the explicit instruction to complete the proposed Spec's formal Owner acceptance under the existing lifecycle.",
+  "acceptance_delta_class": "lifecycle_provenance_only",
+  "semantic_delta_from_reviewed_head": "none",
+  "implementation_authority_effect": "none beyond CTR-VAI-008 behavior already accepted and implemented; no new code, wire, migration or production action is authorized",
+  "notes": "The reviewed normative body is unchanged. The acceptance delta is lifecycle/provenance only: frontmatter lifecycle fields, one status/provenance paragraph replacing the proposed-status sentence, and this record. VAI V3 original text and historical authority remain unmodified."
+}
