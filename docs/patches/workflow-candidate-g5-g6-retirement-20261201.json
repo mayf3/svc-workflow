@@ -1,0 +1,14 @@
+{
+  "schema": "workflow-candidate-patch-delivery/v1",
+  "source_base": "330be4efe430a37536fd3dc89b2de877bc589125",
+  "source_tested_head": "801a5c65ec0b04191430480c9587a046f36daa81",
+  "source_tree": "e0bdacc7ed7635965564857d1ec0a7c60745c224",
+  "patch_path": "docs/patches/workflow-candidate-g5-g6-retirement-20261201.patch",
+  "patch_bytes": 44575,
+  "patch_sha256": "0a1c01f3850d003577b37fb802e5387694fce280662af88a679d8fdc05f01cde",
+  "clean_base_apply_exit_code": 0,
+  "applied_tree": "e0bdacc7ed7635965564857d1ec0a7c60745c224",
+  "applied_tree_equals_tested_tree": true,
+  "delivery_scope": "Historical branch patch only; no mainline runtime change, history import, schema migration or deployment.",
+  "remote_source_base_observation": "GitHub commit lookup returned No commit found on 2026-12-01; old unrelated history was not republished."
+}

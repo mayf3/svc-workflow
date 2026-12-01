@@ -1,0 +1,900 @@
+From 9e1468de9ee02527fcc736b119a74d17a62b3a17 Mon Sep 17 00:00:00 2001
+From: review <review@local>
+Date: Tue, 1 Dec 2026 17:39:24 +0800
+Subject: [PATCH 1/2] fix: retire incomplete G5 and G6 runtime wiring
+
+---
+ .../G6_FAST_PATH_RETIREMENT_20261201.md       |  33 ++
+ src/main.rs                                   |  27 +-
+ src/store/postgres/mod.rs                     |   3 +-
+ src/store/postgres/outbox_notify.rs           | 337 ------------------
+ .../postgres/responsibility_repository.rs     |   5 +-
+ .../transition_transaction.rs                 |  59 ---
+ tests/36_execution_control_v1.rs              | 196 ++++++++++
+ 7 files changed, 238 insertions(+), 422 deletions(-)
+ create mode 100644 docs/reports/G6_FAST_PATH_RETIREMENT_20261201.md
+ delete mode 100644 src/store/postgres/outbox_notify.rs
+
+diff --git a/docs/reports/G6_FAST_PATH_RETIREMENT_20261201.md b/docs/reports/G6_FAST_PATH_RETIREMENT_20261201.md
+new file mode 100644
+index 0000000..3088647
+--- /dev/null
++++ b/docs/reports/G6_FAST_PATH_RETIREMENT_20261201.md
+@@ -0,0 +1,33 @@
++# Retire incomplete G5/G6 runtime wiring — 2026-12-01
++
++## Mandate and scope
++
++Owner requested direct repair after the workflow audit; root delegated this source-only isolated historical-candidate repair. No deployment, original-checkout modification, migration, or production change is included.
++
++- Base: `330be4efe430a37536fd3dc89b2de877bc589125`.
++- Branch: `codex/workflow-g6-safety-20261201`.
++- Route: REUSE / BRIEF / DURABLE; restore existing business transitions and the durable-outbox delivery contract in `SVC_WORKFLOW_EXECUTION_CONTROL_V1`.
++- This historical candidate has separate history and a conflicting migration 0029 relative to current main. **The entire branch is not a release candidate or a mainline cherry-pick plan.** No schema is ported across that boundary.
++
++## G6 retirement
++
++The generic NOTIFY consumer and its startup task are removed. Its empty success callback falsely wrote `delivered_at` without making a delivery attempt; its shutdown sender was also dropped during startup. A stale `WORKFLOW_OUTBOX_NOTIFY_ENABLED=true` now produces a retirement warning and cannot enable a consumer. The existing configured real reconciler remains the only delivery path. No replacement callback, fast path, or runtime flag is introduced.
++
++## G5 isolation
++
++The transition transaction file is restored byte-for-byte to its pre-G5 implementation (`6dbc285^`), removing exactly the three G5 insertions: pre-receipt global budget reservation, terminal reservation settlement, and RETURN sidecar responsibility insertion. Existing state/version, authorization, RETURN limit, owner escalation, idempotency receipt, and atomic business/outbox behavior are retained.
++
++The abandoned wiring reserved budget before the idempotency gate, committed that reservation on receipt replay, used one global root key, had no real seed lifecycle, and left nonterminal reservations unsettled. Its lease helper had no actual runtime dispatcher. Inventing a capacity seed or another enabling flag would not satisfy those missing business premises.
++
++The prototype repository module is restricted to `#[cfg(test)]`; normal service builds have no budget/responsibility prototype helpers. Historical tables and isolated prototype tests are retained without editing migration history. This is explicit prototype isolation, not implementation of the complete budget/lease requirements.
++
++## Validation
++
++Tests run only against the task-owned loopback PostgreSQL 16 cluster, in a separate database from current-main tests. The executable regression clears inherited environment, uses an empty task-owned `.env`, copies only the branch's migrations, and uses a loopback mock JWKS endpoint. It cannot inherit production configuration.
++
++- Real transition regression: a valid transition succeeds without any prototype budget seed; an exhausted prototype row cannot charge/block receipt replay; replay adds no business event; stale business work remains rejected.
++- Real executable regression: create durable FORUM_EVENT and EXECUTION_KICK facts, start the actual service with the retired true flag and canonical delivery explicitly dormant, then restart it; both launches must leave the exact payloads and undelivered markers unchanged.
++- `cargo test --offline --locked --test 36_execution_control_v1 -- --test-threads=1 --nocapture`: **7 passed, 0 failed, 0 ignored**, 19.27 seconds. Includes the five existing creation/transition/RETURN/escalation/outbox tests and both new real regressions. Initial harness-only failures (missing test membership and runtime migration directory) were corrected without changing production semantics.
++- `git diff --check`: passed. The transition file equals the pre-G5 file byte-for-byte; normal service builds exclude the prototype repository.
++
++Existing historical branch divergence and unfinished higher-level unattended requirements remain release blockers. No deployment is performed.
+diff --git a/src/main.rs b/src/main.rs
+index dcec65b..fa4f705 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -62,31 +62,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "forum sync disabled (WORKFLOW_FORUM_SYNC_ENABLED unset) — outbox stays queued"
+         );
+     }
+-    // ZERO-OPS 2B-2 (night G6, feat/zero-ops-2b-overnight): outbox NOTIFY 快速
+-    // 路径——启动/重连严格顺序（LISTEN 专用会话 → 全量补扫 → 通知循环 +
+-    // 周期兜底 sweep）。COMPLETED+Outbox 同事务已在执行路径内；此循环只加速
+-    // 交付延迟，NOTIFY 丢失/队满由补扫兜底（事实永不丢失）。开关:
+-    // WORKFLOW_OUTBOX_NOTIFY_ENABLED=true 显式启用（缺省关闭=保持既有轮询节奏）。
++    // The unimplemented NOTIFY candidate was retired: it acknowledged rows
++    // without delivering them. Only the real reconciler above owns delivery.
+     if std::env::var("WORKFLOW_OUTBOX_NOTIFY_ENABLED").as_deref() == Ok("true") {
+-        let notify_pool = pool.clone();
+-        let (_notify_shutdown_tx, notify_shutdown) = tokio::sync::watch::channel(false);
+-        tokio::spawn(async move {
+-            let stats = svc_workflow::store::postgres::outbox_notify::run_notify_loop(
+-                notify_pool,
+-                svc_workflow::store::postgres::outbox_notify::OutboxNotifyConfig {
+-                    channel: "workflow_outbox_events".to_string(),
+-                    batch_limit: 100,
+-                    sweep_interval_ms: 30_000,
+-                },
+-                |_row| async move { Ok::<(), String>(()) }, // 交付语义=轮询消费方接管；此处仅触发唤醒
+-                notify_shutdown,
+-            )
+-            .await;
+-            tracing::info!(?stats, "outbox notify loop terminated");
+-        });
+-        tracing::info!("outbox NOTIFY fast-path enabled (channel=workflow_outbox_events)");
+-    } else {
+-        tracing::info!("outbox NOTIFY fast-path disabled (WORKFLOW_OUTBOX_NOTIFY_ENABLED unset)");
++        tracing::warn!("WORKFLOW_OUTBOX_NOTIFY_ENABLED is retired; durable rows remain owned by the configured reconciler");
+     }
+     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
+     tracing::info!(address = %config.bind_addr, "svc-workflow HTTP server listening");
+diff --git a/src/store/postgres/mod.rs b/src/store/postgres/mod.rs
+index 488ee15..1d86a08 100644
+--- a/src/store/postgres/mod.rs
++++ b/src/store/postgres/mod.rs
+@@ -9,10 +9,11 @@ pub(crate) mod import_receipt_validation;
+ pub mod legacy_import_repository;
+ pub mod migrations;
+ pub mod outbox;
+-pub mod outbox_notify;
+ pub mod pool;
+ pub mod provisioning_repository;
+ pub mod repository_rows;
++// Historical G5 experiments are not part of the service runtime.
++#[cfg(test)]
+ pub mod responsibility_repository;
+ pub mod workflow_instance_repository;
+ 
+diff --git a/src/store/postgres/outbox_notify.rs b/src/store/postgres/outbox_notify.rs
+deleted file mode 100644
+index e2b74da..0000000
+--- a/src/store/postgres/outbox_notify.rs
++++ /dev/null
+@@ -1,337 +0,0 @@
+-//! ZERO-OPS 2B-2 (night N4, branch feat/zero-ops-2b-overnight @1249ec42):
+-//! Outbox + NOTIFY 队满防丢 + 正确重连顺序。
+-//!
+-//! 启动/重连严格顺序（每次连接/重连都完整重放，绝不以通知代替补扫）：
+-//!   1. `LISTEN`（专用会话连接——LISTEN/NOTIFY 不走连接池多路复用）并提交；
+-//!   2. 新事务全量扫描待处理 Outbox（`next_pending_batch` 补扫，交付已达
+-//!      at-least-once 语义）；
+-//!   3. 进入通知消费循环（通知 → 增量补扫；周期 sweep 为兜底——NOTIFY 丢失
+-//!      /队满被丢弃也绝不丢 Outbox 事实）。
+-//!
+-//! 事务纪律（不变量）：业务事实行在业务事务内入队（COMPLETED+Outbox 同事务）；
+-//! `pg_notify` 只在事务 **提交之后** 尽力发送——NOTIFY 失败/被丢弃仅损失延迟，
+-//! 不损失事实（补扫兜底）。模块测试 T-notify-failure-no-loss 冻结此语义。
+-
+-use sqlx::postgres::PgListener;
+-use sqlx::PgPool;
+-use std::future::Future;
+-
+-/// 通知循环配置。
+-pub struct OutboxNotifyConfig {
+-    /// LISTEN 频道名（同业务侧 pg_notify 频道）。
+-    pub channel: String,
+-    /// 每次补扫/通知消费的批上限。
+-    pub batch_limit: i64,
+-    /// 兜底补扫间隔（毫秒）——与通知无关的定期全量扫描。
+-    pub sweep_interval_ms: u64,
+-}
+-
+-/// 循环统计（可观测面：交付/扫描/重连计数）。
+-#[derive(Default, Clone, Copy, Debug)]
+-pub struct NotifyLoopStats {
+-    pub backlog_drained: u64,
+-    pub notification_drains: u64,
+-    pub sweeps: u64,
+-    pub reconnects: u64,
+-}
+-
+-/// 交付一批 due Outbox 行：对每行调用 `deliver`，成功即 mark_delivered。
+-/// 返回本批成功交付数。deliver 失败的行**不**标记（留给下轮 at-least-once）。
+-pub async fn drain_due_batch<F, Fut, E>(
+-    pool: &PgPool,
+-    limit: i64,
+-    mut deliver: F,
+-) -> Result<u64, sqlx::Error>
+-where
+-    E: std::fmt::Display,
+-    F: FnMut(crate::store::postgres::outbox::OutboxRow) -> Fut,
+-    Fut: Future<Output = Result<(), E>>,
+-{
+-    let rows = crate::store::postgres::outbox::next_pending_batch(pool, limit).await?;
+-    let mut delivered = 0u64;
+-    for row in rows {
+-        let outbox_id = row.outbox_id;
+-        match deliver(row).await {
+-            Ok(()) => {
+-                crate::store::postgres::outbox::mark_delivered(pool, outbox_id).await?;
+-                delivered += 1;
+-            }
+-            Err(error) => {
+-                warn_delivery_failure(&outbox_id, &error);
+-            }
+-        }
+-    }
+-    Ok(delivered)
+-}
+-
+-fn warn_delivery_failure<E: std::fmt::Display>(_row: &impl std::fmt::Debug, error: &E) {
+-    eprintln!("[outbox-notify] delivery attempt failed (will retry): {error}");
+-}
+-
+-/// 启动/重连 Phase 2：全量补扫——清空当前全部 due 行（多次批循环直到尽）。
+-pub async fn full_backlog_scan<F, Fut, E>(
+-    pool: &PgPool,
+-    batch_limit: i64,
+-    deliver: F,
+-) -> Result<u64, sqlx::Error>
+-where
+-    E: std::fmt::Display,
+-    F: Fn(crate::store::postgres::outbox::OutboxRow) -> Fut + Copy,
+-    Fut: Future<Output = Result<(), E>>,
+-{
+-    let mut total = 0u64;
+-    loop {
+-        let drained = drain_due_batch(pool, batch_limit, deliver).await?;
+-        total += drained;
+-        if drained < batch_limit as u64 {
+-            break;
+-        }
+-    }
+-    Ok(total)
+-}
+-
+-/// NOTIFY 提交后尽力发送：业务事务 **提交后** 调用；pg_notify 失败仅返回
+-/// false 并由调用方记录（Outbox 事实已提交，补扫兜底保证最终被消费）。
+-/// 绝不向上抛错——NOTIFY 永远不承担事实责任。
+-pub async fn notify_after_commit_best_effort(
+-    pool: &PgPool,
+-    channel: &str,
+-    payload: &str,
+-) -> bool {
+-    let attempt = sqlx::query("SELECT pg_notify($1, $2)")
+-        .bind(channel)
+-        .bind(payload)
+-        .execute(pool)
+-        .await;
+-    matches!(attempt, Ok(_))
+-}
+-
+-/// 通知消费循环（Phase 1→2→3 + 重连重放）。`shutdown` 收到信号时优雅返回。
+-/// LISTEN 连接为专用会话（不走 pool）——直连/会话池要求在此显式成立。
+-pub async fn run_notify_loop<F, Fut, E>(
+-    pool: PgPool,
+-    config: OutboxNotifyConfig,
+-    deliver: F,
+-    mut shutdown: tokio::sync::watch::Receiver<bool>,
+-) -> NotifyLoopStats
+-where
+-    E: std::fmt::Display,
+-    F: Fn(crate::store::postgres::outbox::OutboxRow) -> Fut + Copy,
+-    Fut: Future<Output = Result<(), E>>,
+-{
+-    let mut stats = NotifyLoopStats::default();
+-    loop {
+-        // Phase 1: LISTEN（专用会话）。失败退避后重试。
+-        let mut listener = match PgListener::connect_with(&pool).await {
+-            Ok(listener) => listener,
+-            Err(error) => {
+-                eprintln!("[outbox-notify] listener connect failed ({error}); retry in 5s");
+-                stats.reconnects += 1;
+-                tokio::time::sleep(std::time::Duration::from_millis(5000)).await;
+-                continue;
+-            }
+-        };
+-        let _ = listener.listen(config.channel.as_str()).await;
+-        // Phase 2: 全量补扫（先于任何通知等待——重连重放纪律）
+-        if let Ok(drained) = full_backlog_scan(&pool, config.batch_limit, deliver).await {
+-            stats.backlog_drained += drained;
+-        }
+-        // Phase 3: 通知消费循环 + 周期兜底 sweep
+-        let mut sweep_tick = tokio::time::interval(std::time::Duration::from_millis(
+-            config.sweep_interval_ms,
+-        ));
+-        loop {
+-            tokio::select! {
+-                changed = shutdown.changed() => {
+-                    if changed.is_err() || *shutdown.borrow() {
+-                        let _ = listener.unlisten(config.channel.as_str()).await;
+-                        return stats;
+-                    }
+-                }
+-                notification = listener.recv() => {
+-                    match notification {
+-                        Ok(_note) => {
+-                            if let Ok(drained) =
+-                                drain_due_batch(&pool, config.batch_limit, deliver).await
+-                            {
+-                                stats.notification_drains += drained;
+-                            }
+-                        }
+-                        Err(error) => {
+-                            eprintln!("[outbox-notify] listener recv failed ({error}); reconnect");
+-                            break;
+-                        }
+-                    }
+-                }
+-                _ = sweep_tick.tick() => {
+-                    if let Ok(drained) = full_backlog_scan(&pool, config.batch_limit, deliver).await {
+-                        stats.sweeps += drained;
+-                    }
+-                }
+-            }
+-        }
+-        // 重连重放：Phase 1→2→3 完整重来
+-        stats.reconnects += 1;
+-    }
+-}
+-
+-#[cfg(test)]
+-mod notify_tests {
+-    use super::*;
+-    use sqlx::postgres::PgPoolOptions;
+-    use uuid::Uuid;
+-
+-    /// 建真实表（IF NOT EXISTS）。TEST_DATABASE_URL 必须指向一次性数据库
+-    /// （LISTEN/NOTIFY + 真实表并发语义需要）。
+-    async fn fixture() -> PgPool {
+-        let url = std::env::var("TEST_DATABASE_URL")
+-            .expect("TEST_DATABASE_URL must name a DISPOSABLE test database");
+-        let pool = PgPoolOptions::new()
+-            .max_connections(4)
+-            .connect(&url)
+-            .await
+-            .expect("connect disposable test database");
+-        // outbox 表形状与生产一致（最小列集；真实迁移在部署库已含全部列）
+-        sqlx::query(
+-            "CREATE TABLE IF NOT EXISTS workflow_instances (
+-               workflow_instance_id UUID PRIMARY KEY,
+-               execution_class TEXT NOT NULL DEFAULT 'standard'
+-             )")
+-        .execute(&pool)
+-        .await
+-        .unwrap();
+-        sqlx::query(
+-            "CREATE TABLE IF NOT EXISTS workflow_forum_bindings (
+-               workflow_instance_id UUID PRIMARY KEY,
+-               binding_state TEXT NOT NULL
+-             )")
+-        .execute(&pool)
+-        .await
+-        .unwrap();
+-        sqlx::query(
+-            "CREATE TABLE IF NOT EXISTS workflow_outbox (
+-               outbox_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+-               workflow_instance_id UUID NOT NULL,
+-               outbox_kind TEXT NOT NULL,
+-               execution_class TEXT NOT NULL DEFAULT 'standard',
+-               event_key TEXT NOT NULL,
+-               payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+-               attempt_count INT NOT NULL DEFAULT 0,
+-               next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+-               last_error TEXT,
+-               delivered_at TIMESTAMPTZ,
+-               dead_lettered_at TIMESTAMPTZ,
+-               created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+-             )",
+-        )
+-        .execute(&pool)
+-        .await
+-        .unwrap();
+-        pool
+-    }
+-
+-    async fn queue_one(pool: &PgPool, kind: &str, event_key: &str) -> Uuid {
+-        let instance = uuid::Uuid::new_v4();
+-        let row: (Uuid,) = sqlx::query_as(
+-            "INSERT INTO workflow_outbox (workflow_instance_id, outbox_kind, event_key, payload)
+-             VALUES ($1, $2, $3, '{}'::jsonb) RETURNING outbox_id",
+-        )
+-        .bind(instance)
+-        .bind(kind)
+-        .bind(event_key)
+-        .fetch_one(pool)
+-        .await
+-        .unwrap();
+-        row.0
+-    }
+-
+-    /// T-notify-ordering（严格顺序）：先入队的 due 行在**无任何通知**时被
+-    #[tokio::test]
+-    async fn t_notify_lifecycle_sequential_phases() {
+-        // 三阶段单序列生命周期（审阅阻塞项 N4/队列 2B-2 验收）：
+-        //   阶段一 严格顺序：无任何通知时，Phase 2 全量补扫清空先入队 due 行；
+-        //   阶段二 NOTIFY 尽力发送失败（等价不发送/队满丢弃）不丢 Outbox 事实，
+-        //          且业务事务回滚不留幽灵行（COMPLETED+Outbox 同事务边界冻结）；
+-        //   阶段三 交付失败（401 等）不标记 delivered——行保留至下一轮 at-least-once。
+-        // 三测试共享一次性库且必须串行（彼此 DELETE/SELECT 同表），合并为单序列
+-        // 以保证任意 --test-threads 设置下结果稳定。
+-        let pool = fixture().await;
+-
+-        // ── 阶段一：严格顺序全量补扫 ──
+-        sqlx::query("DELETE FROM workflow_outbox").execute(&pool).await.unwrap();
+-        let id1 = queue_one(&pool, "EXECUTION_KICK", "n4-ordering-1").await;
+-        let deliver_ok = |_row: crate::store::postgres::outbox::OutboxRow|
+-            async move { Ok::<(), String>(()) };
+-        let drained = full_backlog_scan(&pool, 100, deliver_ok).await.unwrap();
+-        assert!(drained >= 1, "Phase 2 backlog scan must drain without any notification");
+-        let delivered1: (bool,) = sqlx::query_as(
+-            "SELECT delivered_at IS NOT NULL FROM workflow_outbox WHERE outbox_id = $1",
+-        )
+-        .bind(id1)
+-        .fetch_one(&pool)
+-        .await
+-        .unwrap();
+-        assert!(delivered1.0, "drained row marked delivered");
+-
+-        // ── 阶段二：NOTIFY 失败不丢事实 + 回滚无幽灵行 ──
+-        let instance2 = uuid::Uuid::new_v4();
+-        sqlx::query(
+-            "INSERT INTO workflow_instances (workflow_instance_id, execution_class)              VALUES ($1, 'standard')",
+-        )
+-        .bind(instance2)
+-        .execute(&pool)
+-        .await
+-        .unwrap();
+-        {
+-            let mut tx = pool.begin().await.unwrap();
+-            crate::store::postgres::outbox::queue_forum_event(
+-                &mut tx,
+-                instance2,
+-                "rollback-key-should-not-exist",
+-                serde_json::json!({}),
+-            )
+-            .await
+-            .unwrap();
+-            tx.rollback().await.unwrap();
+-        }
+-        let rollback_gone: (i64,) = sqlx::query_as(
+-            "SELECT count(*) FROM workflow_outbox WHERE event_key = 'rollback-key-should-not-exist'",
+-        )
+-        .fetch_one(&pool)
+-        .await
+-        .unwrap();
+-        assert_eq!(rollback_gone.0, 0, "rolled-back business tx leaves no outbox row");
+-        let id2 = queue_one(&pool, "EXECUTION_KICK", "n4-loss-1").await;
+-        // NOTIFY 尽力发送「失败」场景 = 完全不发送（等价队满丢弃）；
+-        // notify_after_commit_best_effort 本身失败也只返回 false（已单测语义）。
+-        let _notify_result = notify_after_commit_best_effort(&pool, "__no_such_listener__", "x");
+-        let deliver_ok2 = |_row: crate::store::postgres::outbox::OutboxRow|
+-            async move { Ok::<(), String>(()) };
+-        let swept = full_backlog_scan(&pool, 100, deliver_ok2).await.unwrap();
+-        assert!(swept >= 1, "fallback sweep delivers despite NOTIFY failure");
+-        let delivered2: (bool,) = sqlx::query_as(
+-            "SELECT delivered_at IS NOT NULL FROM workflow_outbox WHERE outbox_id = $1",
+-        )
+-        .bind(id2)
+-        .fetch_one(&pool)
+-        .await
+-        .unwrap();
+-        assert!(delivered2.0, "outbox fact never lost despite NOTIFY failure");
+-
+-        // ── 阶段三：交付失败保留行（at-least-once）──
+-        sqlx::query("DELETE FROM workflow_outbox").execute(&pool).await.unwrap();
+-        let id3 = queue_one(&pool, "EXECUTION_KICK", "n4-retry-1").await;
+-        let failing = |_row: crate::store::postgres::outbox::OutboxRow|
+-            async move { Err::<(), String>("kick endpoint 401".into()) };
+-        let drained3 = drain_due_batch(&pool, 100, failing).await.unwrap();
+-        assert_eq!(drained3, 0, "failed deliveries are not marked delivered");
+-        let delivered3: (bool,) = sqlx::query_as(
+-            "SELECT delivered_at IS NOT NULL FROM workflow_outbox WHERE outbox_id = $1",
+-        )
+-        .bind(id3)
+-        .fetch_one(&pool)
+-        .await
+-        .unwrap();
+-        assert!(!delivered3.0, "failed row stays pending for the next at-least-once pass");
+-    }
+-}
+\ No newline at end of file
+diff --git a/src/store/postgres/responsibility_repository.rs b/src/store/postgres/responsibility_repository.rs
+index d28f30a..f40e1d9 100644
+--- a/src/store/postgres/responsibility_repository.rs
++++ b/src/store/postgres/responsibility_repository.rs
+@@ -2,6 +2,9 @@
+ //! FAILED_ISOLATED persistent responsibility ledger + root budget atomic
+ //! reservation.
+ //!
++//! Historical prototype only: this module is compiled only for unit tests.
++//! No transition, producer, lease heartbeat, or service entry point uses it.
++//!
+ //! 职责边界（对应 GOAL-QUEUE N3）:
+ //! 1. FAILED_ISOLATED / 未完成义务的持久责任记录：恢复归属角色、等待原因、
+ //!    唤醒事件、续接原操作键、责任租约（lease_expires_at）与过期自动转交。
+@@ -17,7 +20,7 @@
+ use sqlx::PgExecutor;
+ use uuid::Uuid;
+ 
+-/// 根预算单例键（transition 事务同款）
++/// 原型历史测试键；正常 transition 路径未接入该预算。
+ pub const ROOT_BUDGET_ID: &str = "root:workflow-transition";
+ 
+ /// 记录一条 FAILED_ISOLATED / 未完成义务的责任事实。
+diff --git a/src/store/postgres/workflow_instance_repository/transition_transaction.rs b/src/store/postgres/workflow_instance_repository/transition_transaction.rs
+index b0231b5..3296ad9 100644
+--- a/src/store/postgres/workflow_instance_repository/transition_transaction.rs
++++ b/src/store/postgres/workflow_instance_repository/transition_transaction.rs
+@@ -67,34 +67,6 @@ pub(crate) async fn execute_workflow_transition_atomically(
+     let submission_id = Uuid::new_v4();
+     let audit_id = Uuid::new_v4();
+     let target_activation_id = Uuid::new_v4();
+-    // ---------------------------------------------------------------
+-    // Step 0b (ZERO-OPS 2B-1, night G5): 根预算执行前原子预留——单条 UPDATE
+-    // 内联守卫 consumed+reserved+delta<=capacity，同事务提交：后续任何失败
+-    // 回滚时预留自动撤销（原子性由事务免费提供）；CHECK 约束纵深防御。
+-    // 预算耗尽 → fail-closed 拒绝执行（根预算绝不超支）。
+-    // ---------------------------------------------------------------
+-    {
+-        let reserved = sqlx::query_scalar::<_, i64>(
+-            "UPDATE workflow_root_budget
+-               SET reserved = reserved + 1, updated_at = now()
+-             WHERE root_id = $1 AND consumed + reserved + 1 <= capacity
+-             RETURNING reserved",
+-        )
+-        .bind(crate::store::postgres::responsibility_repository::ROOT_BUDGET_ID)
+-        .fetch_optional(&mut *tx)
+-        .await
+-        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+-        if reserved.is_none() {
+-            tx.commit()
+-                .await
+-                .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+-            return Err(ExecuteWorkflowTransitionError::StorageError(
+-                "root budget exhausted — execution refused fail-closed (consumed+reserved=capacity)"
+-                    .to_string(),
+-            ));
+-        }
+-    }
+-
+     // ---------------------------------------------------------------
+     // Step 1: Insert command receipt (idempotency gate)
+     // ---------------------------------------------------------------
+@@ -759,16 +731,6 @@ pub(crate) async fn execute_workflow_transition_atomically(
+     .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+ 
+     if target_node.node_type_enum() == NodeType::TERMINAL {
+-        // G5: TERMINAL 成功 → 预留转消费（同事务；不超支由 CHECK 保证）
+-        sqlx::query(
+-            "UPDATE workflow_root_budget
+-               SET consumed = consumed + 1, reserved = reserved - 1, updated_at = now()
+-             WHERE root_id = $1 AND reserved >= 1",
+-        )
+-        .bind(crate::store::postgres::responsibility_repository::ROOT_BUDGET_ID)
+-        .execute(&mut *tx)
+-        .await
+-        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+         super::super::outbox::queue_forum_event(
+             &mut tx,
+             instance_uuid,
+@@ -795,27 +757,6 @@ pub(crate) async fn execute_workflow_transition_atomically(
+         // workflow_events carries at most ONE event per command (0006) and the
+         // 0022 governance requires per-stage assistance receipts — the
+         // escalation helper mints its OWN compliant receipts inside this tx.
+-        // G5（ZERO-OPS 2B-1）: OWNER_PENDING 诞生即 FAILED_ISOLATED 前身——
+-        // 同事务落持久责任记录（恢复归属=Domain Owner、等待原因=RETURN 极限、
+-        // 续接原操作键、责任租约 24h 到期自动转交）。
+-        sqlx::query(
+-            "INSERT INTO workflow_responsibility_records
+-               (workflow_instance_id, node_visit_id, recovery_owner_role, wait_reason,
+-                original_op_key, lease_expires_at)
+-             VALUES ($1, $2, 'domain_owner', $3, $4, now() + interval '24 hours')",
+-        )
+-        .bind(instance_uuid)
+-        .bind(new_node_visit_id)
+-        .bind(format!(
+-            "RETURN policy limit reached on {} (return {} of {})",
+-            transition.transition_key,
+-            prior_return_count + 1,
+-            max_returns_per_edge,
+-        ))
+-        .bind(format!("transition_committed:{}", event_id))
+-        .execute(&mut *tx)
+-        .await
+-        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+         let escalation = crate::store::postgres::workflow_instance_repository::execution_escalation::open_owner_pending_visit_tx(
+             &mut tx,
+             instance_uuid,
+diff --git a/tests/36_execution_control_v1.rs b/tests/36_execution_control_v1.rs
+index 8e600eb..6af41a1 100644
+--- a/tests/36_execution_control_v1.rs
++++ b/tests/36_execution_control_v1.rs
+@@ -665,3 +665,199 @@ async fn acc06_outbox_event_key_is_unique() {
+     let matches: Vec<_> = rows.iter().filter(|(k, _)| *k == key).collect();
+     assert_eq!(matches.len(), 1, "exactly one canonical row per event_key");
+ }
++
++#[tokio::test]
++async fn regression_budget_prototype_cannot_charge_or_block_real_transitions() {
++    use svc_workflow::application::workflow_instance::execute_transition::execute_workflow_transition_with_policy;
++    let pool = common::create_pool().await;
++    let (_, domain) = common::seed_principal_and_domain(&pool).await;
++    let owner = seed_agent(&pool).await;
++    seed_domain_member(&pool, domain, owner).await;
++    let agent = seed_agent(&pool).await;
++    let (version, start, _, _) = seed_v1_definition(&pool, domain, agent).await;
++    let advance: Uuid = sqlx::query_scalar(
++        "SELECT primary_advance_transition_id FROM workflow_node_definitions WHERE node_id=$1",
++    )
++    .bind(start)
++    .fetch_one(&pool)
++    .await
++    .unwrap();
++    let (instance, _, state_version) = create_instance(&pool, owner, domain, version).await;
++    let root = "root:workflow-transition"; // Historical prototype key, not runtime configuration.
++    let seeded: i64 =
++        sqlx::query_scalar("SELECT count(*) FROM workflow_root_budget WHERE root_id=$1")
++            .bind(root)
++            .fetch_one(&pool)
++            .await
++            .unwrap();
++    assert_eq!(
++        seeded, 0,
++        "the regression starts without a prototype budget seed"
++    );
++    let key = format!("unwired-budget-{}", Uuid::new_v4());
++    let command = || ExecuteWorkflowTransitionCommand {
++        principal_id: PrincipalId::from_uuid(owner),
++        idempotency_key: key.clone(),
++        command_schema_version: "v1".into(),
++        workflow_instance_id: WorkflowInstanceId::from_uuid(instance),
++        expected_workflow_state_version: state_version,
++        transition_definition_id: TransitionId::from_uuid(advance),
++        submission_payload: None,
++    };
++    let first =
++        execute_workflow_transition_with_policy(&pool, AdmissionGate::disabled(), command(), 3)
++            .await
++            .expect("existing business transition must not require a prototype seed");
++    // A deliberately exhausted prototype row must not become a hidden global
++    // gate or a charge on a receipt replay. This seed exists only in this test.
++    sqlx::query(
++        "INSERT INTO workflow_root_budget(root_id,capacity,consumed,reserved) VALUES($1,0,0,0)",
++    )
++    .bind(root)
++    .execute(&pool)
++    .await
++    .unwrap();
++    let replay =
++        execute_workflow_transition_with_policy(&pool, AdmissionGate::disabled(), command(), 3)
++            .await
++            .expect("an existing receipt must replay without prototype accounting");
++    assert_eq!(
++        serde_json::to_value(&first).unwrap(),
++        serde_json::to_value(&replay).unwrap()
++    );
++    let budget: (i64, i64) =
++        sqlx::query_as("SELECT consumed,reserved FROM workflow_root_budget WHERE root_id=$1")
++            .bind(root)
++            .fetch_one(&pool)
++            .await
++            .unwrap();
++    assert_eq!(budget, (0, 0));
++    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM workflow_events e JOIN workflow_command_receipts r USING(command_id) WHERE r.idempotency_key=$1")
++        .bind(&key).fetch_one(&pool).await.unwrap();
++    assert_eq!(
++        events, 1,
++        "receipt replay must not add another business event"
++    );
++    let mut stale = command();
++    stale.idempotency_key = format!("stale-{}", Uuid::new_v4());
++    assert!(
++        execute_workflow_transition_with_policy(&pool, AdmissionGate::disabled(), stale, 3)
++            .await
++            .is_err(),
++        "the original state/version guards must still reject stale work"
++    );
++    sqlx::query("DELETE FROM workflow_root_budget WHERE root_id=$1")
++        .bind(root)
++        .execute(&pool)
++        .await
++        .unwrap();
++}
++
++#[tokio::test]
++async fn regression_retired_notify_flag_preserves_real_outbox_across_startup_and_restart() {
++    use std::process::{Child, Command, Stdio};
++    use std::time::{Duration, Instant};
++    struct IsolatedServer {
++        child: Child,
++        cwd: std::path::PathBuf,
++    }
++    impl Drop for IsolatedServer {
++        fn drop(&mut self) {
++            let _ = self.child.kill();
++            let _ = self.child.wait();
++            let _ = std::fs::remove_dir_all(&self.cwd);
++        }
++    }
++    // Starting the real service is allowed only against an explicitly named
++    // loopback test database. The subprocess inherits no credential/config env.
++    let database_url = std::env::var("TEST_DATABASE_URL").expect("isolated test DB required");
++    let url = reqwest::Url::parse(&database_url).unwrap();
++    assert_eq!(url.host_str(), Some("127.0.0.1"));
++    assert_eq!(url.port(), Some(55432));
++    assert!(url.path().starts_with("/svc_g6_safety_"));
++    let pool = common::create_pool().await;
++    let (_, domain) = common::seed_principal_and_domain(&pool).await;
++    let creator = seed_agent(&pool).await;
++    seed_domain_member(&pool, domain, creator).await;
++    let agent = seed_agent(&pool).await;
++    let (version, _, _, _) = seed_v1_definition(&pool, domain, agent).await;
++    let (instance, _, _) = create_instance(&pool, creator, domain, version).await;
++    let before: Vec<(Uuid,String,Value,Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
++        "SELECT outbox_id,outbox_kind,payload,delivered_at FROM workflow_outbox WHERE workflow_instance_id=$1 ORDER BY outbox_id"
++    ).bind(instance).fetch_all(&pool).await.unwrap();
++    assert!(before.iter().any(|r| r.1 == "FORUM_EVENT"));
++    assert!(before.iter().any(|r| r.1 == "EXECUTION_KICK"));
++    assert!(before.iter().all(|r| r.3.is_none()));
++    let jwks = common::MockJwksServer::start().await;
++    for _ in 0..2 {
++        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let address = listener.local_addr().unwrap();
++        drop(listener);
++        let cwd = std::env::temp_dir().join(format!("svc-retired-notify-{}", Uuid::new_v4()));
++        std::fs::create_dir(&cwd).unwrap();
++        // Stop dotenv discovery at this task-owned empty directory.
++        std::fs::write(cwd.join(".env"), "").unwrap();
++        let migration_dir = cwd.join("migrations");
++        std::fs::create_dir(&migration_dir).unwrap();
++        for migration in
++            std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"))
++                .unwrap()
++        {
++            let migration = migration.unwrap();
++            if migration.file_type().unwrap().is_file() {
++                std::fs::copy(migration.path(), migration_dir.join(migration.file_name())).unwrap();
++            }
++        }
++        let child = Command::new(env!("CARGO_BIN_EXE_svc-workflow"))
++            .env_clear()
++            .env("DATABASE_URL", &database_url)
++            .env("WORKFLOW_BIND_ADDR", "127.0.0.1")
++            .env("WORKFLOW_PORT", address.port().to_string())
++            .env("WORKFLOW_JWKS_URL", &jwks.url)
++            .env("WORKFLOW_JWT_ISSUER", "auth-service")
++            .env("WORKFLOW_JWT_AUDIENCE", "svc-workflow")
++            .env("WORKFLOW_PROVISIONING_PRINCIPAL_IDS", creator.to_string())
++            .env("WORKFLOW_FORUM_SYNC_ENABLED", "false")
++            .env("WORKFLOW_OUTBOX_NOTIFY_ENABLED", "true")
++            .env("RUST_LOG", "warn")
++            .env("LC_ALL", "C")
++            .current_dir(&cwd)
++            .stdout(Stdio::null())
++            .stderr(Stdio::inherit())
++            .spawn()
++            .unwrap();
++        let mut server = IsolatedServer { child, cwd };
++        let client = reqwest::Client::builder()
++            .timeout(Duration::from_millis(500))
++            .build()
++            .unwrap();
++        let deadline = Instant::now() + Duration::from_secs(15);
++        loop {
++            assert!(
++                server.child.try_wait().unwrap().is_none(),
++                "isolated service exited before readiness"
++            );
++            if let Ok(response) = client.get(format!("http://{address}/healthz")).send().await {
++                if response.status().is_success() {
++                    break;
++                }
++            }
++            assert!(
++                Instant::now() < deadline,
++                "isolated service did not become ready"
++            );
++            tokio::time::sleep(Duration::from_millis(50)).await;
++        }
++        // The removed path drained the backlog immediately at startup. The
++        // canonical reconciler is explicitly dormant in this regression.
++        tokio::time::sleep(Duration::from_millis(500)).await;
++        let after: Vec<(Uuid,String,Value,Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
++            "SELECT outbox_id,outbox_kind,payload,delivered_at FROM workflow_outbox WHERE workflow_instance_id=$1 ORDER BY outbox_id"
++        ).bind(instance).fetch_all(&pool).await.unwrap();
++        assert_eq!(
++            after, before,
++            "a retired flag cannot falsely acknowledge real durable work"
++        );
++        drop(server);
++    }
++}
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 801a5c65ec0b04191430480c9587a046f36daa81 Mon Sep 17 00:00:00 2001
+From: review <review@local>
+Date: Tue, 1 Dec 2026 17:44:05 +0800
+Subject: [PATCH 2/2] docs: bind isolated candidate regressions to verified
+ source
+
+---
+ .../execution-control-result.json             |  1 +
+ .../execution-control.log                     | 15 ++++
+ .../verification.json                         | 76 +++++++++++++++++++
+ 3 files changed, 92 insertions(+)
+ create mode 100644 docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json
+ create mode 100644 docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log
+ create mode 100644 docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/verification.json
+
+diff --git a/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json
+new file mode 100644
+index 0000000..e76a760
+--- /dev/null
++++ b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json
+@@ -0,0 +1 @@
++{"command": ["/Users/yanfenma/.cargo/bin/cargo", "test", "--offline", "--locked", "--test", "36_execution_control_v1", "--", "--test-threads=1", "--nocapture"], "returncode": 0}
+\ No newline at end of file
+diff --git a/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log
+new file mode 100644
+index 0000000..580c4e2
+--- /dev/null
++++ b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log
+@@ -0,0 +1,15 @@
++   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/project/svc-workflow-g6-safety-20261201)
++    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.31s
++     Running tests/36_execution_control_v1.rs (/private/tmp/svc-rel-20261201-tzm7h1wy/target/debug/deps/36_execution_control_v1-4a2c6832495437a1)
++
++running 7 tests
++test acc01_create_queues_binding_forum_event_and_kick ... ok
++test acc03_advance_queues_transition_committed_event ... ok
++test acc04_return_limit_escalates_then_blocks ... ok
++test acc05_escalation_endpoint_gates_idempotency_and_due_feed ... ok
++test acc06_outbox_event_key_is_unique ... ok
++test regression_budget_prototype_cannot_charge_or_block_real_transitions ... ok
++test regression_retired_notify_flag_preserves_real_outbox_across_startup_and_restart ... ok
++
++test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.27s
++
+diff --git a/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/verification.json b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/verification.json
+new file mode 100644
+index 0000000..f3bf996
+--- /dev/null
++++ b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/verification.json
+@@ -0,0 +1,76 @@
++{
++  "schemaVersion": 1,
++  "recordedAtUtc": "2026-12-01T09:44:04.990009+00:00",
++  "verifiedSourceCommit": "9e1468de9ee02527fcc736b119a74d17a62b3a17",
++  "verifiedSourceTree": "7c641ab6dcc270f11698fa462f17ddcefa714b6b",
++  "baseCommit": "330be4efe430a37536fd3dc89b2de877bc589125",
++  "branch": "codex/workflow-g6-safety-20261201",
++  "evidenceCommitScope": "This later commit adds evidence only; code and test source remain exactly the verified source commit.",
++  "worktree": "/Users/yanfenma/workspace/project/svc-workflow-g6-safety-20261201",
++  "platform": {
++    "system": "Darwin",
++    "release": "25.6.0",
++    "machine": "arm64"
++  },
++  "toolVersions": {
++    "cargo": "cargo 1.98.1 (797e8a9bc 2026-08-05)",
++    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
++    "postgresql": "psql (PostgreSQL) 16.16 (Homebrew)"
++  },
++  "command": [
++    "/Users/yanfenma/.cargo/bin/cargo",
++    "test",
++    "--offline",
++    "--locked",
++    "--test",
++    "36_execution_control_v1",
++    "--",
++    "--test-threads=1",
++    "--nocapture"
++  ],
++  "explicitTestEnvironment": {
++    "TEST_DATABASE_URL": "postgresql://workflow_test@127.0.0.1:55432/svc_g6_safety_20261201",
++    "CARGO_TARGET_DIR": "/private/tmp/svc-rel-20261201-tzm7h1wy/target",
++    "CARGO_BUILD_JOBS": "4",
++    "LC_ALL": "C",
++    "LANG": "C"
++  },
++  "result": {
++    "exitCode": 0,
++    "passed": 7,
++    "failed": 0,
++    "ignored": 0,
++    "filteredOut": 0,
++    "testSeconds": 19.27
++  },
++  "cases": [
++    "test acc01_create_queues_binding_forum_event_and_kick ... ok",
++    "test acc03_advance_queues_transition_committed_event ... ok",
++    "test acc04_return_limit_escalates_then_blocks ... ok",
++    "test acc05_escalation_endpoint_gates_idempotency_and_due_feed ... ok",
++    "test acc06_outbox_event_key_is_unique ... ok",
++    "test regression_budget_prototype_cannot_charge_or_block_real_transitions ... ok",
++    "test regression_retired_notify_flag_preserves_real_outbox_across_startup_and_restart ... ok",
++    "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.27s"
++  ],
++  "isolation": {
++    "postgres": "Task-owned PostgreSQL 16 data directory /private/tmp/svc-rel-20261201-tzm7h1wy/pgdata, loopback 127.0.0.1:55432, separate candidate test database; no production service or database used.",
++    "service": "Actual test binary starts twice with env_clear(), an empty task-owned .env, only copied branch migrations, a loopback mock JWKS endpoint, and canonical delivery explicitly disabled. Child processes are stopped by the test guard.",
++    "facts": "All workflow instances, durable rows, prototype exhausted-budget fixture and identities are synthetic test fixtures.",
++    "source": "Original checkout unchanged. No deployment, runtime flag enabling G5, unlimited seed, or cross-history migration copy.",
++    "releaseBoundary": "Historical branch has separate history and conflicting migration 0029 relative to main; the entire branch is not publishable as a service release."
++  },
++  "verifiedSourceSha256": {
++    "src/main.rs": "a077888044f336caec667db15541961d3f43d7dbd1fdf37dc4c47fc6f95bb550",
++    "src/store/postgres/mod.rs": "4a0829ca392399e1da7ee178fc2c4ffb92b05cdebad4d1376254b797ef522c02",
++    "src/store/postgres/responsibility_repository.rs": "c5c5218dc757934cd994723c89e48bb25ebb2805caf2b7878b5be4b56d7a36bc",
++    "src/store/postgres/workflow_instance_repository/transition_transaction.rs": "3897f6156169d277ad987abd173ddb82d9bda6ea8c33d325a3d6375fe201fdb7",
++    "tests/36_execution_control_v1.rs": "d9751e7a418edeb373f48debb112d07d0aadcaf6c337af768ed30abfe1109804",
++    "docs/reports/G6_FAST_PATH_RETIREMENT_20261201.md": "c512a857d5c9c41de75e02d7c77917b1752766d21b24638f76a45c5006b35687"
++  },
++  "evidenceSha256": {
++    "docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log": "f661bfbb562ef6ae986402d51966c357f7f0c428a8ef3b110e404ff08cb45dd6",
++    "docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json": "e7553c9ee51397ea97f55a18ef1f1f58a685a941c469d38cb01dc1c26b612ada"
++  },
++  "retiredOutboxNotifyModuleAbsent": true
++}
+-- 
+2.50.1 (Apple Git-155)
+
