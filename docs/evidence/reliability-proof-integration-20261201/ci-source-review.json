@@ -1,0 +1,22 @@
+{
+  "reviewer": "/root/scheduler_code",
+  "author": "/root",
+  "result": "PASS_CI_SOURCE_REVIEW_ONLY",
+  "commits": [
+    "ed2bb9ea92f3e5e441ce10cf4ab11568d34988c7",
+    "0babffd24152f7477157f9b7cad0fd0a66c5d9e2",
+    "2f1467d86eddc5faf60bc5ebbb7adca7b9a32ebb"
+  ],
+  "archive_bytes": 343842845,
+  "archive_sha256": "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe",
+  "checks": [
+    "Identical installers; bash syntax exit 0",
+    "Manifest matches independently rehashed official archive",
+    "Read-only token; pinned actions; no credential persistence",
+    "Exact CLI and retained evidence; G11 standalone branch only"
+  ],
+  "limits": [
+    "Linux CI execution is a separate observation"
+  ],
+  "blockers": []
+}

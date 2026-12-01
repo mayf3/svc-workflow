@@ -41,3 +41,23 @@ DONE_WHEN：本仓库新增切片从实际定义的转移推导结论；Lean 4.1
 ## 集成与执行证据
 
 待切片完成后在此绑定最终提交、复核结果与 CI run。未执行的结果不记为 PASS。
+
+
+## Independent integration review (completed)
+
+The initial MERGE_READY entry above records the preflight state. This proof slice and selected-source binding passed independent review and a clean rerun. This does not grant overall authority acceptance, paired-merge effectiveness, production readiness or deployment permission.
+
+- Author source: dca74f25ea5d477b5c78eb84bae8a157b4c1bff3.
+- Author evidence: b3a12eedc1fd487a0fef26aa5d0cb24ea5abe819.
+- Independently executed integration head: 221fb76ae46a02fac6bc21a7a93f89675f2e3728 (clean).
+- Command: python3 formal/reliability/verify.py --lean /Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean --out /private/tmp/svc-reliability-root-review-20261201-t3e8n9sl.
+- Result: exit 0; all seven recorded commands exit 0; 37 authored theorems (retry 17; Owner 20), 9 source-generated binding theorems; 148 safe compiled declarations including 120 compiled theorems; 36 rejected source controls. Compiled helper theorems are not 120 independent product claims. The 86 generated unsafe helpers are separately inventoried, with no theorem excluded. Allowed axioms are propext, Quot.sound and Classical.choice.
+- All 16 proof, implementation, authority and schema files match the author's successful receipt. Generated source and audit digests also match. Runtime src, migrations and Cargo files are unchanged from d7f76817f7f5248a3da4907d841fc1efcc3f1f34.
+
+The root reviewer read both mathematical models, the complete verifier and restricted source adapter, manifest, negative controls and README. First and optional wrap reads are now independent, and nondecreasing order permits duplicate keys. Progress is derived from the actual two-read transition. It requires a continuously eligible target in a fixed finite ordered universe and cursor continuity across completed successful queries. It counts selection, not successful business effects or wall-clock time. The reset-every-pass starvation counterexample remains.
+
+Retry proofs cover the full signed-i32 domain, widened addition, saturation, clamping before exponentiation, and cap decisions. Generated mathematical SQL erases casts under separate range proofs. PostgreSQL arithmetic/date/transaction semantics, Rust/module resolution, eligibility, ownership and materialization remain explicit trusted or unproved obligations. A saturated INT_MAX counter is not claimed to be an exact unbounded attempt count.
+
+An earlier audit timed out at 180 seconds and produced no PASS receipt. RUN_NOTES retains it. Single-worker Lean execution did not weaken the proof or axiom gate; final author and independent root runs passed. RUN_NOTES accurately distinguishes one structural control-flow insertion from the separate semantic unreachable-producer controls.
+
+Independent evidence is in docs/evidence/reliability-proof-integration-20261201/: receipt, generated Lean, complete axiom output, controls and review. CI source was independently reviewed by /root/scheduler_code without blockers; its receipt is preserved. Linux CI is a separate observation to be linked in PR143 after this commit is pushed. CI also rebuilds the existing 44 Wake theorems, which are excluded from the new counts. Required branch protection has not been configured.

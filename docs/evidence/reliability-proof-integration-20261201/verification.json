@@ -1,0 +1,1558 @@
+{
+  "schema": "svc-reliability-verification/v1",
+  "status": "PASS_CONDITIONAL_PROOFS_AND_SELECTED_SOURCE_BINDING",
+  "created_at": "2026-12-01T11:26:44.284566+00:00",
+  "source_repository": "https://github.com/mayf3/svc-workflow",
+  "repository_head_at_run": "221fb76ae46a02fac6bc21a7a93f89675f2e3728",
+  "working_tree_dirty_at_start": false,
+  "structural_adapter_review_head": "d7f76817f7f5248a3da4907d841fc1efcc3f1f34",
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "lean_short_version": "4.19.0",
+  "python_version": "3.15.2 (main, Oct 25 2026, 16:57:51) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "clean_build": true,
+  "source_hashes_frozen_before_and_after": true,
+  "authored_theorem_count": 37,
+  "generated_binding_theorem_count": 9,
+  "theorem_count": 46,
+  "modules": {
+    "RetryArithmetic": 17,
+    "OwnerKeyset": 20,
+    "SourceBindings": 9
+  },
+  "compiled_declarations_audited": 148,
+  "compiled_theorems_audited": 120,
+  "negative_controls_rejected": 36,
+  "allowed_axioms": [
+    "Classical.choice",
+    "Quot.sound",
+    "propext"
+  ],
+  "axioms": {
+    "SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.empty_start_does_not_wrap": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.empty_tail_wraps_once": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.failed_prefix_progress_vector": [],
+    "SvcWorkflow.Reliability.OwnerKeyset.last_selected_key_comes_from_one_read": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.low_key_insertion_is_seen_on_wrap_vector": [],
+    "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.query_rows_are_authoritative": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.query_without_cursor": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.restart_every_pass_can_starve_the_tail": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.selected_page_is_bounded": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.selected_rows_come_from_one_read": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.target_present_means_nonempty_page": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.OwnerKeyset.wrap_uses_an_independent_second_read_vector": [],
+    "SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.full_domain_boundary_vectors": [],
+    "SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_is_not_exact_unbounded_count": [],
+    "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_saturates": [],
+    "SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.power_is_bounded_before_delay_clamp": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact": [
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.SourceBindings.bound_counter_stays_i32": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.SourceBindings.bound_delay_is_positive_and_capped": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.SourceBindings.bound_page_has_at_most_sixty_four": [
+      "propext"
+    ],
+    "SvcWorkflow.Reliability.SourceBindings.producer_advance_matches_two_read_model": [],
+    "SvcWorkflow.Reliability.SourceBindings.producer_selection_matches_two_read_model": [],
+    "SvcWorkflow.Reliability.SourceBindings.sql_cap_comparison_matches_model": [],
+    "SvcWorkflow.Reliability.SourceBindings.sql_counter_matches_model": [],
+    "SvcWorkflow.Reliability.SourceBindings.sql_delay_matches_model": [],
+    "SvcWorkflow.Reliability.SourceBindings.sql_exponent_matches_model": []
+  },
+  "compiled_audit": {
+    "schema": "svc-reliability-compiled-audit/v1",
+    "modules": [
+      "RetryArithmetic",
+      "OwnerKeyset",
+      "SourceBindings"
+    ],
+    "excluded_unsafe": [
+      "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._closed_1._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.after._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_10._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Min._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_5._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.advance._cstage2",
+      "List.filterTR.loop._at.SvcWorkflow.Reliability.OwnerKeyset.query._spec_1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._closed_2._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.rank._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCounter._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.after._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_3._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.nextCounter._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.nextCounter._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.after.match_1._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Max._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_1._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Min._closed_1._cstage2",
+      "_private.Init.Data.Option.Basic.0.Option.decEqOption.«_@».Init.Data.Option.Basic._hyg.4._at.SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._spec_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.producerAdvance._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.query._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.selected._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.delay._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_1._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_4._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.query._closed_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_2._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_4._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Max._closed_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.producerPage._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_2._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.query._cstage2",
+      "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_11._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Min._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_3._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCounter._closed_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCounter._closed_2._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Min._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_8._cstage2",
+      "_private.Init.Data.Option.Basic.0.Option.decEqOption.«_@».Init.Data.Option.Basic._hyg.4._at.SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._spec_1",
+      "SvcWorkflow.Reliability.OwnerKeyset.queryCount._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.selected._cstage1",
+      "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._rarg._cstage2",
+      "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.exponent._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCounter._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.exponent._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.rank._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_3._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.queryCount._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_6._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Min._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_4._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_7._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_3._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_1._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Max._cstage2",
+      "SvcWorkflow.Reliability.OwnerKeyset.advance._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Max._closed_1._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Max._cstage1",
+      "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.producerPage._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_2._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.producerAdvance._cstage1",
+      "List.filterTR.loop._at.SvcWorkflow.Reliability.OwnerKeyset.query._spec_1._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.i32Min._closed_2._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._closed_1._cstage2",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_9._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.i64Max._cstage1",
+      "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_2._cstage2",
+      "SvcWorkflow.Reliability.RetryArithmetic.delay._cstage1",
+      "SvcWorkflow.Reliability.SourceBindings.sqlDelay._cstage2"
+    ],
+    "excluded_partial": [],
+    "declarations": [
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.advance",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.advance.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.after",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.after.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.after.eq_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.after.match_1",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query._proof_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.empty_start_does_not_wrap",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.empty_tail_wraps_once",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.failed_prefix_progress_vector",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.last_selected_key_comes_from_one_read",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.low_key_insertion_is_seen_on_wrap_vector",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_3",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_4",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_5",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_6",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.query",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.query.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.queryCount",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.queryCount.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.query_rows_are_authoritative",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.query_without_cursor",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank.eq_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_3",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive._proof_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.restart_every_pass_can_starve_the_tail",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.selected",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.selected.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.selected_page_is_bounded",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.selected_rows_come_from_one_read",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_present_means_nonempty_page",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_3",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_4",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.wrap_uses_an_independent_second_read_vector",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.wraps",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.OwnerKeyset.wraps.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.InI32",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.InI32.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capReached",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capReached.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clampedExponent.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_4",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.delay",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.delay.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound",
+          "Classical.choice"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_4",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_domain_boundary_vectors",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i32Max",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i32Max.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i32Min",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i32Min.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i64Max",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i64Max.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i64Min",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.i64Min.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_is_not_exact_unbounded_count",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_saturates",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nextCounter",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nextCounter.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_3",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.power_is_bounded_before_delay_clamp",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact._proof_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact._proof_2",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement",
+        "module": "RetryArithmetic",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement.eq_1",
+        "module": "RetryArithmetic",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.bound_counter_stays_i32",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": [
+          "Classical.choice",
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.bound_delay_is_positive_and_capped",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": [
+          "propext",
+          "Quot.sound",
+          "Classical.choice"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.bound_page_has_at_most_sixty_four",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": [
+          "propext"
+        ]
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.producerAdvance",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.producerPage",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.producer_advance_matches_two_read_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.producer_selection_matches_two_read_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sqlCounter",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sqlDelay",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sqlExponent",
+        "module": "SourceBindings",
+        "kind": "definition",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sql_cap_comparison_matches_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sql_counter_matches_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sql_delay_matches_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "SvcWorkflow.Reliability.SourceBindings.sql_exponent_matches_model",
+        "module": "SourceBindings",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.eq_1",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.eq_2",
+        "module": "OwnerKeyset",
+        "kind": "theorem",
+        "axioms": []
+      },
+      {
+        "name": "_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter",
+        "module": "OwnerKeyset",
+        "kind": "definition",
+        "axioms": []
+      }
+    ]
+  },
+  "proof_source_sha256": {
+    "RetryArithmetic.lean": "b089bcbac59f442aab3fd4bd6f2967edbe50b3e1d1e94b29ecab4c07387b9203",
+    "OwnerKeyset.lean": "3b3348c0bdb54f6c2e91634dd86a754efbf06c556df3650729efff10a09d255b",
+    "model-manifest.json": "dc1f593d65b8fc3b3e5f258b13e2056e0ce826ec3814639f57f809673835ec51",
+    "lean-toolchain": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea",
+    "verify.py": "a2233be0558503077bb23b51c34d0531ce5598bb1114351a3d4f7a964220da2a",
+    "README.md": "4a048c5b36c43e4622a91c7520f5376661aad5d041455079fcdf95f67ab1b11a",
+    "source_binding.py": "d327d506d4eb26e678f3a19f69b7fc97776a2d831bb18543c0d654e2862d7c7f",
+    "binding-contract.json": "38b64d28692f4cd3b6bcfb36e92627ababc00689a7b1462e67139fedf33593be",
+    "tests/test_source_binding.py": "ec2e174eb0a575b9645b266145764505551eb180559795925e1c8c0f47833227"
+  },
+  "implementation_source_sha256": {
+    "src/store/postgres/outbox.rs": "cabc14aa20c20c6a5d9bcbcfac1b0dd2209e602e2a0ea056e6554d386ab680ed",
+    "src/store/postgres/workflow_instance_repository/owner_obligation/reconcile.rs": "a37e2cefc09debbc3aac842fa36d77c7a8dd85616f78c68103896bc5aa3fb4ca",
+    "src/main.rs": "a057d58ad7d95b51f55c05f3526b212305097f13d2c71ed01df8ae615f5baaea"
+  },
+  "authority_context_sha256": {
+    "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V3.md": "7c605ac8658c09b72e792f268ff163f2d4c2cf69162bf4e5870c3fdf00700201",
+    "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3.md": "657848a9c255033246919adcb656503ca3713acc2780e058e7539d0807faa1e1",
+    "docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md": "631ffa9fe71283e07b54b275129a5f172e29530cb57e0fd5fd625677813c1b53"
+  },
+  "reviewed_schema_context_sha256": {
+    "migrations/0027_execution_control_v1.sql": "3dbb6c2d05fb122c6608de7ed5f2d071c9cb3459e2bd18cfdec6a9fb3cd83c3f"
+  },
+  "generated_source_sha256": "194c2bc8fef6cb76e1febfa5d56cee175636b87aa52114f01d9ffcdc2de67725",
+  "generated_audit_sha256": "f5e3f41e1e868700886d8c92bf3cbb814beb85d4263c5a6e375bf49472818132",
+  "commands": [
+    {
+      "command": [
+        "/opt/homebrew/opt/python@3.15/bin/python3.15",
+        "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201/formal/reliability/tests/test_source_binding.py"
+      ],
+      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "exit_code": 0,
+      "stdout": "{\n  \"schema\": \"svc-reliability-source-binding-controls/v1\",\n  \"status\": \"PASS\",\n  \"positive_controls\": [\n    \"actual_source_passes\",\n    \"SQL_whitespace_does_not_change_semantics\"\n  ],\n  \"negative_control_count\": 36,\n  \"negative_controls\": [\n    {\n      \"name\": \"counter_without_widening\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"counter_wrong_saturation\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"exponent_clamped_only_after_POWER\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"negative_exponent_guard_removed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"exponent_upper_bound_changed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"delay_cap_changed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"no_cap_retention_changed\",\n      \"rejected\": true,\n      \"reason\": \"retry cap or no-cap retention branch changed\"\n    },\n    {\n      \"name\": \"delivered_row_guard_removed\",\n      \"rejected\": true,\n      \"reason\": \"failure settlement predicate changed\"\n    },\n    {\n      \"name\": \"permanent_dead_letter_counter_overflow\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"actor_mismatches:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"actor_mismatches:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"actor_mismatches:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"child_cursor_uses_workflow_id\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: wrong last-row cursor tuple/key\"\n    },\n    {\n      \"name\": \"retirement_reuses_pending_cursor\",\n      \"rejected\": true,\n      \"reason\": \"retirements: cursor does not bind one active page call\"\n    },\n    {\n      \"name\": \"active_cursor_binding_swapped\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: query/bind/fetch closure changed\"\n    },\n    {\n      \"name\": \"wrap_becomes_unbounded_loop\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"cursor_never_advances\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"wrap_reads_old_cursor_again\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"active_phase_is_hidden_in_false_branch\",\n      \"rejected\": true,\n      \"reason\": \"complete active Rust function/control-flow skeleton changed\"\n    },\n    {\n      \"name\": \"production_cursor_reset_each_tick\",\n      \"rejected\": true,\n      \"reason\": \"active producer block/cursor lifetime differs from the model adapter\"\n    },\n    {\n      \"name\": \"production_uses_fresh_cursor_API\",\n      \"rejected\": true,\n      \"reason\": \"active producer block/cursor lifetime differs from the model adapter\"\n    },\n    {\n      \"name\": \"conditional_compilation_disables_mark_attempt_failed\",\n      \"rejected\": true,\n      \"reason\": \"conditional compilation before mark_attempt_failed is outside the adapter\"\n    },\n    {\n      \"name\": \"conditional_compilation_disables_reconcile_pending_inner\",\n      \"rejected\": true,\n      \"reason\": \"conditional compilation before cleanup_retired is outside the adapter\"\n    },\n    {\n      \"name\": \"producer_hidden_after_return\",\n      \"rejected\": true,\n      \"reason\": \"complete active Rust function/control-flow skeleton changed\"\n    },\n    {\n      \"name\": \"producer_hidden_in_false_branch\",\n      \"rejected\": true,\n      \"reason\": \"producer must be directly after AppState creation\"\n    },\n    {\n      \"name\": \"comment_does_not_certify_bad_active_SQL\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"unused_constant_does_not_certify_bad_active_SQL\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    }\n  ]\n}\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "--version"
+      ],
+      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "exit_code": 0,
+      "stdout": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "--short-version"
+      ],
+      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "exit_code": 0,
+      "stdout": "4.19.0\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "-j1",
+        "-DwarningAsError=true",
+        "-o",
+        "RetryArithmetic.olean",
+        "RetryArithmetic.lean"
+      ],
+      "cwd": "/tmp/svc-reliability-lean-a1bxbpf5",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "-j1",
+        "-DwarningAsError=true",
+        "-o",
+        "OwnerKeyset.olean",
+        "OwnerKeyset.lean"
+      ],
+      "cwd": "/tmp/svc-reliability-lean-a1bxbpf5",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "-j1",
+        "-DwarningAsError=true",
+        "-o",
+        "SourceBindings.olean",
+        "SourceBindings.lean"
+      ],
+      "cwd": "/tmp/svc-reliability-lean-a1bxbpf5",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "-j1",
+        "-DwarningAsError=true",
+        "AxiomAudit.lean"
+      ],
+      "cwd": "/tmp/svc-reliability-lean-a1bxbpf5",
+      "exit_code": 0,
+      "stdout": "'SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_saturates' does not depend on any axioms\n'SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_is_not_exact_unbounded_count' does not depend on any axioms\n'SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.power_is_bounded_before_delay_clamp' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second' depends on axioms: [propext,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential' depends on axioms: [propext,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap' depends on axioms: [propext,\n Quot.sound]\n'SvcWorkflow.Reliability.RetryArithmetic.full_domain_boundary_vectors' does not depend on any axioms\n'SvcWorkflow.Reliability.OwnerKeyset.query_without_cursor' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.query_rows_are_authoritative' depends on axioms: [propext]\n'SvcWorkflow.Reliability.OwnerKeyset.selected_rows_come_from_one_read' depends on axioms: [propext]\n'SvcWorkflow.Reliability.OwnerKeyset.selected_page_is_bounded' depends on axioms: [propext]\n'SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query' depends on axioms: [propext, Classical.choice, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.empty_start_does_not_wrap' depends on axioms: [propext]\n'SvcWorkflow.Reliability.OwnerKeyset.empty_tail_wraps_once' depends on axioms: [propext]\n'SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.target_present_means_nonempty_page' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.last_selected_key_comes_from_one_read' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.OwnerKeyset.failed_prefix_progress_vector' does not depend on any axioms\n'SvcWorkflow.Reliability.OwnerKeyset.low_key_insertion_is_seen_on_wrap_vector' does not depend on any axioms\n'SvcWorkflow.Reliability.OwnerKeyset.wrap_uses_an_independent_second_read_vector' does not depend on any axioms\n'SvcWorkflow.Reliability.OwnerKeyset.restart_every_pass_can_starve_the_tail' depends on axioms: [propext, Quot.sound]\n'SvcWorkflow.Reliability.SourceBindings.sql_counter_matches_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.sql_exponent_matches_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.sql_delay_matches_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.sql_cap_comparison_matches_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.producer_selection_matches_two_read_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.producer_advance_matches_two_read_model' does not depend on any axioms\n'SvcWorkflow.Reliability.SourceBindings.bound_counter_stays_i32' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.SourceBindings.bound_delay_is_positive_and_capped' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n'SvcWorkflow.Reliability.SourceBindings.bound_page_has_at_most_sixty_four' depends on axioms: [propext]\nRELIABILITY_COMPILED_AUDIT={\"schema\":\"svc-reliability-compiled-audit/v1\",\"modules\":[\"RetryArithmetic\",\"OwnerKeyset\",\"SourceBindings\"],\"excluded_unsafe\":[\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._closed_1._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.after._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_10._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Min._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_5._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.advance._cstage2\",\"List.filterTR.loop._at.SvcWorkflow.Reliability.OwnerKeyset.query._spec_1\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._closed_2._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.rank._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlCounter._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.after._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_3._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.nextCounter._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.nextCounter._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.after.match_1._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Max._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_1._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Min._closed_1._cstage2\",\"_private.Init.Data.Option.Basic.0.Option.decEqOption.«_@».Init.Data.Option.Basic._hyg.4._at.SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._spec_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.producerAdvance._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.query._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.selected._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.delay._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_1._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_4._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.query._closed_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_2._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_4._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Max._closed_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.producerPage._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_2._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.query._cstage2\",\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_11._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Min._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_3._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlCounter._closed_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlCounter._closed_2._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Min._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_8._cstage2\",\"_private.Init.Data.Option.Basic.0.Option.decEqOption.«_@».Init.Data.Option.Basic._hyg.4._at.SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._spec_1\",\"SvcWorkflow.Reliability.OwnerKeyset.queryCount._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.selected._cstage1\",\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._rarg._cstage2\",\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.exponent._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlCounter._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.exponent._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.rank._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_3._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.queryCount._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_6._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Min._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlExponent._closed_4._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_7._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_3._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_1._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Max._cstage2\",\"SvcWorkflow.Reliability.OwnerKeyset.advance._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Max._closed_1._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Max._cstage1\",\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.producerPage._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Min._closed_2._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.producerAdvance._cstage1\",\"List.filterTR.loop._at.SvcWorkflow.Reliability.OwnerKeyset.query._spec_1._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.i32Min._closed_2._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement._closed_1._cstage2\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._closed_9._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.i64Max._cstage1\",\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent._closed_2._cstage2\",\"SvcWorkflow.Reliability.RetryArithmetic.delay._cstage1\",\"SvcWorkflow.Reliability.SourceBindings.sqlDelay._cstage2\"],\"excluded_partial\":[],\"declarations\":[{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sql_exponent_matches_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sqlCounter\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i64Min\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.selected.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.empty_start_does_not_wrap\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.wraps\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.query_rows_are_authoritative\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i32Min\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"Quot.sound\",\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.bound_delay_is_positive_and_capped\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\",\"Classical.choice\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank.eq_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.after.eq_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sql_cap_comparison_matches_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"Quot.sound\",\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capReached\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sql_counter_matches_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.queryCount\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.selected_page_is_bounded\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_domain_boundary_vectors\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i64Min.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_4\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nextCounter\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_4\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.after\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_4\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.wraps.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.queryCount.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.InI32\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.query\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clampedExponent.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nextCounter.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_saturates\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_i32_increment_fits_i64._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.power_is_bounded_before_delay_clamp\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.query.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.low_key_insertion_is_seen_on_wrap_vector\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query._proof_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.wrap_uses_an_independent_second_read_vector\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive._proof_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.advance\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.delay\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.producerPage\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sql_delay_matches_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.instDecidableWraps\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_present_means_nonempty_page\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.take_positive_is_nonempty\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i32Min.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.delay.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sqlExponent\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_is_not_exact_unbounded_count\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.restart_every_pass_can_starve_the_tail\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.advance.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.bound_page_has_at_most_sixty_four\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_finite_universe._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_positive._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i32Max.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i64Max.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.after.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.full_i32_counter_remains_representable._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.maximum_counter_reaches_every_representable_cap\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.splitter\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.empty_tail_wraps_once\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.delay_is_positive_and_capped\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\",\"Classical.choice\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capped_from_ninth_prior_attempt._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.selected_rows_come_from_one_read\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.bound_counter_stays_i32\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.counter_is_monotone._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.InI32.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_3\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.capReached.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.below_cap_exponent_is_exact._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_6\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_4\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.prefix_missing_target_is_before_target._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.resetEveryPass.eq_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.last_selected_key_comes_from_one_read\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.producer_selection_matches_two_read_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent.eq_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i64Max\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.after.match_1\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.query_without_cursor\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sqlDelay\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.widenedIncrement\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.negative_legacy_counter_uses_one_second._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.clamped_exponent_is_nonnegative_and_at_most_ten\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.exponent_is_bounded_for_all_integers._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.failed_prefix_progress_vector\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.selected\",\"module\":\"OwnerKeyset\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.sqlCapIncrement\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"_private.OwnerKeyset.0.SvcWorkflow.Reliability.OwnerKeyset.after.match_1.eq_2\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.producerAdvance\",\"module\":\"SourceBindings\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.SourceBindings.producer_advance_matches_two_read_model\",\"module\":\"SourceBindings\",\"kind\":\"theorem\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.target_selected_within_initial_rank._proof_3\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.at_most_one_wrap_query._proof_1\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.i32Max\",\"module\":\"RetryArithmetic\",\"kind\":\"definition\",\"axioms\":[]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.rank_is_bounded_by_universe._proof_3\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.saturation_preserves_every_representable_cap._proof_2\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"Classical.choice\",\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.nonnegative_delay_matches_capped_exponential._proof_3\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.OwnerKeyset.missed_target_strictly_decreases_rank._proof_5\",\"module\":\"OwnerKeyset\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]},{\"name\":\"SvcWorkflow.Reliability.RetryArithmetic.unsaturated_increment_is_exact._proof_1\",\"module\":\"RetryArithmetic\",\"kind\":\"theorem\",\"axioms\":[\"propext\",\"Quot.sound\"]}]}\n",
+      "stderr": ""
+    }
+  ],
+  "limits": [
+    "Conditional mathematical proofs plus a restricted selected-source adapter, not full Rust/SQLx/PostgreSQL refinement.",
+    "Identity hashes freeze exact inputs; semantic binding uses inspected ASTs, full selected function skeletons, generated Lean equalities, and executed negative controls.",
+    "Integer input is PostgreSQL signed i32; mathematical cast erasure relies on proved i64 increment and i32 persisted-counter bounds.",
+    "PostgreSQL POWER/make_interval arithmetic and database semantics remain trusted; bounded integral powers are at most 1024 and the delay at most 600.",
+    "Owner target must persist in each independently observed first/wrap read in a fixed finite ordered key universe; duplicate rows are allowed.",
+    "Progress counts completed successful page transitions with an unchanged positive limit and continuing cursor; no wall-clock, arbitrary-restart, permanent-blocking or successful business-effect claim.",
+    "The producer preserves four cursors across iterations of one process, not across process restarts; eligibility and authorization are protected context, not proved predicates.",
+    "Existing 44 wake theorems, historical PostgreSQL regressions, production deployment and live task completion are not new results of this run."
+  ]
+}

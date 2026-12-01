@@ -1,0 +1,191 @@
+{
+  "schema": "svc-reliability-source-binding-controls/v1",
+  "status": "PASS",
+  "positive_controls": [
+    "actual_source_passes",
+    "SQL_whitespace_does_not_change_semantics"
+  ],
+  "negative_control_count": 36,
+  "negative_controls": [
+    {
+      "name": "counter_without_widening",
+      "rejected": true,
+      "reason": "SQL counter AST differs from the proved arithmetic"
+    },
+    {
+      "name": "counter_wrong_saturation",
+      "rejected": true,
+      "reason": "SQL counter AST differs from the proved arithmetic"
+    },
+    {
+      "name": "exponent_clamped_only_after_POWER",
+      "rejected": true,
+      "reason": "SQL delay AST differs from the proved arithmetic"
+    },
+    {
+      "name": "negative_exponent_guard_removed",
+      "rejected": true,
+      "reason": "SQL delay AST differs from the proved arithmetic"
+    },
+    {
+      "name": "exponent_upper_bound_changed",
+      "rejected": true,
+      "reason": "SQL delay AST differs from the proved arithmetic"
+    },
+    {
+      "name": "delay_cap_changed",
+      "rejected": true,
+      "reason": "SQL delay AST differs from the proved arithmetic"
+    },
+    {
+      "name": "no_cap_retention_changed",
+      "rejected": true,
+      "reason": "retry cap or no-cap retention branch changed"
+    },
+    {
+      "name": "delivered_row_guard_removed",
+      "rejected": true,
+      "reason": "failure settlement predicate changed"
+    },
+    {
+      "name": "permanent_dead_letter_counter_overflow",
+      "rejected": true,
+      "reason": "SQL counter AST differs from the proved arithmetic"
+    },
+    {
+      "name": "actor_mismatches:non_strict_keyset",
+      "rejected": true,
+      "reason": "actor_mismatches: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "actor_mismatches:wrong_order",
+      "rejected": true,
+      "reason": "actor_mismatches: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "actor_mismatches:wrong_limit",
+      "rejected": true,
+      "reason": "actor_mismatches: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retirements:non_strict_keyset",
+      "rejected": true,
+      "reason": "retirements: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retirements:wrong_order",
+      "rejected": true,
+      "reason": "retirements: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retirements:wrong_limit",
+      "rejected": true,
+      "reason": "retirements: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retired_children:non_strict_keyset",
+      "rejected": true,
+      "reason": "retired_children: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retired_children:wrong_order",
+      "rejected": true,
+      "reason": "retired_children: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "retired_children:wrong_limit",
+      "rejected": true,
+      "reason": "retired_children: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "pending:non_strict_keyset",
+      "rejected": true,
+      "reason": "pending: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "pending:wrong_order",
+      "rejected": true,
+      "reason": "pending: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "pending:wrong_limit",
+      "rejected": true,
+      "reason": "pending: comparison/order/limit/parameter mismatch"
+    },
+    {
+      "name": "child_cursor_uses_workflow_id",
+      "rejected": true,
+      "reason": "retired_children: wrong last-row cursor tuple/key"
+    },
+    {
+      "name": "retirement_reuses_pending_cursor",
+      "rejected": true,
+      "reason": "retirements: cursor does not bind one active page call"
+    },
+    {
+      "name": "active_cursor_binding_swapped",
+      "rejected": true,
+      "reason": "actor_mismatches: query/bind/fetch closure changed"
+    },
+    {
+      "name": "wrap_becomes_unbounded_loop",
+      "rejected": true,
+      "reason": "complete page helper differs from the two-read transition"
+    },
+    {
+      "name": "cursor_never_advances",
+      "rejected": true,
+      "reason": "complete page helper differs from the two-read transition"
+    },
+    {
+      "name": "wrap_reads_old_cursor_again",
+      "rejected": true,
+      "reason": "complete page helper differs from the two-read transition"
+    },
+    {
+      "name": "active_phase_is_hidden_in_false_branch",
+      "rejected": true,
+      "reason": "complete active Rust function/control-flow skeleton changed"
+    },
+    {
+      "name": "production_cursor_reset_each_tick",
+      "rejected": true,
+      "reason": "active producer block/cursor lifetime differs from the model adapter"
+    },
+    {
+      "name": "production_uses_fresh_cursor_API",
+      "rejected": true,
+      "reason": "active producer block/cursor lifetime differs from the model adapter"
+    },
+    {
+      "name": "conditional_compilation_disables_mark_attempt_failed",
+      "rejected": true,
+      "reason": "conditional compilation before mark_attempt_failed is outside the adapter"
+    },
+    {
+      "name": "conditional_compilation_disables_reconcile_pending_inner",
+      "rejected": true,
+      "reason": "conditional compilation before cleanup_retired is outside the adapter"
+    },
+    {
+      "name": "producer_hidden_after_return",
+      "rejected": true,
+      "reason": "complete active Rust function/control-flow skeleton changed"
+    },
+    {
+      "name": "producer_hidden_in_false_branch",
+      "rejected": true,
+      "reason": "producer must be directly after AppState creation"
+    },
+    {
+      "name": "comment_does_not_certify_bad_active_SQL",
+      "rejected": true,
+      "reason": "SQL counter AST differs from the proved arithmetic"
+    },
+    {
+      "name": "unused_constant_does_not_certify_bad_active_SQL",
+      "rejected": true,
+      "reason": "SQL counter AST differs from the proved arithmetic"
+    }
+  ]
+}
