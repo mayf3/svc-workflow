@@ -1,0 +1,93 @@
+{
+  "schema": "svc-reliability-models/v1",
+  "toolchain": "leanprover/lean4:v4.19.0",
+  "models": [
+    {
+      "module": "RetryArithmetic",
+      "namespace": "SvcWorkflow.Reliability.RetryArithmetic",
+      "imports": [
+        "Std"
+      ],
+      "theorems": [
+        "full_i32_increment_fits_i64",
+        "full_i32_counter_remains_representable",
+        "counter_is_monotone",
+        "unsaturated_increment_is_exact",
+        "maximum_counter_saturates",
+        "maximum_counter_is_not_exact_unbounded_count",
+        "clamped_exponent_is_nonnegative_and_at_most_ten",
+        "exponent_is_bounded_for_all_integers",
+        "power_is_bounded_before_delay_clamp",
+        "delay_is_positive_and_capped",
+        "negative_legacy_counter_uses_one_second",
+        "capped_from_ninth_prior_attempt",
+        "below_cap_exponent_is_exact",
+        "nonnegative_delay_matches_capped_exponential",
+        "saturation_preserves_every_representable_cap",
+        "maximum_counter_reaches_every_representable_cap",
+        "full_domain_boundary_vectors"
+      ]
+    },
+    {
+      "module": "OwnerKeyset",
+      "namespace": "SvcWorkflow.Reliability.OwnerKeyset",
+      "imports": [
+        "Std"
+      ],
+      "theorems": [
+        "query_without_cursor",
+        "query_rows_are_authoritative",
+        "selected_rows_come_from_one_read",
+        "selected_page_is_bounded",
+        "at_most_one_wrap_query",
+        "empty_start_does_not_wrap",
+        "empty_tail_wraps_once",
+        "prefix_missing_target_is_before_target",
+        "take_positive_is_nonempty",
+        "target_present_means_nonempty_page",
+        "last_selected_key_comes_from_one_read",
+        "rank_is_positive",
+        "rank_is_bounded_by_universe",
+        "missed_target_strictly_decreases_rank",
+        "target_selected_within_initial_rank",
+        "target_selected_within_finite_universe",
+        "failed_prefix_progress_vector",
+        "low_key_insertion_is_seen_on_wrap_vector",
+        "wrap_uses_an_independent_second_read_vector",
+        "restart_every_pass_can_starve_the_tail"
+      ]
+    }
+  ],
+  "generated_model": {
+    "module": "SourceBindings",
+    "namespace": "SvcWorkflow.Reliability.SourceBindings",
+    "imports": [
+      "RetryArithmetic",
+      "OwnerKeyset"
+    ],
+    "theorems": [
+      "sql_counter_matches_model",
+      "sql_exponent_matches_model",
+      "sql_delay_matches_model",
+      "sql_cap_comparison_matches_model",
+      "producer_selection_matches_two_read_model",
+      "producer_advance_matches_two_read_model",
+      "bound_counter_stays_i32",
+      "bound_delay_is_positive_and_capped",
+      "bound_page_has_at_most_sixty_four"
+    ]
+  },
+  "implementation_sources": [
+    "src/store/postgres/outbox.rs",
+    "src/store/postgres/workflow_instance_repository/owner_obligation/reconcile.rs",
+    "src/main.rs"
+  ],
+  "authority_context": [
+    "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V3.md",
+    "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3.md",
+    "docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md"
+  ],
+  "schema_context": [
+    "migrations/0027_execution_control_v1.sql"
+  ]
+}
