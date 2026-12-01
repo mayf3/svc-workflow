@@ -12,7 +12,7 @@
 | 权威引用 | 恢复 17 份原 Git blob；机械修复两个 spec_id；13 测试通过，41 本仓节点闭包通过 | 15 外仓引用未验证；原接受回执未伪造，paired-merge 条件未升级 |
 | Wake Lean | Lean 4.19.0 重新执行原验证器，44 显式定理及公理审计通过；实际公理 propext、Quot.sound | 六个模型/验证器与八个实现/权威输入在源码集成后全部相同；不是 SQL/Rust/JS 精化或全系统活性证明 |
 
-Svc base 为 ad24b568503c03266abdca9383be2a81b4661281，已审查运行源码为 1f27493d6b4026abc6fe285aebcde5d985b485dd；独立审查为 4014466765271d8449f82aad7e2e8ccd7f586511。本集成分支为 codex/workflow-unattended-fixes-20261201。
+Svc base 为 ad24b568503c03266abdca9383be2a81b4661281，已审查运行源码为 1f27493d6b4026abc6fe285aebcde5d985b485dd；独立审查为 4014466765271d8449f82aad7e2e8ccd7f586511。本集成分支为 codex/workflow-unattended-fixes-20261201：[Svc PR #143](https://github.com/mayf3/svc-workflow/pull/143)。交付时两个主线 PR 均开放，源码尚未合并到 main 或部署。
 
 Core 源码为 5d54bee50eccd07ced12718b1a12cb968593a5ba，独立复核为 85d754c4184e5d1de362a5110ac646665e203e1b：[PR #715](https://github.com/mayf3/dsh-agent-core/pull/715)。独立审查执行了无限新增身份的反例，因此“每时刻仅两个活跃 job”不能替代有限最终稳定总集合。
 
@@ -26,9 +26,11 @@ Authority CI 已实际通过：[run 46617370774](https://github.com/mayf3/svc-wo
 
 ## G11 与现场恢复边界
 
-G11 两文件门槛补丁以 21696607 为 carrier，实际验证绑定安装源码副本。安装原版的错误清理尝试会被更下层 durable projection 拒绝并回滚，不能写成现场已经能错误清 fence。第一轮门槛 13/13、自动恢复 18/18；no-replay 的同一既有 2/3 失败及旧 carrier 四项重载失败明确保留，未混入 PASS。
+G11 最终补丁修改三个运行源码文件。carrier base 为 21696607eab1d1f22db6261c711533f021e34255，已验证源码为 b32c66870b9b04d5bce343ea5d250090361616d1；连同两轮独立复核记录的交付提交为 [397bb402](https://github.com/mayf3/dsh-agent-core/commit/397bb4025bed96f7dda69b077422fd86d5fe9c00)。该分支只交付有安装字节绑定的补丁，不能整包覆盖安装版或合入当前 main 的无关历史。
 
-独立审查随后发现 REAP commit 后、real exit 前的 terminal/idle 回执可能使后续 exit 收尾漏掉记录。G11 在解决这条时序回归前暂停发布；该阻塞不影响上述两份主线源码修复。
+安装原版的错误清理尝试会被更下层 durable projection 拒绝并回滚，不能写成现场已经能错误清 fence。入口与核心门槛修复的安装源码隔离测试为 13/13。独立审查又发现 REAP commit 后、real exit 前 terminal/idle 可能丢失后续退出收尾；该窗口已实际 RED→GREEN：保留 matcher/parsed outcome，等待既有 exit 回调；清理拒绝时保留 local fence。直接受影响的原 18 项加新时序测试为 19/19，结果、输出和重载断言保持且只有一次结算、一次 prompt。三个源码文件的 carrier/安装 preimage 与最终测试字节均有哈希绑定。
+
+最终独立复核为 PASS_BOUNDED_SOURCE_DELTA，G11-REVIEW-001 已关闭，OPEN_BLOCKERS=0（仅此补丁范围）。no-replay 的原安装/补丁同一既有 2/3 失败，以及旧 carrier 整包四项原有存储重载失败，仍明确保留且未混入 PASS。初审阻塞和其解决证据都在 G11_RECOVERY_GUARD_INDEPENDENT_REVIEW_20261201.md 中。
 
 2026-12-01 17:50（Asia/Shanghai）只读复查：HR 仍有七条 active fence，均缺 live_generation_ownership，terminationEvidence/exitObservedAt 均为空。Svc healthz/readyz 为 200，但原安装二进制 SHA256 仍为 d8599050fc0843024aab81a3ec8840493110496110aaaf0804aa2959411d7b5f；Core 仍为原 G11 安装。普通进程缺席、普通重启或换 Agent 不能补足终止证据，当前 main 也不能整包覆盖 G11 增量。现场闭环需要绑定实际产物及可信恢复窗口，沿原责任身份读回终止/业务结果并满足原 AC。
 
