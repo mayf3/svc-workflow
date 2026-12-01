@@ -387,6 +387,7 @@ For this bootstrap candidate:
 ENFORCEMENT_LEVEL = MANUAL_POLICY after accepted adoption is merged
 DISTRIBUTION_INTEGRITY_CHECK = AVAILABLE via .agents/tools/verify_governance.py
 SPEC_FRONTMATTER_SCHEMA = AVAILABLE
+LOCAL_AUTHORITY_REFERENCE_GATE = scripts/check_authority_closure.py; CI: authority-reference-closure.yml
 FULL_SPEC_SYNTAX_GATE = NOT_IMPLEMENTED
 BASE_BRANCH_MERGE_GATE = NOT_IMPLEMENTED
 SEMANTIC_REVIEW = independent human/Agent judgment, not CI
@@ -401,3 +402,18 @@ Do not claim an unbypassable gate until the check, required status, and branch p
 An upstream change has no effect until a separate docs-only update PR pins a new exact source commit, updates the lock and vendored bytes, receives independent review and local acceptance, and is merged.
 
 Rollback is a Git revert of the complete adoption or update commit. Do not hand-edit vendored files to approximate another revision.
+
+## Local authority reference availability
+
+Run `python3 scripts/check_authority_closure.py` to check the declared current
+Product/Architecture paths and explicit local parents of accepted Specs. Use
+`--spec <SPEC_ID>` for an affected-Spec check with the same current roots.
+Missing or malformed local references exit nonzero. The output is only
+`PASS_REFERENCE_CLOSURE_ONLY`: it does not establish semantic acceptance,
+paired-merge effectiveness, implementation refinement, or runtime conformance.
+External references and current-root effectiveness conditions remain explicit
+unverified boundaries. `.github/workflows/authority-reference-closure.yml`
+runs the focused negative controls and this check on every pull request and
+push. Required branch protection and production gates are not configured by
+this change. See
+`docs/reports/WORKFLOW_AUTHORITY_CLOSURE_REPAIR_20261201.md`.
