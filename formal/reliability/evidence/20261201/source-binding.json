@@ -1,0 +1,254 @@
+{
+  "schema": "svc-reliability-source-binding/v1",
+  "status": "PASS_SELECTED_SOURCE_BINDING",
+  "actual_arithmetic_asts": {
+    "mark_attempt_failed": {
+      "counter": [
+        "cast",
+        "int",
+        [
+          "least",
+          [
+            "add",
+            [
+              "cast",
+              "bigint",
+              [
+                "counter"
+              ]
+            ],
+            [
+              "literal",
+              1
+            ]
+          ],
+          [
+            "literal",
+            2147483647
+          ]
+        ]
+      ],
+      "delay": [
+        "least",
+        [
+          "power",
+          [
+            "literal",
+            2
+          ],
+          [
+            "least",
+            [
+              "greatest",
+              [
+                "add",
+                [
+                  "cast",
+                  "bigint",
+                  [
+                    "counter"
+                  ]
+                ],
+                [
+                  "literal",
+                  1
+                ]
+              ],
+              [
+                "literal",
+                0
+              ]
+            ],
+            [
+              "literal",
+              10
+            ]
+          ]
+        ],
+        [
+          "literal",
+          600
+        ]
+      ],
+      "increment": [
+        "add",
+        [
+          "cast",
+          "bigint",
+          [
+            "counter"
+          ]
+        ],
+        [
+          "literal",
+          1
+        ]
+      ]
+    },
+    "mark_dead_lettered": {
+      "counter": [
+        "cast",
+        "int",
+        [
+          "least",
+          [
+            "add",
+            [
+              "cast",
+              "bigint",
+              [
+                "counter"
+              ]
+            ],
+            [
+              "literal",
+              1
+            ]
+          ],
+          [
+            "literal",
+            2147483647
+          ]
+        ]
+      ]
+    }
+  },
+  "phase_bindings": [
+    {
+      "phase": "actor_mismatches",
+      "function": "stop_actor_mismatches",
+      "variable": "rows",
+      "cursor_argument": "cursor",
+      "comparison": ">",
+      "order": "i.intent_id",
+      "limit": 64,
+      "cursor_parameter": "$2",
+      "key_closure": "|row: &(Uuid,Uuid,Option<Uuid>,bool)| row.0",
+      "query_api": "query_as",
+      "reads": "independent PgPool fetch_all calls"
+    },
+    {
+      "phase": "retirements",
+      "function": "cleanup_retired",
+      "variable": "candidates",
+      "cursor_argument": "&mut cursor.retirements",
+      "comparison": ">",
+      "order": "i.intent_id",
+      "limit": 64,
+      "cursor_parameter": "$1",
+      "key_closure": "|row: &(Uuid,Uuid)| row.0",
+      "query_api": "query_as",
+      "reads": "independent PgPool fetch_all calls"
+    },
+    {
+      "phase": "retired_children",
+      "function": "cleanup_retired",
+      "variable": "children",
+      "cursor_argument": "&mut cursor.retired_children",
+      "comparison": ">",
+      "order": "i.intent_id",
+      "limit": 64,
+      "cursor_parameter": "$2",
+      "key_closure": "|row: &(Uuid,Uuid)| row.1",
+      "query_api": "query_as",
+      "reads": "independent PgPool fetch_all calls"
+    },
+    {
+      "phase": "pending",
+      "function": "reconcile_pending_inner",
+      "variable": "ids",
+      "cursor_argument": "&mut cursor.pending",
+      "comparison": ">",
+      "order": "intent_id",
+      "limit": 64,
+      "cursor_parameter": "$1",
+      "key_closure": "|id: &Uuid| *id",
+      "query_api": "query_scalar",
+      "reads": "independent PgPool fetch_all calls"
+    }
+  ],
+  "checked_complete_bodies": [
+    "ReconcileCursor",
+    "cleanup_retired",
+    "main",
+    "main_producer_block",
+    "mark_attempt_failed",
+    "mark_dead_lettered",
+    "page",
+    "reconcile_configured",
+    "reconcile_configured_with_cursor",
+    "reconcile_pending",
+    "reconcile_pending_inner",
+    "stop_actor_mismatches"
+  ],
+  "boundary_vectors": [
+    {
+      "before": -2147483648,
+      "counter": -2147483647,
+      "exponent": 0,
+      "delay": 1
+    },
+    {
+      "before": -2,
+      "counter": -1,
+      "exponent": 0,
+      "delay": 1
+    },
+    {
+      "before": -1,
+      "counter": 0,
+      "exponent": 0,
+      "delay": 1
+    },
+    {
+      "before": 0,
+      "counter": 1,
+      "exponent": 1,
+      "delay": 2
+    },
+    {
+      "before": 8,
+      "counter": 9,
+      "exponent": 9,
+      "delay": 512
+    },
+    {
+      "before": 9,
+      "counter": 10,
+      "exponent": 10,
+      "delay": 600
+    },
+    {
+      "before": 1023,
+      "counter": 1024,
+      "exponent": 10,
+      "delay": 600
+    },
+    {
+      "before": 2147483646,
+      "counter": 2147483647,
+      "exponent": 10,
+      "delay": 600
+    },
+    {
+      "before": 2147483647,
+      "counter": 2147483647,
+      "exponent": 10,
+      "delay": 600
+    }
+  ],
+  "limits": [
+    "A restricted reviewed structural adapter, not a Rust/SQLx/PostgreSQL refinement proof.",
+    "Cast-erasing mathematical translation applies to the database's signed-i32 input domain; separate Lean theorems establish bigint and persisted-int range safety.",
+    "PostgreSQL UUID ordering is represented by order-preserving finite-universe ranks; SQL comparison, order, limit, bindings and tuple projection are checked.",
+    "Eligibility/transaction/authorization predicates are protected by exact reviewed token context, not proved semantically here.",
+    "Initial and optional wrap queries are independent read samples; progress requires target presence in both used samples and successful terminating queries.",
+    "No wall-clock, deployment, arbitrary-restart fairness, or successful business-effect guarantee."
+  ],
+  "implementation_sha256": {
+    "src/store/postgres/outbox.rs": "cabc14aa20c20c6a5d9bcbcfac1b0dd2209e602e2a0ea056e6554d386ab680ed",
+    "src/store/postgres/workflow_instance_repository/owner_obligation/reconcile.rs": "a37e2cefc09debbc3aac842fa36d77c7a8dd85616f78c68103896bc5aa3fb4ca",
+    "src/main.rs": "a057d58ad7d95b51f55c05f3526b212305097f13d2c71ed01df8ae615f5baaea"
+  },
+  "generated_lean_sha256": "194c2bc8fef6cb76e1febfa5d56cee175636b87aa52114f01d9ffcdc2de67725"
+}
