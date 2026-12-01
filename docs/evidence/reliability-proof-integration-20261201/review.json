@@ -1,0 +1,45 @@
+{
+  "schema": "workflow-reliability-proof-independent-review/v1",
+  "reviewer": "/root",
+  "proof_author": "/root/lean_alignment",
+  "result": "PASS_CONDITIONAL_PROOFS_AND_SELECTED_SOURCE_BINDING",
+  "reviewed_integration_head": "221fb76ae46a02fac6bc21a7a93f89675f2e3728",
+  "author_source": "dca74f25ea5d477b5c78eb84bae8a157b4c1bff3",
+  "author_receipt_commit": "b3a12eedc1fd487a0fef26aa5d0cb24ea5abe819",
+  "author_receipt_sha256": "9b8e9c41b5cb3bcddf220a8364d9d0e05cf53c8e1caa849a3bc89b3ab61c1e48",
+  "independent_receipt_sha256": "bf0446734098021df5ca033d26978a374ceded73e005c73736bb33be5a0e925f",
+  "matching_author_identity_fields": [
+    "proof_source_sha256",
+    "implementation_source_sha256",
+    "authority_context_sha256",
+    "reviewed_schema_context_sha256",
+    "generated_source_sha256",
+    "generated_audit_sha256"
+  ],
+  "frozen_input_file_count": 16,
+  "runtime_delta_since_prior_pr_head": false,
+  "closed_review_findings": [
+    "Two query samples are independent; no false shared-snapshot premise.",
+    "SQL ordering is nondecreasing and allows duplicates.",
+    "Rank decrease follows from the page transition.",
+    "Active SQL AST generates Lean equalities, with explicit cast and database trusted boundary.",
+    "Clean single-worker Lean build and safe declaration audit, no theorem exclusions.",
+    "Structural negative-control label accurately interpreted in RUN_NOTES."
+  ],
+  "new_authored_theorems": 37,
+  "generated_binding_theorems": 9,
+  "safe_compiled_declarations": 148,
+  "compiled_theorems_including_generated_helpers": 120,
+  "source_negative_controls": 36,
+  "blockers": [],
+  "limits": [
+    "Conditional mathematical proofs plus a restricted selected-source adapter, not full Rust/SQLx/PostgreSQL refinement.",
+    "Identity hashes freeze exact inputs; semantic binding uses inspected ASTs, full selected function skeletons, generated Lean equalities, and executed negative controls.",
+    "Integer input is PostgreSQL signed i32; mathematical cast erasure relies on proved i64 increment and i32 persisted-counter bounds.",
+    "PostgreSQL POWER/make_interval arithmetic and database semantics remain trusted; bounded integral powers are at most 1024 and the delay at most 600.",
+    "Owner target must persist in each independently observed first/wrap read in a fixed finite ordered key universe; duplicate rows are allowed.",
+    "Progress counts completed successful page transitions with an unchanged positive limit and continuing cursor; no wall-clock, arbitrary-restart, permanent-blocking or successful business-effect claim.",
+    "The producer preserves four cursors across iterations of one process, not across process restarts; eligibility and authorization are protected context, not proved predicates.",
+    "Existing 44 wake theorems, historical PostgreSQL regressions, production deployment and live task completion are not new results of this run."
+  ]
+}

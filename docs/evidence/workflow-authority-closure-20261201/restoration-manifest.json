@@ -1,0 +1,166 @@
+{
+  "schema": "svc-workflow-authority-restoration/v1",
+  "base_head": "ad24b568503c03266abdca9383be2a81b4661281",
+  "source_commit": "c3e5d4101a06413a632884d02a6af84b0d340b94",
+  "main_lifecycle_replay_commit": "1de66e926e917ef640bfefe2b89a50ec13b703e5",
+  "source_is_main_ancestor": false,
+  "main_lifecycle_replay_is_base_ancestor": true,
+  "common_replayed_files": [
+    {
+      "path": ".agents/local/README.md",
+      "same_blob": true,
+      "source_blob": "404bb78c0640ab238b72f455ea132dfdb8eaf1d8",
+      "replayed_blob": "404bb78c0640ab238b72f455ea132dfdb8eaf1d8"
+    },
+    {
+      "path": "docs/specs/SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V1.md",
+      "same_blob": true,
+      "source_blob": "4ffd80bdc5559c02eb01f55941c475aef307c788",
+      "replayed_blob": "4ffd80bdc5559c02eb01f55941c475aef307c788"
+    },
+    {
+      "path": "docs/specs/SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V2.md",
+      "same_blob": true,
+      "source_blob": "a726b89a4095a38c8fd8d52960035a3563f6be04",
+      "replayed_blob": "a726b89a4095a38c8fd8d52960035a3563f6be04"
+    },
+    {
+      "path": "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V1.md",
+      "same_blob": true,
+      "source_blob": "7eb5f19de0691c51fb41d7ec89a7cf5e091545bb",
+      "replayed_blob": "7eb5f19de0691c51fb41d7ec89a7cf5e091545bb"
+    },
+    {
+      "path": "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V2.md",
+      "same_blob": true,
+      "source_blob": "f0c26b8b3bc0ce29faab7c57b943cfbb65df1c57",
+      "replayed_blob": "f0c26b8b3bc0ce29faab7c57b943cfbb65df1c57"
+    }
+  ],
+  "restored_files": [
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_0.md",
+      "source_blob": "66f39794a8308926238dcd1383fe464ace2b4226",
+      "sha256": "ec4308a3f0ec9b837143c596d7f092810cef0b325876e66c908b7fab5b373206",
+      "size": 104738
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_1.md",
+      "source_blob": "26af0b976392d75565bdb428df9ca749e148ebe4",
+      "sha256": "31f3f783bcedac589ecf5c6f23581e9aac3c14e7a8a3fad13dc948f78c1629fb",
+      "size": 118680
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_3.md",
+      "source_blob": "10c9c28b4e0f6a22c302d855aad5002d4c851a4c",
+      "sha256": "b5a5d50bf4802352040ae106455b171a9d96ad4ba783f0a4661be012a4fae96f",
+      "size": 130151
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_4.md",
+      "source_blob": "a1579e81092881408a8fa083387874b214e690d3",
+      "sha256": "6acb204ad7468a0d3111367afb7d8b3e6c6b3dbffb0d278c2ce9a5badb02b92e",
+      "size": 133148
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_5.md",
+      "source_blob": "859e1c11db2f34807ce9c4b123a71e474323adfd",
+      "sha256": "09c80a2b4dc9909fa82b6f61546eb82f0a4b3358d84bf0fcd75e557c5d478f7a",
+      "size": 137116
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_6.md",
+      "source_blob": "7106e386ac76c2d199504933d8d4dc028e3e332d",
+      "sha256": "2bbedb6e79e7694c6cd5517920ac903c1fb3aaf9d2a21e8cff479134cd8afa45",
+      "size": 142093
+    },
+    {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md",
+      "source_blob": "1dba3853f0d37e8e7a7e8775337096da4b20ab33",
+      "sha256": "59ea63c105c04ac314c63bf2ede774455c33040ada80f728afe9b60a50bb9024",
+      "size": 145045
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V10.md",
+      "source_blob": "ab135ded39d57d1828c75f5e252ca0448b72bb7b",
+      "sha256": "b863c696018da8e29795a6085655fa8d76061046ee198f259ea1fa11ee4ca704",
+      "size": 205993
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V11.md",
+      "source_blob": "d36aba01e83189cb6a955bf363730eb458b01a27",
+      "sha256": "d1b217fd72b6ac35bf78b5606e3fc4617bd4b5bcafb27ed307740e310934cec4",
+      "size": 211429
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V12.md",
+      "source_blob": "0635a192c414a6155cf9b5a4315329afce036b3a",
+      "sha256": "eeb613369736fe4257aff1dcf3d471dc6000734d47b3f5d58c44cabb559b69a4",
+      "size": 217544
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md",
+      "source_blob": "469eee77102d59b6465764315f0f198c0816d8bb",
+      "sha256": "646271316ac20804d0b1375b7a7bd1e35eff8c545bc2fd71e60eaa477a99726b",
+      "size": 221975
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V4.md",
+      "source_blob": "84525a2aba7851ebfdd9b125d2c3f805649c055e",
+      "sha256": "8c0dc6d4ab964e2436f181cf3655b52131b4441d94e840d120660d0ebb7f3548",
+      "size": 98470
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V5.md",
+      "source_blob": "824c7d09c0e376a37d91c26c21f6196dd695b42b",
+      "sha256": "138b6e797e72efa2fb7739077f0e7d80d13efe243fe54dac636b5d3634477b55",
+      "size": 116386
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V6.md",
+      "source_blob": "1601dc078196e5b13febc153abcf56a7af0629ce",
+      "sha256": "e232b3c489fc74210fd645321a48db6a41adae11b3b5db5121d70dbc5bcd850b",
+      "size": 166448
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V7.md",
+      "source_blob": "89f8e0f12c40676600b4dbc76d66118630bcfe3b",
+      "sha256": "fa60679e52464839f92c45ce74d817b88e18785c4177ddf49de5bcc3b13f8a4e",
+      "size": 181270
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V8.md",
+      "source_blob": "748a8354128b2f4adbd360d45686fe08f05a3b9a",
+      "sha256": "3dfdca83eda031744455175e244191c0e834ae8f795c67ea79cdb7dd979695e6",
+      "size": 199582
+    },
+    {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V9.md",
+      "source_blob": "ba49c1f1d356eb6ec000a4881b5e3021b69e756f",
+      "sha256": "919f2c0e92ae7c688a34bbd5462fa92b0b5248dee7537e067b7f3d5bc99a7e9b",
+      "size": 203608
+    }
+  ],
+  "boundaries": [
+    "Exact historical Git bytes; no new acceptance or changed authority semantics.",
+    "Existing effective-after paired-merge conditions are preserved.",
+    "The original external ART acceptance JSON was not recovered by this restoration; its original path and digest remain in restored source.",
+    "No production operation or paired repository modification."
+  ],
+  "mechanical_metadata_repairs": [
+    {
+      "path": "docs/specs/WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1.md",
+      "identity_source_commit": "92283326c13271991c0778917c36e032f76c658e^",
+      "before_sha256": "ded682f6cdd703b78f37416e15bf1ce3c56a7cbcdab49baef1484b2fa5293730",
+      "after_sha256": "a53262efab23fb7cef76b1ce892af4efcba7828377cf1da66749d2363c6ed904",
+      "change": "Move unchanged identity token from accepted_by suffix back into empty spec_id; preserve acceptance status, actor text, date, and normative body."
+    },
+    {
+      "path": "docs/specs/WORKFLOW_WRITE_PATH_ENABLED_ENFORCEMENT_V1.md",
+      "identity_source_commit": "92283326c13271991c0778917c36e032f76c658e^",
+      "before_sha256": "52d80d37c02abfda46ca480e8078b7c9b7315bedcecdba7027b29434630b96f2",
+      "after_sha256": "da050d25f0689dc905c4aba79b8bd5af469f7ecec07a407b6d38e542a612a284",
+      "change": "Move unchanged identity token from accepted_by suffix back into empty spec_id; preserve acceptance status, actor text, date, and normative body."
+    }
+  ]
+}

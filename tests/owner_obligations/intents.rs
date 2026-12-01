@@ -241,3 +241,326 @@ async fn intents_actual_request_receipt_and_wrong_policy_references_are_database
     .unwrap();
     assert_eq!(actual, digest);
 }
+
+#[tokio::test]
+async fn intents_one_storage_failure_does_not_abort_later_responsibilities() {
+    let p = pool().await;
+    let (owner, domain, pm, source, _, _) = policy_fixture(&p).await;
+    publish(&p, owner, source, Some(pm), "source")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let instance = create(
+            &p,
+            owner,
+            domain,
+            source,
+            json!({"ownerIntakeContext":{},"ownerReviewContext":{}}),
+        )
+        .await
+        .unwrap();
+        request(
+            &p,
+            owner,
+            instance.workflow_instance_id,
+            instance.current_node_visit_id,
+        )
+        .await;
+    }
+    let ordered: Vec<(Uuid,Uuid)> = sqlx::query_as(
+        "SELECT intent_id,case_id FROM workflow_owner_obligation_intents WHERE kind='INTAKE' AND state='PENDING' ORDER BY intent_id")
+        .fetch_all(&p).await.unwrap();
+    assert_eq!(ordered.len(), 2);
+    let (failed_intent, failed_case) = ordered[0];
+    let (_, healthy_case) = ordered[1];
+    // Inject a storage failure only after the first real child's create/bind
+    // work. The entire item's transaction must roll back, while the other
+    // independently authorized responsibility can still materialize.
+    sqlx::raw_sql(&format!("CREATE FUNCTION isolated_reject_one_managed() RETURNS TRIGGER LANGUAGE plpgsql AS $$ BEGIN IF NEW.case_id = '{failed_case}'::uuid THEN RAISE EXCEPTION 'isolated first-item fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER isolated_reject_one_managed BEFORE INSERT ON workflow_owner_managed_instances FOR EACH ROW EXECUTE FUNCTION isolated_reject_one_managed();"))
+        .execute(&p).await.unwrap();
+    use svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_pending;
+    let error = reconcile_pending(&p, pm, crate::common::admitting_gate())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.status, 503,
+        "the failed item must not be reported as success"
+    );
+    let failed:(String,Option<Uuid>,Option<Uuid>)=sqlx::query_as(
+        "SELECT state,managed_instance_id,last_command_id FROM workflow_owner_obligation_intents WHERE intent_id=$1")
+        .bind(failed_intent).fetch_one(&p).await.unwrap();
+    assert_eq!(failed, ("PENDING".into(), None, None));
+    let healthy: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_owner_managed_instances WHERE case_id=$1",
+    )
+    .bind(healthy_case)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        healthy, 1,
+        "later item must make progress despite the first item's rollback"
+    );
+    let failed_facts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_owner_managed_instances WHERE case_id=$1",
+    )
+    .bind(failed_case)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(failed_facts, 0);
+    sqlx::query("DROP TRIGGER isolated_reject_one_managed ON workflow_owner_managed_instances")
+        .execute(&p)
+        .await
+        .unwrap();
+    assert_eq!(
+        reconcile_pending(&p, pm, crate::common::admitting_gate())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(reconcile_pending(&p, pm, crate::common::admitting_gate())
+        .await
+        .unwrap()
+        .is_empty());
+    let facts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_owner_managed_instances WHERE kind='INTAKE'",
+    )
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(
+        facts, 2,
+        "recovery preserves each singleton and does not repeat the healthy child"
+    );
+}
+
+#[tokio::test]
+async fn intents_failed_full_page_cannot_starve_the_65th_or_a_low_key_insert() {
+    use svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::{
+        reconcile_configured_with_cursor, ReconcileCursor,
+    };
+    let p = pool().await;
+    let (owner, domain, pm, source, _, _) = policy_fixture(&p).await;
+    publish(&p, owner, source, Some(pm), "source")
+        .await
+        .unwrap();
+    let mut cursor = ReconcileCursor::default();
+    assert!(
+        reconcile_configured_with_cursor(
+            &p,
+            Some(pm),
+            crate::common::admitting_gate(),
+            &mut cursor,
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "an empty table must not pin traversal"
+    );
+    for _ in 0..65 {
+        let instance = create(
+            &p,
+            owner,
+            domain,
+            source,
+            json!({"ownerIntakeContext":{},"ownerReviewContext":{}}),
+        )
+        .await
+        .unwrap();
+        request(
+            &p,
+            owner,
+            instance.workflow_instance_id,
+            instance.current_node_visit_id,
+        )
+        .await;
+    }
+    let ordered: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT intent_id,case_id FROM workflow_owner_obligation_intents WHERE kind='INTAKE' AND state='PENDING' ORDER BY intent_id"
+    ).fetch_all(&p).await.unwrap();
+    assert_eq!(ordered.len(), 65);
+    let healthy_case = ordered[64].1;
+    // Sequence advancement survives a transaction rollback, so this measures
+    // actual attempts while the fault rolls back every business/receipt fact.
+    sqlx::raw_sql(&format!(
+        r#"
+        CREATE SEQUENCE isolated_materialize_attempts;
+        CREATE TABLE isolated_healthy_owner_cases(case_id uuid PRIMARY KEY);
+        INSERT INTO isolated_healthy_owner_cases VALUES ('{healthy_case}');
+        CREATE FUNCTION isolated_fail_owner_prefix() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM nextval('isolated_materialize_attempts');
+            IF NOT EXISTS(SELECT 1 FROM isolated_healthy_owner_cases WHERE case_id=NEW.case_id) THEN
+                RAISE EXCEPTION 'isolated permanently failing prefix';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER isolated_fail_owner_prefix BEFORE INSERT ON workflow_owner_managed_instances
+        FOR EACH ROW EXECUTE FUNCTION isolated_fail_owner_prefix();
+    "#
+    ))
+    .execute(&p)
+    .await
+    .unwrap();
+    let error = reconcile_configured_with_cursor(
+        &p,
+        Some(pm),
+        crate::common::admitting_gate(),
+        &mut cursor,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.status, 503);
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM isolated_materialize_attempts")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(attempts, 64, "one failed page must remain bounded");
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM workflow_owner_obligation_intents WHERE state='PENDING' AND managed_instance_id IS NULL AND last_command_id IS NULL")
+        .fetch_one(&p).await.unwrap();
+    assert_eq!(
+        pending, 65,
+        "failed work must retain its original responsibility"
+    );
+
+    // Give one newly admitted real request a deterministic lower key, rather
+    // than relying on random UUID ordering. All authority/receipt guards run.
+    sqlx::raw_sql(
+        r#"
+        CREATE FUNCTION isolated_low_intent_key() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+        BEGIN NEW.intent_id='00000000-0000-0000-0000-000000000001'; RETURN NEW; END $$;
+        CREATE TRIGGER isolated_low_intent_key BEFORE INSERT ON workflow_owner_obligation_intents
+        FOR EACH ROW EXECUTE FUNCTION isolated_low_intent_key();
+    "#,
+    )
+    .execute(&p)
+    .await
+    .unwrap();
+    let instance = create(
+        &p,
+        owner,
+        domain,
+        source,
+        json!({"ownerIntakeContext":{},"ownerReviewContext":{}}),
+    )
+    .await
+    .unwrap();
+    let low_case = request(
+        &p,
+        owner,
+        instance.workflow_instance_id,
+        instance.current_node_visit_id,
+    )
+    .await;
+    sqlx::query("DROP TRIGGER isolated_low_intent_key ON workflow_owner_obligation_intents")
+        .execute(&p)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO isolated_healthy_owner_cases VALUES ($1)")
+        .bind(low_case.assistance_case_id)
+        .execute(&p)
+        .await
+        .unwrap();
+    let low_id: Uuid = sqlx::query_scalar(
+        "SELECT intent_id FROM workflow_owner_obligation_intents WHERE case_id=$1",
+    )
+    .bind(low_case.assistance_case_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert!(low_id < ordered[0].0);
+    let result = reconcile_configured_with_cursor(
+        &p,
+        Some(pm),
+        crate::common::admitting_gate(),
+        &mut cursor,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result.len(),
+        1,
+        "the 65th responsibility must progress on pass two"
+    );
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM isolated_materialize_attempts")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(attempts, 65, "pass two must not rescan the failed prefix");
+    assert!(reconcile_configured_with_cursor(
+        &p,
+        Some(pm),
+        crate::common::admitting_gate(),
+        &mut cursor,
+    )
+    .await
+    .is_err());
+    let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM isolated_materialize_attempts")
+        .fetch_one(&p)
+        .await
+        .unwrap();
+    assert_eq!(
+        attempts, 129,
+        "a wrap still processes at most 64 responsibilities"
+    );
+    let healthy: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_owner_managed_instances WHERE case_id IN ($1,$2)",
+    )
+    .bind(healthy_case)
+    .bind(low_case.assistance_case_id)
+    .fetch_one(&p)
+    .await
+    .unwrap();
+    assert_eq!(healthy, 2, "a low-key insertion is reached on wrap");
+    let failed: i64 = sqlx::query_scalar("SELECT count(*) FROM workflow_owner_obligation_intents WHERE state='PENDING' AND managed_instance_id IS NULL AND last_command_id IS NULL")
+        .fetch_one(&p).await.unwrap();
+    assert_eq!(failed, 64);
+    sqlx::query("DROP TRIGGER isolated_fail_owner_prefix ON workflow_owner_managed_instances")
+        .execute(&p)
+        .await
+        .unwrap();
+    let mut recovered = 0;
+    for _ in 0..2 {
+        recovered += reconcile_configured_with_cursor(
+            &p,
+            Some(pm),
+            crate::common::admitting_gate(),
+            &mut cursor,
+        )
+        .await
+        .unwrap()
+        .len();
+    }
+    assert_eq!(recovered, 64);
+    assert!(reconcile_configured_with_cursor(
+        &p,
+        Some(pm),
+        crate::common::admitting_gate(),
+        &mut cursor,
+    )
+    .await
+    .unwrap()
+    .is_empty());
+    let mut restarted = ReconcileCursor::default();
+    assert!(
+        reconcile_configured_with_cursor(
+            &p,
+            Some(pm),
+            crate::common::admitting_gate(),
+            &mut restarted,
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "restart must not repeat a completed conversion"
+    );
+    let counts: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM workflow_owner_managed_instances),(SELECT count(*) FROM workflow_command_receipts WHERE command_type='AUTO_CREATE_AND_BIND_OWNER_INTAKE'),(SELECT count(*) FROM workflow_owner_obligation_intents WHERE state='MATERIALIZED')")
+        .fetch_one(&p).await.unwrap();
+    assert_eq!(
+        counts,
+        (66, 66, 66),
+        "each admitted responsibility materializes exactly once"
+    );
+}

@@ -1,0 +1,223 @@
+{
+  "schema": "svc-unattended-reliability-independent-review/v1",
+  "recorded_at": "2026-12-01T09:47:36.840953+00:00",
+  "review_target_head": "1f27493d6b4026abc6fe285aebcde5d985b485dd",
+  "base_head": "ad24b568503c03266abdca9383be2a81b4661281",
+  "reviewer": "ChatGPT /root/lean_alignment",
+  "author_independence": true,
+  "result": "PASS_BOUNDED_SOURCE_DELTA",
+  "blockers": [],
+  "source_sha256": {
+    "docs/reports/UNATTENDED_RELIABILITY_20261201.md": "bfb244b3e5166fcf1d509e0bcbed3c9005473b229275fecd0f3aa8045a4a18c1",
+    "src/main.rs": "a057d58ad7d95b51f55c05f3526b212305097f13d2c71ed01df8ae615f5baaea",
+    "src/store/postgres/outbox.rs": "cabc14aa20c20c6a5d9bcbcfac1b0dd2209e602e2a0ea056e6554d386ab680ed",
+    "src/store/postgres/workflow_instance_repository/owner_obligation/reconcile.rs": "a37e2cefc09debbc3aac842fa36d77c7a8dd85616f78c68103896bc5aa3fb4ca",
+    "tests/owner_obligations/intents.rs": "d86648945801a48774f7a42d8829761340cf8466cbe05e8fd5748dd6e21242fc"
+  },
+  "author_executed_tests_reviewed": [
+    {
+      "name": "owner-regressions",
+      "execution_owner": "author; reviewer inspected original log and return code",
+      "canonical_command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--test",
+        "46_owner_obligations",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "summary": [
+        "running 45 tests",
+        "test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 144.68s"
+      ],
+      "test_names": [
+        "case_projection::case_durable_unknown_is_not_storage_failure_and_ordinary_case_omits_field",
+        "case_projection::case_owner_detail_projects_the_original_responsibility",
+        "case_projection::case_prebirth_stop_current_owner_privacy_and_persisted_unknown_vs_outage",
+        "context::context_absent_ordinary_hash_wire_compatibility_and_present_outside_scope",
+        "context::context_fault_after_append_rolls_back_receipt_context_visit_and_event",
+        "context::context_real_two_gate_binding_wait_ready_return_and_acb_revision_lineage",
+        "context::transition_context_presence_is_not_collapsed_by_the_http_dto",
+        "effects::effects_concurrent_create_response_loss_replay_and_changed_body",
+        "effects::effects_known_failure_receipt_and_absorbing_stop_are_zero_business_facts",
+        "effects::effects_return_visits_reuse_same_effect_and_third_return_stops_with_actual_event",
+        "effects::effects_storage_fault_after_real_create_rolls_back_claim_receipt_child_and_origin",
+        "effects::readiness_required_operation_cannot_be_skipped_by_advance",
+        "http::http_actual_managed_effect_dto_jwt_and_visibility",
+        "http::http_loaded_policy_actor_mismatch_refuses_admission_then_actual_producer_stops",
+        "http::http_publication_owner_approval_replay_and_no_pm_ordinary_write_delegation",
+        "independent_counterexamples::independent_reject_assistance_success_receipt_without_actual_case_event",
+        "independent_counterexamples::independent_reject_fixed_policy_actor_aliasing_real_workflow_creator",
+        "independent_counterexamples::independent_reject_same_principal_qa_under_different_assignee_spellings",
+        "independent_counterexamples::independent_reject_succeeded_create_effect_without_real_origin",
+        "independent_counterexamples::independent_reject_unrelated_third_actor_masking_selected_qa_self_review",
+        "intents::intents_actual_request_receipt_and_wrong_policy_references_are_database_guarded",
+        "intents::intents_auto_intake_is_one_exact_pair_under_concurrency_and_restart",
+        "intents::intents_config_actor_mismatch_stops_before_any_birth",
+        "intents::intents_failed_full_page_cannot_starve_the_65th_or_a_low_key_insert",
+        "intents::intents_invalid_initial_context_is_known_failure_no_auto_business_facts",
+        "intents::intents_one_storage_failure_does_not_abort_later_responsibilities",
+        "intents::intents_ordinary_create_cannot_birth_managed_role",
+        "intents::intents_request_has_atomic_unique_intake_without_naked_chat",
+        "intents::intents_storage_fault_after_pair_rolls_back_all_birth_binding_and_receipt_then_reconciles",
+        "migration::migration_auto_success_receipt_without_actual_facts_is_rejected_on_both_types",
+        "migration::migration_dependency_origin_requires_the_exact_actual_birth_event",
+        "migration::migration_exact_five_relations",
+        "migration::migration_forward_preserves_real_old_history_and_old_unique_rollback_refuses_new_pair",
+        "publication::production_registry_and_closed_optional_fields_have_exact_canonical_meaning",
+        "publication::publication_approval_fault_rolls_back_version_and_receipt",
+        "publication::publication_malformed_policy_is_rejected",
+        "publication::publication_receipt_approval_version_share_commit_and_replay",
+        "review::review_not_accepted_has_no_resolve_admission_and_escalates_then_finishes",
+        "review::review_real_terminal_singleton_without_wake_resolve_and_own_cleanup",
+        "stops::stops_dependency_leaf_has_no_recursive_effect_and_nested_cap_uses_actual_leaf_visit",
+        "stops::stops_disabled_policy_actor_and_plain_owner_action_cannot_bypass",
+        "stops::stops_owner_replacement_before_birth_is_absorbing_across_aba_and_replay",
+        "stops::stops_owner_replacement_races_actual_effect_without_duplicate_and_keeps_current_owner_readback",
+        "stops::stops_parent_cancel_retires_and_separate_receipted_cleanup_preserves_leaf",
+        "stops::stops_real_attempt_cap_records_actual_attempt_and_no_naked_wake"
+      ],
+      "raw_log_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/owner-regressions.log",
+      "raw_log_sha256": "f2c0fa1adb5298cde2b10eee2069e4e28159ed3889c9cd5b0ccc118671f1f8ed",
+      "raw_result_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/owner-regressions-result.json",
+      "raw_result_sha256": "2430ca419f6718d1a092465c61efaebb6b568c2f9b08d4755ce4854045283576"
+    },
+    {
+      "name": "outbox-final",
+      "execution_owner": "author; reviewer inspected original log and return code",
+      "canonical_command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--lib",
+        "store::postgres::outbox::regression_tests",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "summary": [
+        "running 9 tests",
+        "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 278 filtered out; finished in 0.31s"
+      ],
+      "test_names": [
+        "store::postgres::outbox::regression_tests::backed_off_forum_event_holds_later_event_for_same_instance",
+        "store::postgres::outbox::regression_tests::batch_is_kind_scoped_and_excludes_dead_lettered_rows",
+        "store::postgres::outbox::regression_tests::both_dead_letter_paths_settle_at_counter_limit_without_losing_payload",
+        "store::postgres::outbox::regression_tests::claim_row_locks_and_rechecks_due_predicates",
+        "store::postgres::outbox::regression_tests::concurrent_backends_partition_kinds_dedupe_and_preserve_backoff",
+        "store::postgres::outbox::regression_tests::first_event_for_old_business_instance_creates_binding_but_nonbusiness_does_not",
+        "store::postgres::outbox::regression_tests::mark_attempt_failed_dead_letters_only_at_the_cap",
+        "store::postgres::outbox::regression_tests::mark_dead_lettered_retains_payload_and_reason",
+        "store::postgres::outbox::regression_tests::retry_arithmetic_saturates_before_exponent_and_counter_overflow"
+      ],
+      "raw_log_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/outbox-final.log",
+      "raw_log_sha256": "95d0ec77132593bc2847927f3c14ef201ef863cc8e6e583b99ddb1164df6c370",
+      "raw_result_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/outbox-final-result.json",
+      "raw_result_sha256": "806d1ff3456dc787cf9aad453f0203dddf575cd57fe7394723aa564ac49bd689"
+    },
+    {
+      "name": "pagination-final",
+      "execution_owner": "author; reviewer inspected original log and return code",
+      "canonical_command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--lib",
+        "page_empty_tail_wrap_is_bounded_and_preserves_low_key_insertions",
+        "--",
+        "--test-threads=1",
+        "--nocapture"
+      ],
+      "returncode": 0,
+      "summary": [
+        "running 1 test",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 286 filtered out; finished in 0.00s"
+      ],
+      "test_names": [
+        "store::postgres::workflow_instance_repository::owner_obligation::reconcile::pagination_tests::page_empty_tail_wrap_is_bounded_and_preserves_low_key_insertions"
+      ],
+      "raw_log_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/pagination-final.log",
+      "raw_log_sha256": "062933b80ed664292771dc3c867af473031d66d3cf310ecf9e77cacc23fac88e",
+      "raw_result_path": "/private/tmp/svc-rel-20261201-tzm7h1wy/pagination-final-result.json",
+      "raw_result_sha256": "b062efb391ab74f52570e277c1843827fb676b52541142b6614fcda7398c339c"
+    }
+  ],
+  "materialize_body_byte_identical_to_base": true,
+  "materialize_body_sha256": "f90a1691a3b24f031e5b12e6ba2baa7779f3f86b98b0c61a96850b43640252f7",
+  "lean_receipt_source_head": "0c8eca195aafa54b8ae73a0050f26de4dd4fd9f3",
+  "lean_receipt_sha256": "a10ec3e3fa6e4cad85abae5f3bfff9abfee2e1784c2bfa2ea67f6f592deea655",
+  "lean_input_comparison": {
+    "formal/wake/WakeReceipt.lean": {
+      "expected": "1883864d698439b1335660c456b0d4ec4ed74a69c4ce5faeb2f5443b0e31a1c5",
+      "observed": "1883864d698439b1335660c456b0d4ec4ed74a69c4ce5faeb2f5443b0e31a1c5"
+    },
+    "formal/wake/WakeDurability.lean": {
+      "expected": "3123cc0163f1c74b8dfe8e9995166e6c60f4486a4c0589487e5cdd9eac9b27dd",
+      "observed": "3123cc0163f1c74b8dfe8e9995166e6c60f4486a4c0589487e5cdd9eac9b27dd"
+    },
+    "formal/wake/model-manifest.json": {
+      "expected": "73c82d4ef62f589bfa0afbf91881c7433f9d2688dfd771e6c68056916cf6ac54",
+      "observed": "73c82d4ef62f589bfa0afbf91881c7433f9d2688dfd771e6c68056916cf6ac54"
+    },
+    "formal/wake/lean-toolchain": {
+      "expected": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea",
+      "observed": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea"
+    },
+    "formal/wake/verify.py": {
+      "expected": "a72306ff3c4da8bc6c34b85014549f7699d46ab38f92d7b1061c4bcd2aedbbb5",
+      "observed": "a72306ff3c4da8bc6c34b85014549f7699d46ab38f92d7b1061c4bcd2aedbbb5"
+    },
+    "formal/wake/README.md": {
+      "expected": "48d12c7f02b95d7514be364882b96e4142cb183beafd5dd954e482eafdf0e803",
+      "observed": "48d12c7f02b95d7514be364882b96e4142cb183beafd5dd954e482eafdf0e803"
+    },
+    "src/store/postgres/workflow_instance_repository/wake_transaction.rs": {
+      "expected": "26dcec8770d6522b50a83ec8c7abbaa56b70b8ff5e766d66477d58c7fef1be5d",
+      "observed": "26dcec8770d6522b50a83ec8c7abbaa56b70b8ff5e766d66477d58c7fef1be5d"
+    },
+    "src/store/postgres/workflow_instance_repository/activation_facts.rs": {
+      "expected": "622e7070a7a59c34fea8090324b29031fa334eab77de14970c11ad0ae2afc42e",
+      "observed": "622e7070a7a59c34fea8090324b29031fa334eab77de14970c11ad0ae2afc42e"
+    },
+    "src/application/workflow_instance/wake.rs": {
+      "expected": "8bb5a3fe759ce41248aa7617d641157a14a3c5adf93ef79d577bca6254fb370d",
+      "observed": "8bb5a3fe759ce41248aa7617d641157a14a3c5adf93ef79d577bca6254fb370d"
+    },
+    "src/application/workflow_instance/idempotency.rs": {
+      "expected": "056dc60d3aaa0f00c3bc39289daa0b657512daefd40216815740932d99638c24",
+      "observed": "056dc60d3aaa0f00c3bc39289daa0b657512daefd40216815740932d99638c24"
+    },
+    "src/domain/workflow_instance/errors.rs": {
+      "expected": "ade2a7ee3bbdfe7ddcc7a456ce67c264ff55c13acb9be66013ac61b7964679e9",
+      "observed": "ade2a7ee3bbdfe7ddcc7a456ce67c264ff55c13acb9be66013ac61b7964679e9"
+    },
+    "src/http/error.rs": {
+      "expected": "8bf28f7a3e2ee6b3dd1e56f8f904fc176de10b28a2f5d222b094becae600e02f",
+      "observed": "8bf28f7a3e2ee6b3dd1e56f8f904fc176de10b28a2f5d222b094becae600e02f"
+    },
+    "docs/specs/SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3.md": {
+      "expected": "7a25792a463f34c43b8a9190c80473d7b226e7a3eb4c987570edbccdfcc99159",
+      "observed": "7a25792a463f34c43b8a9190c80473d7b226e7a3eb4c987570edbccdfcc99159"
+    },
+    "docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md": {
+      "expected": "631ffa9fe71283e07b54b275129a5f172e29530cb57e0fd5fd625677813c1b53",
+      "observed": "631ffa9fe71283e07b54b275129a5f172e29530cb57e0fd5fd625677813c1b53"
+    }
+  },
+  "lean_inputs_changed": [],
+  "limits": [
+    "Author run-result JSON files contain command and returncode; this review adds final-source hashes and raw-log hashes without claiming tests were independently rerun.",
+    "Only pending materialization received the new 65-item permanent-failed-prefix integration injection; the other three phases use the same checked page helper plus existing lifecycle tests and direct source review.",
+    "Saturated INT_MAX is a lower-bound attempt counter, not exact unbounded integer telemetry.",
+    "Keyset progress requires successful enumeration, finite or suitably bounded arrivals, and enough uninterrupted passes; no durable cursor or wall-clock bound.",
+    "Unchanged Wake proof inputs do not prove the changed outbox or producer functions.",
+    "No production or deployment verification."
+  ]
+}

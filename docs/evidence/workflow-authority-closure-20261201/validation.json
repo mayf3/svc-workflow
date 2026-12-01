@@ -1,0 +1,55 @@
+{
+  "schema": "svc-authority-closure-validation/v1",
+  "created_at": "2026-12-01T09:27:35.352055+00:00",
+  "base_head": "ad24b568503c03266abdca9383be2a81b4661281",
+  "python": "3.15.2",
+  "baseline_result": "FAIL_REFERENCE_CLOSURE",
+  "baseline_errors": [
+    "PRIMARY_ARCHITECTURE: missing current authority file docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md",
+    "PRODUCT_DIRECTION: missing current authority file docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md",
+    "docs/specs/WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1.md.id: expected a nonempty one-line scalar"
+  ],
+  "fixed_result": "PASS_REFERENCE_CLOSURE_ONLY",
+  "checked_authorities": 41,
+  "external_references_not_verified": 15,
+  "affected_spec_result": "PASS_REFERENCE_CLOSURE_ONLY",
+  "test_command": [
+    "python3",
+    "scripts/tests/test_check_authority_closure.py"
+  ],
+  "test_exit_code": 0,
+  "test_stdout": "",
+  "test_stderr": ".............\n----------------------------------------------------------------------\nRan 13 tests in 0.051s\n\nOK\n",
+  "restored_sha256_matches": 17,
+  "normative_bodies_unchanged": 2,
+  "limits": [
+    "Availability and identity of declared local references only; no semantic acceptance or implementation conformance proof.",
+    "Current-root effective-after conditions are retained and are not evaluated or promoted to effective by this check.",
+    "Explicitly referenced historical parents are readable inputs; unrelated superseded documents and body references are not traversal roots.",
+    "External repository revisions, acceptance artifacts, production deployment, and runtime assumptions require separate evidence."
+  ],
+  "ci_workflow": ".github/workflows/authority-reference-closure.yml",
+  "ci_workflow_sha256": "ee3dc955614731305b4b458e784064ad5b5b8cd37fad0d56b841cb3be2d6eb66",
+  "ci_commands_replayed_locally": [
+    {
+      "command": [
+        "python3",
+        "scripts/tests/test_check_authority_closure.py"
+      ],
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ".............\n----------------------------------------------------------------------\nRan 13 tests in 0.051s\n\nOK\n"
+    },
+    {
+      "command": [
+        "python3",
+        "scripts/check_authority_closure.py"
+      ],
+      "exit_code": 0,
+      "stdout": null,
+      "stderr": ""
+    }
+  ],
+  "hosted_ci_run": "NOT_RUN_UNTIL_PUSH",
+  "required_branch_protection": "NOT_CONFIGURED_BY_THIS_CHANGE"
+}

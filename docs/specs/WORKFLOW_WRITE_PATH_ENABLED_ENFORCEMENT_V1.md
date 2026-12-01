@@ -1,7 +1,7 @@
 ---
-spec_id:
+spec_id: WORKFLOW_WRITE_PATH_ENABLED_ENFORCEMENT_V1
 accepted_at: 2026-11-02
-accepted_by: Owner (mayf3) via supervisor binding; receipt = PR acceptance comment (agent-control#1344 timeline, exact-head c6f1567f lineage) WORKFLOW_WRITE_PATH_ENABLED_ENFORCEMENT_V1
+accepted_by: Owner (mayf3) via supervisor binding; receipt = PR acceptance comment (agent-control#1344 timeline, exact-head c6f1567f lineage)
 status: accepted
 spec_kind: implementation
 authority_level: governing_spec

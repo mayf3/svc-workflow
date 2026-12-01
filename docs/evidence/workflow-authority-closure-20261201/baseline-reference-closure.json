@@ -1,0 +1,80 @@
+{
+  "schema": "svc-workflow-authority-reference-closure/v1",
+  "status": "FAIL_REFERENCE_CLOSURE",
+  "current_roots": {
+    "PRODUCT_DIRECTION": {
+      "path": "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md",
+      "declared_condition": "(accepted; effective after paired lifecycle commit pair merges to main)"
+    },
+    "PRIMARY_ARCHITECTURE": {
+      "path": "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md",
+      "declared_condition": "(accepted; effective after paired lifecycle commit pair merges to main)"
+    }
+  },
+  "checked_authorities": [],
+  "local_edges": [],
+  "external_references_not_verified": 0,
+  "input_sha256": {
+    ".agents/local/README.md": "1868f6033834622cb25672ece8abeeafb864d571859c109a39a4affe1f141c8c",
+    "PRODUCT-BOUNDARY.md": "8a053cec86e05907331a7fa5f433cb76cac8a1359c975bef1baa321226947c45",
+    "docs/architecture/AUTH_PRINCIPAL_SELF_PROJECTION_AND_DOMAIN_MEMBERSHIP_V1.md": "7f87610c10a765a5bc8bf57413acfd38221387ad6f7318afb62df79ba7748695",
+    "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_3_1.md": "34bc7b5fcd5d562614ccd62e0e24de228f9db018bbb38320ae9e5cbce1834718",
+    "docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_3_2.md": "0c8a375adff70ff89178416c41ebe03b4aba9f8d1e82a42f310a167f1056fab7",
+    "docs/architecture/SVC_WORKFLOW_PERMISSION_MATRIX_V1.md": "b4b3e03e994f3823c24d1366416207be28f1a891a64381bbbf499dbc23798998",
+    "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V2.md": "b0d6dc43de282a16156c3a37c549373fd95b7b2383575e75ca39b9a913ffbf7f",
+    "docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V3.md": "292af0bdf1d3cfc293ad5a155ab3fb52e73393350df67e38b6b5ca3af0f3e3cb",
+    "docs/specs/README.md": "f50550f325b303ccb7b84c67641a3d2b711c9bbe67ae05098eefc86ad8ba7c8e",
+    "docs/specs/SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V1.md": "9af4cec40297e3d89f9a21e3e930053e36bd789be236963bfe8a20c58b0f93d5",
+    "docs/specs/SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V2.md": "02bb3c47f5e33302a1d080b094bba837a9ed7b8b44c737dc39fcac68aac0db52",
+    "docs/specs/SVC_WORKFLOW_ACTIVE_AGENT_LIST_V1.md": "7d78060eae8ea42e7baad13c52b3c91825e69e910b3b6139454c56714b7ccb2f",
+    "docs/specs/SVC_WORKFLOW_ACTIVE_AGENT_LIST_V2.md": "602a6a255d2467cb4c48526467952720a791dad326c39689838b338e359b8ee8",
+    "docs/specs/SVC_WORKFLOW_CANONICAL_IDENTITY_RECONCILIATION_V1.md": "5d58a677da57e272858c16c8e809e3c44c7ca228bad99ffb8e2a40aefceb1a56",
+    "docs/specs/SVC_WORKFLOW_CANONICAL_IDENTITY_RECONCILIATION_V2.md": "4ccc1e87c08a8cbe080c8e1f7dc704e5c1ae0ca6b49565ad3e150ee50ded716f",
+    "docs/specs/SVC_WORKFLOW_COORDINATOR_CONTROL_PLANE_V1.md": "b0177e2bbcb507d86476f0ee6a011133245623fbfc7c614c87b9c1032616a965",
+    "docs/specs/SVC_WORKFLOW_CURRENT_TASK_INPUT_V1.md": "173e11faddcb4a7d4b61f9c77f06f83db7672f1d68a255bbccbf42dd6be48cce",
+    "docs/specs/SVC_WORKFLOW_DANGLING_INSTANCE_CANCEL_V1.md": "a15473fda4981de776666365afb6a2114af9d802a5f0fed75d8a86687ebff8b2",
+    "docs/specs/SVC_WORKFLOW_DEFINITION_GRAPH_DIAGNOSTICS_V1.md": "81a76db7948b9388b8a489cea07aabde04c9853981d033eeacd5f8a41cb02c7e",
+    "docs/specs/SVC_WORKFLOW_DEFINITION_INPUT_CONTRACT_MEMBER_READ_V1.md": "1bcb3b5d00284f008a143979123e9e2da1bcdb98de2a904efe4c9dfe9de7ac53",
+    "docs/specs/SVC_WORKFLOW_DEVELOPMENT_GOVERNANCE_ADOPTION_V1.md": "148247b6abb881cdc05be0e46a291e7ca60b85330dea259a1aaa1e88bcc73700",
+    "docs/specs/SVC_WORKFLOW_DISPATCH_INTENT_KEYSET_CONTINUATION_V1.md": "5441a379069092224688265b0008e8e695312fb05a34ee39b55eb6d24798a406",
+    "docs/specs/SVC_WORKFLOW_DOMAIN_CREATE_CANONICAL_CONTRACT_V1.md": "1bb0bb7c169cc2be5008d6e4613813e25c76a9cd07a5150a7fb7d751f5884e0d",
+    "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V1.md": "599adb3b424785d80ce4229027d4c280626c543c2c29ba899aea86aa07cdcac2",
+    "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V2.md": "ddf49847f9416af3f06ee80d73d575314844c7d44c21959dcc6e3013dc4c8016",
+    "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V3.md": "7c605ac8658c09b72e792f268ff163f2d4c2cf69162bf4e5870c3fdf00700201",
+    "docs/specs/SVC_WORKFLOW_GLOBAL_WORKFLOW_READER_V1.md": "15df8e6588be786431fcede1f9380a413eb2f8247c7b1c9bfc90807782140007",
+    "docs/specs/SVC_WORKFLOW_GOVERNANCE_CHILD_RETURN_V1.md": "9103dc9bb772a5651e686d4b2834499e28fcf0c3c78839cd3e7e7b9c635f1bca",
+    "docs/specs/SVC_WORKFLOW_GOVERNANCE_CHILD_RETURN_V2.md": "30231bc9f2ca9367bfe3725727d1d0551e090f16ec6d96404bab223cfa44a4ac",
+    "docs/specs/SVC_WORKFLOW_HUMAN_EXECUTOR_NORMALIZATION_V0.md": "4ffbee282a5b314da0a2b3147bf821f9eaccfe5b05ec80ac58980ee0ac02a867",
+    "docs/specs/SVC_WORKFLOW_HUMAN_EXECUTOR_NORMALIZATION_V1.md": "8726d8c95dcb0039643c334f9055915e056251d260900cb7d1301adb3f26bc8c",
+    "docs/specs/SVC_WORKFLOW_HUMAN_EXECUTOR_NORMALIZATION_V2.md": "2090902ac021850b14f35632cede87c16aebbf2c43967d1e085141eb16bcab0b",
+    "docs/specs/SVC_WORKFLOW_INSTANCE_UPDATED_AT_MAINTENANCE_V1.md": "507428c6f3ad16c02a3d28a534d3e461f81da256d19bad68c0fd8c6c028a4b95",
+    "docs/specs/SVC_WORKFLOW_INVALID_RETURN_REFERENCES_HTTP_422_V1.md": "d0477d6893fc360aa948e8e33d62ff3131001297cdb5af6761c4cc0e7dbf1bf5",
+    "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V1.md": "9e7b9f8b1474c05eb50885de95322a8eb4f98395f5c19348627fa23cec1b8979",
+    "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V2.md": "c36476a64cbe3d731bf5f1bb6a3f4cc8c0f2bdee2dc3893b66198f9f35c904cd",
+    "docs/specs/SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3.md": "657848a9c255033246919adcb656503ca3713acc2780e058e7539d0807faa1e1",
+    "docs/specs/SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V1.md": "9559e7b4557ae84675f24e9d2ec31df997d2c5bd803b76f5c790e8c20eaf61e1",
+    "docs/specs/SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V2.md": "3dd686254485e6ae1de75fde7afd7e4abce608e1cb09d274c9e368626034ba70",
+    "docs/specs/SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V3.md": "a324eaa6072bdedeca2fbe1a1bcf7bde97d6a441ae2683a94b1025d16a41b476",
+    "docs/specs/SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V4.md": "28912c06ff0b76d8be3f846c1d59f05e72d32765a35bb592cd79135630425bb9",
+    "docs/specs/SVC_WORKFLOW_PRINCIPAL_SUCCESSOR_MIGRATION_V1.md": "58039abfc3f4f0df06ef3d0a96d2642b02f19259ab078bdecbcbe8f9cbcd1d3d",
+    "docs/specs/SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V1.md": "5066629c17c513dc6d7c212993938417947ba85a30a5f18f4ab374ba65b519d3",
+    "docs/specs/SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V2.md": "6ab99a2e4c5247bc59745eda567ea04bc8c6bf671e9a20cddaba552e92f8508b",
+    "docs/specs/SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3.md": "7a25792a463f34c43b8a9190c80473d7b226e7a3eb4c987570edbccdfcc99159",
+    "docs/specs/SVC_WORKFLOW_WAKE_ALREADY_DUE_SEMANTICS_V1.md": "22a3fe62e5cc84076438e25f5c147ea0a555af07e958ad6d1806ee1a21e22a86",
+    "docs/specs/SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V1.md": "09dd0c2ecbe8cd167b560a68f494f1a72135695e5781b1f8ed9353a475b6c4d0",
+    "docs/specs/SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V2.md": "55ebdfba81e783e0e8f6de229a04bb341519725bebb2208a8d56c3b4314d4c8a",
+    "docs/specs/SVC_WORKFLOW_WORK_EXECUTION_CLASS_V1.md": "54e0ebf8021ca07883c9636f87bde40147603d8f133242125a5916e21131263c",
+    "docs/specs/WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1.md": "ded682f6cdd703b78f37416e15bf1ce3c56a7cbcdab49baef1484b2fa5293730"
+  },
+  "errors": [
+    "PRIMARY_ARCHITECTURE: missing current authority file docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md",
+    "PRODUCT_DIRECTION: missing current authority file docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md",
+    "docs/specs/WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1.md.id: expected a nonempty one-line scalar"
+  ],
+  "limits": [
+    "Availability and identity of declared local references only; no semantic acceptance or implementation conformance proof.",
+    "Current-root effective-after conditions are retained and are not evaluated or promoted to effective by this check.",
+    "Explicitly referenced historical parents are readable inputs; unrelated superseded documents and body references are not traversal roots.",
+    "External repository revisions, acceptance artifacts, production deployment, and runtime assumptions require separate evidence."
+  ]
+}
