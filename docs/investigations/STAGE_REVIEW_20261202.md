@@ -4,7 +4,7 @@
 
 ## 审查对象与方法
 
-针对本轮明确的两个产品目标，另见[自动后继与个人助理工作台的需求、模型和验收](SUCCESSOR_DISPATCH_AND_PERSONAL_WORKBENCH_20261202.md)及[曾升级人工的 60 个业务原任务](HUMAN_ESCALATION_COHORT_60_20261202.md)。
+两个产品目标的最新实现、形式证明和验收差距见[自动后继与个人助理工作台的阶段报告](../reports/SUCCESSOR_AND_DECISION_REFINEMENT_20261202.md)。[最初需求与现场核对](SUCCESSOR_DISPATCH_AND_PERSONAL_WORKBENCH_20261202.md)和[曾升级人工的 60 个业务原任务](HUMAN_ESCALATION_COHORT_60_20261202.md)保留原调查记录。
 
 | 对象 | 固定坐标 | 用途 |
 |---|---|---|
