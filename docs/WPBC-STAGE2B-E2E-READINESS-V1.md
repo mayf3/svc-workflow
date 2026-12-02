@@ -52,7 +52,7 @@
 | JS: capability-runtime.js (dueWake/itops) | `544c7c2760383c4f` |
 | JS: workflow-execution-routes.js (due-wake) | `733bf7cee5f731e5` |
 
-- **B1 ✓ SHA 强绑定**（上表 + commit `9532b1e` / `d7a19b3ad`）；密封闭包扫描 852 文件：运行时相对导入 0 悬空；11 条未解析均为测试夹具路径（9）与 JSDoc 类型引用（2，非运行时）；`farmLinks 10/10` 目标可达。
+- **B1 ✓ SHA 强绑定**（上表 + commit `64f021a` / `88e5fc326`）；密封闭包扫描 852 文件：运行时相对导入 0 悬空；21 条未解析均为测试夹具路径（19）与 JSDoc 类型引用（2，非运行时）；`farmLinks 10/10` 目标可达。
 - **B2 ✓ 真实 worker RPC initialize + 三层会话冒烟（密封目录实测）**：`~/wpbc-candidates/agent-core-b4-88e5fc326` → initialize PASS；session/prepare 三层握手 PASS（main 创建 → 幂等 resume → fresh 独立）；闭包 852 文件 / 运行时悬空 0、farmLinks 10/10（r5 证据 `seal-init-smoke-r5.log`）。前提不变：native-goal 外部面需匹配 harness，临时 profile 副本停用后验证（切流前按 §0.4 对 seal 复跑）。
 - **B3 ✓ 0032→0034 迁移幂等与健康冒烟**：见 M3（真实二进制 `--migrate`；`/healthz` 200）。
 - **B4 ✓ 生产库纯只读 58 归档围栏（快照与漂移如实登记）**：源码/测试围栏已证（C-Wake + B-2 rewind/close）。生产 `svc_workflow_dogfood_clean` 只读快照：OLD(`3e2439d2…`) assigned visits=137、ever-assigned instances=72、enabled bindings=10；Spec 冻结事实为 111/58/9 → **数值漂移，需 Owner 裁决（本轮零写入）**。围栏测试语义（archived/cancelled 不可回卷/接管回卷拒绝）不受影响。

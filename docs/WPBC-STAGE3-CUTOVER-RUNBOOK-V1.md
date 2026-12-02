@@ -1,9 +1,9 @@
 # WPBC 阶段 3：生产切流操作单（定稿 · 待 Owner 一次性审批）
 
-> 状态：**BLOCKED（待 M5-r3 无条件 PASS + Owner 审批；通过后改 `READY_FOR_OWNER_APPROVAL`，严禁自动执行）**。
+> 状态：**READY_FOR_OWNER_APPROVAL（M5-r5 无条件 PASS，2026-12-02；严禁自动执行，须 Owner 一次性审批 + 逐条门禁复核）**。
 > R2-F 双态裁决（Owner 2026-12-02）：状态 A `CODE_AND_CUTOVER_READY`（r3 PASS + Owner 审批后方可切流）；状态 B `BUSINESS_AC_PENDING_SAMPLE`（无合格样本时诚实保持待样本，由上线后真实有效带授权任务自然闭环；**硬红线：永久禁止解冻 58 项已取消/归档历史实例凑数**）。
 > 候选：svc-workflow `64f021a`（`wpb-b3-reconcile-fairness-v1`；二进制前16 `433e40c06f85c711`）；
-> dsh-agent-core `7e36c3734`（`wpb-b2-responsibility-chain-js-v1`，R2-A 移植完成）。
+> dsh-agent-core `88e5fc326`（`wpb-b2-responsibility-chain-js-v1`，R2-A 主体 + R3-A 五模块 + dueWake/itops）。
 > 稳态基线：PID **20607**（B3 运行时）/**537**（web 网关）/**70523**（8989）；`SYSTEM_POLLER=0`。
 
 ## 0. 前置门禁（全部只读，任一失败即停机）
@@ -22,11 +22,10 @@
      真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
      若返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`：说明候选 profile 的 native-goal 外部队列面与当前 harness 不匹配——
      **必须** ①密封内固定匹配 harness，或 ②经复审批准在采用 profile 显式关闭 native-goal 面；两者皆无 → 停止切流。
-5. **R2-A 余项门禁（已闭环，r4 复审确认 r 线模块/测试与 B3 逐字节 IDENTICAL）**：agent-router r22/r28×2/r30/operator 五模块 + dueWake/itops 控制面已移植（dsh `2ce006093`），Port-P0 清零；workflow-recovery-chain/r38 经零消费者实证为 Drop。仍需 M5-r4 无条件 PASS 后方可解除 BLOCKED。
-6. **B4 归档集漂移裁决门禁**：Spec 冻结 111 visits/58 instances/9 bindings，现网只读快照 137/72/10 ——
-   Owner 必须明确裁决（接受漂移 / 暂缓切流）并记录在案；未裁决前禁止执行 §1–§3。
-6. **B5 双态（R2-F Owner 裁决）**：状态 B `BUSINESS_AC_PENDING_SAMPLE` —— 无合格在途样本时保持待样本，业务 AC 由上线后真实有效带授权任务闭环；**永久禁止解冻 58 项已取消/归档历史实例凑数**；状态 B 不阻塞状态 A 的就绪判定，但严禁伪造样本。
-7. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
+5. **R2-A 余项门禁（已闭环，r5 终审 PASS）**：agent-router r22/r28×2/r30/operator 五模块 + dueWake/itops 控制面已移植（dsh `88e5fc326`；r 线模块/测试与 B3 逐字节 IDENTICAL），Port-P0 清零；workflow-recovery-chain/r38 经零消费者实证为 Drop。
+6. **B4 归档集漂移裁决门禁**：围栏本身已证（源码/测试/生产只读快照）；Spec 冻结 111 visits/58 instances/9 bindings 与现网快照 137/72/10 的漂移仍需 Owner 在切流前明确裁决（接受漂移 / 暂缓切流）并记录在案。
+7. **B5 双态（R2-F Owner 裁决）**：状态 B `BUSINESS_AC_PENDING_SAMPLE` —— 无合格在途样本时保持待样本，业务 AC 由上线后真实有效带授权任务闭环；**永久禁止解冻 58 项已取消/归档历史实例凑数**；状态 B 不阻塞状态 A 的就绪判定，但严禁伪造样本。
+8. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
    - `pg_dump -Fc` 全量 `svc_workflow_dogfood_clean` → `db-<timestamp>.dump`，记录 SHA256；
    - 现网二进制、`com.svc-workflow` plist、`ai.agentcore.runtime` plist 时间戳备份。
 
