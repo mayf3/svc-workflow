@@ -31,7 +31,7 @@
   7. 零重复 dispatch：记录数恒 1，无第二责任行。
   8. 原 op key 保持（DB 投影逐字一致）。
   9. 迁移：32→34 + 二次 `--migrate` 幂等（versions 33/34 各 1）。
-- **DB 侧断言**：`claim_epoch=2`、`status=open`、审计序列 `claim,takeover_timeout,late_ack_rejected`；`OWNER_ASSISTANCE_WAKE` 行为 0——假实例 FK 正确拒绝（wake 正向由 B-2 PG 套件真实实例 25/25 覆盖）。
+- **DB 侧断言**：`claim_epoch=2`、`status=open`、审计序列 `claim,takeover_timeout,late_ack_rejected`；`OWNER_ASSISTANCE_WAKE` 行为 0——假实例 FK 正确拒绝。**更正（r2）**：B-2 套件无 `responsibility_worker` 专属测试；wake 正向由 r1/r2 复审者 scratch 复算（真实实例 1 条五键 wake、archived 0 条）证明，worker 专项测试仍缺失（已列开放项）。
 - **边界如实登记**：本 E2E 不拉起完整 `engine.js` 进程（第四环由 JS 套件 6/6 真 HTTP 覆盖）；wake 正向不在本 E2E（FK 约束拦截假实例）。
 - 证据：`artifacts/.../systemic-formal-v1/wpb-m5-e2e/e2e-20261202094349.log`（SHA256 前16 `3010c31b1e32c6a4`）、驱动脚本同目录；scratch 库已于收尾 DROP。
 
@@ -67,3 +67,12 @@
 - r1 独立复审：**FAIL，11 blockers**（报告：`artifacts/.../REVIEW-WPBC-STAGE2B-E2E-READINESS.md`）。
 - 已修复（隔离候选树，未部署）：BLK-1（`b24c49f83` 生产装配 G2 seam）、BLK-2（`3c79ac6` wake 五键闭包 + archived/cancelled 围栏）；BLK-5/6/7/8/9/10/11 已写入操作单硬门禁（readyz、DB 回滚顺序、AGENT_CORE_DEPLOYED_SHA、release 制品、seal 冒烟、漂移裁决、B5 停机）。
 - **仍开放**：BLK-3（J-B staging 对拍未做；M1 事实已更正）、BLK-4（B5 待样本按契约停机，需 Owner 决定是否允许「代码就绪/采用待样本」双态）。⇒ 当前**不具备**无条件 PASS，不得宣称切流就绪。
+
+## M5 r2 增量复审（2026-12-02）
+
+- 结论：**FAIL**（BLK-1/2 修复在代码/复算层面成立；剩余 R2-A..F）。
+- 已修：R2-B（runbook SHA 同步 `5e01893`/`b24c49f83`，状态 BLOCKED）、R2-C（init-smoke `WPBC_REPO` 支持 seal）、R2-D（8790 改 notification ingress `/health`）、R2-E（围栏先于接管/审计 + case 按 node_visit 过滤，`5e01893`）、报告 wake 覆盖更正。
+- **开放（需 Owner 裁决，非树内可修）**：
+  - **R2-A（致命）**：B3 部署态 `workflow-execution-runtime.js` 含 system poller / `AdmissionPauseControl` / `recoveryObserver` / `dueWake/pollGovern`，候选 J-B 基线全部缺失且差 91/122 行；`SYSTEM_POLLER=1` 在候选中为 no-op，J-B staging 对拍未做。⇒ 采用路径（J-B 补齐移植 vs 退回 J-A）超出本轮授权，须 Owner 裁决。
+  - **R2-F（治理）**：B5 待样本 = stage-0 停机信号；是否允许「代码就绪 / 采用待样本」双态须 Owner 书面裁决。
+- 在此之前：**不得宣称无条件 PASS，不得执行切流**。
