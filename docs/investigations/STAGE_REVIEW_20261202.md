@@ -4,6 +4,8 @@
 
 ## 审查对象与方法
 
+针对本轮明确的两个产品目标，另见[自动后继与个人助理工作台的需求、模型和验收](SUCCESSOR_DISPATCH_AND_PERSONAL_WORKBENCH_20261202.md)及[曾升级人工的 60 个业务原任务](HUMAN_ESCALATION_COHORT_60_20261202.md)。
+
 | 对象 | 固定坐标 | 用途 |
 |---|---|---|
 | 权威分支 main | `ad24b568503c03266abdca9383be2a81b4661281` | 本地 origin/main 与 git ls-remote origin refs/heads/main 一致。1,049 个跟踪文件，含 221 个 src 文件、32 个迁移、212 个 tests 文件、18 个 SDK 文件、13 个合同包文件、8 个 formal 文件。 |
