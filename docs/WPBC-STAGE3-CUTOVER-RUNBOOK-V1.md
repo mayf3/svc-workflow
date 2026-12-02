@@ -1,9 +1,9 @@
 # WPBC 阶段 3：生产切流操作单（定稿 · 待 Owner 一次性审批）
 
-> 状态：**READY_FOR_OWNER_APPROVAL（M5-r5 无条件 PASS，2026-12-02；严禁自动执行，须 Owner 一次性审批 + 逐条门禁复核）**。
+> 状态：**阶段 3A 已执行完毕（S0–S3 全绿落地；S4 点火后按 anti-no-op 设计如实拒绝并精准回滚 B4-档2）。S4 激活前置=专用 system poller 身份决策，详见《WPBC-STAGE3-CUTOVER-RECEIPT-FINAL.md》（commit 见 git log）。本单转为历史回执文档。**
 > R2-F 双态裁决（Owner 2026-12-02）：状态 A `CODE_AND_CUTOVER_READY`（r5 无条件 PASS + Owner 审批后方可切流）；状态 B `BUSINESS_AC_PENDING_SAMPLE`（无合格样本时诚实保持待样本，由上线后真实有效带授权任务自然闭环；**硬红线：永久禁止解冻 58 项已取消/归档历史实例凑数**）。
 > 候选：svc-workflow `64f021a`（`wpb-b3-reconcile-fairness-v1`；二进制前16 `433e40c06f85c711`）；
-> dsh-agent-core `88e5fc326`（`wpb-b2-responsibility-chain-js-v1`，R2-A 主体 + R3-A 五模块 + dueWake/itops）。
+> dsh-agent-core `713b4d396`（`wpb-b2-responsibility-chain-js-v1`；R2-A 主体 + R3-A 五模块 + compose TDZ 修正）。已部署 seal：`~/.local/libexec/agent-core/app-g11-s4-b4-713b4d396`。
 > 稳态基线：PID **20607**（B3 运行时）/**537**（web 网关）/**70523**（8989）；`SYSTEM_POLLER=0`。
 
 ## 0. 前置门禁（全部只读，任一失败即停机）
