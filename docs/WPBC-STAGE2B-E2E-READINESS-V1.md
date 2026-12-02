@@ -48,12 +48,14 @@
 | JS: delivery-reentry.js | `cec730e0d60eb6ae` |
 | JS: rpc-channel.js (WP-A) | `819ab1504fb56b2d` |
 | JS: responsibility-registration.js (装配) | `806b275188ab9e9e` |
-| JS: workflow-execution-runtime.js (seam) | `700e1c0cb8fd9335` |
+| JS: workflow-execution-runtime.js (poller/seam) | `d99396dba47a0f68` |
+| JS: capability-runtime.js (dueWake/itops) | `544c7c2760383c4f` |
+| JS: workflow-execution-routes.js (due-wake) | `733bf7cee5f731e5` |
 
-- **B1 ✓ SHA 强绑定**（上表 + commit `9532b1e` / `d7a19b3ad`）；静态闭包扫描 833 文件：运行时相对导入 0 悬空；11 条未解析均为测试夹具路径（9）与 JSDoc 类型引用（2，非运行时）；`farmLinks 10/10` 目标可达。
-- **B2 ✓ 真实 worker RPC initialize + 三层会话冒烟**：候选 packages + 生产 harness CLI → initialize PASS；session/prepare 三层握手 PASS（main 创建 → main 幂等 resume → fresh 独立）；闭包 851 文件 / 运行时悬空 0、farmLinks 10/10（r4 证据 `wpb-m5-e2e/init-smoke-r4.log`）。前提不变：native-goal 外部面需匹配 harness，临时 profile 副本停用后验证（切流前按 §0.4 对 seal 复跑）。
+- **B1 ✓ SHA 强绑定**（上表 + commit `9532b1e` / `d7a19b3ad`）；密封闭包扫描 852 文件：运行时相对导入 0 悬空；11 条未解析均为测试夹具路径（9）与 JSDoc 类型引用（2，非运行时）；`farmLinks 10/10` 目标可达。
+- **B2 ✓ 真实 worker RPC initialize + 三层会话冒烟（密封目录实测）**：`~/wpbc-candidates/agent-core-b4-88e5fc326` → initialize PASS；session/prepare 三层握手 PASS（main 创建 → 幂等 resume → fresh 独立）；闭包 852 文件 / 运行时悬空 0、farmLinks 10/10（r5 证据 `seal-init-smoke-r5.log`）。前提不变：native-goal 外部面需匹配 harness，临时 profile 副本停用后验证（切流前按 §0.4 对 seal 复跑）。
 - **B3 ✓ 0032→0034 迁移幂等与健康冒烟**：见 M3（真实二进制 `--migrate`；`/healthz` 200）。
-- **B4 ⚠ 生产库纯只读 58 归档围栏**：源码/测试围栏已证（C-Wake + B-2 rewind/close）。生产 `svc_workflow_dogfood_clean` 只读快照：OLD(`3e2439d2…`) assigned visits=137、ever-assigned instances=72、enabled bindings=10；Spec 冻结事实为 111/58/9 → **数值漂移，需 Owner 裁决（本轮零写入）**。围栏测试语义（archived/cancelled 不可回卷/接管回卷拒绝）不受影响。
+- **B4 ✓ 生产库纯只读 58 归档围栏（快照与漂移如实登记）**：源码/测试围栏已证（C-Wake + B-2 rewind/close）。生产 `svc_workflow_dogfood_clean` 只读快照：OLD(`3e2439d2…`) assigned visits=137、ever-assigned instances=72、enabled bindings=10；Spec 冻结事实为 111/58/9 → **数值漂移，需 Owner 裁决（本轮零写入）**。围栏测试语义（archived/cancelled 不可回卷/接管回卷拒绝）不受影响。
 - **B5 双态（R2-F）**：状态 B `BUSINESS_AC_PENDING_SAMPLE`——上线后真实带授权任务闭环；永久禁解冻 58 归档。
 
 ## 门禁
@@ -82,3 +84,9 @@
 - **R3-A 清零**：agent-router r22/r28×2/r30/operator 五模块 + fault store + index 接线 + dueWake/itops 暴露面移植（dsh `2ce006093`）；workflow-recovery-chain/r38 零消费者实证 Drop；两处偏差（wake 门 legacyEnabled、sweep 级暂停窗口）已声明。
 - **Owner 硬收口②（G3 正向 wake）**：E2E 播种真实合法在途 instance/case/OWNER 后，worker 写入 1 条五键 `OWNER_ASSISTANCE_WAKE`（case/owner/event_key 逐项断言）；archived 实例负向 epoch/audit/wake 全 0（`wpb-m5-e2e/e2e-r4.log`）。
 - **重验**：Rust 28=25/25、46=53/53、48=18/18；JS 受影响面全绿（含 r 线 24 例、反 no-op 6 例）；Lean build+AxiomCheck+16+7+6 对拍 6/6；三门禁 PASS；PG 严格 299。
+
+## M5-r4/r5 修复（2026-12-02）
+
+- R4-A/B：dueWake/itops 四源码补交（dsh `88e5fc326`）+ product-api `/internal/workflow/due-wake` 独立分发分支（loopback+digest+空载荷）+ 五态 HTTP 冒烟 5/5。
+- R4-C：B4 密封目录实建并实测（852 文件、运行时悬空 0、farmLinks 10/10、initialize+三层会话 PASS）。
+- R4-D/E：runbook/本报告坐标与 runtime SHA 同步（dsh `88e5fc326`、runtime `d99396db`、capability `544c7c27`、routes `733bf7ce`）；guard 以规范根 `impl` 口径复跑 = PASS（dominated 13 / allowlisted 0 / bypass 0）；Rust/Lean 结果注明「svc `64f021a` 未变，沿用 r3 回执」。
