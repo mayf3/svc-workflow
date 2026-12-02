@@ -16,7 +16,7 @@
 4. 候选制品核验：
    - **release 制品必须现构建并留存**：`cargo build --release --bin svc-workflow`（源 `64f021a`），记录 SHA256；
      `target/debug` 制品不得用于切流（仅 E2E 证据用，SHA 前16 `38eca65b491529ee` 对应 `570ba37`）；
-   - agent-core B4 候选密封目录：`~/wpbc-candidates/agent-core-b4-713b4d396`（B3 骨架 + `88e5fc326` packages；852 文件、运行时悬空 0〔21 未解析=19 测试夹具+2 JSDoc 类型引用〕、`farmLinks 10/10`）；
+   - agent-core B4 候选密封目录：`~/wpbc-candidates/agent-core-b4-713b4d396`（B3 骨架 + `713b4d396` packages；852 文件、运行时悬空 0〔11 未解析=9 测试夹具+2 JSDoc 类型引用〕、`farmLinks 10/10`）；
    - **B4 initialize 冒烟（已对密封目录实测 PASS，r5 证据 `wpb-m5-e2e/seal-init-smoke-r5.log`；换装前按同命令复跑）**：
      `WPBC_REPO=~/wpbc-candidates/agent-core-b4-<sha> DSH_HARNESS_ROOT=<pin> node init-smoke.mjs` →
      真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
