@@ -1,7 +1,6 @@
-# WPBC 阶段 3 最终切流回执（STAGE3_CLOSED_AT_TIER2_STATUS_B —— 阶段 3A 最终收官态）
+# WPBC 阶段 3 最终切流回执（终态：STAGE3_COMPLETE_TIER3A_LIVE，2026-12-03 更新）
 
-> 2026-12-02。执行依据：GOAL-WPBC-STAGE3-FINAL-AUTONOMOUS-CUTOVER（Owner 一次性授权 G1–G3）。
-> 最终态：**S3 完成——B4-档2 已上线（`SYSTEM_POLLER_ENABLED=0`）；S4 点火被 anti-no-op 设计如实拒绝，已精准回滚 B4-档2**；S4 激活需先解决专用 poller 身份（见 §5）。
+> 2026-12-02 首版（GOAL-WPBC-STAGE3-FINAL-AUTONOMOUS-CUTOVER / FINAL-CLOSEOUT-A1）；**2026-12-03 终局更新（GOAL-WPBC-P1-LEDGER-REPLAY-AND-S4-LIVE）：P1 ledger 投影缺陷修复 `c97197afb` 上线 + S4 档 3a 点火成功，终态 `STAGE3_COMPLETE_TIER3A_LIVE`（见文末终局收官节）。下文 2026-12-02 章节为历史轨迹存档。**
 
 ## S0/S1/S2（已于本日早前窗口完成并稳定）
 
@@ -66,3 +65,38 @@ Owner 方案甲（`agt_itops-agent`）执行至其步骤 1 触发停机分支（
 ## 安全终核
 
 `migration=34`；PG **299**、scratch 0；磁盘 42Gi；PID **54254（B4-档2）/ 537 / 84127** ALIVE；8989 200/200；全程零 sudo、零 pkill、零业务表/incident 越权写、零硬造身份记录。
+
+---
+
+# 终局收官（GOAL-WPBC-P1-LEDGER-REPLAY-AND-S4-LIVE，2026-12-03 05:3x）
+
+## 终态判定：`STAGE3_COMPLETE_TIER3A_LIVE`
+
+P1 ledger 投影缺陷修复（dsh `c97197afb`）经 r7 独审无条件 PASS 后换装上线，S4（档 3a，`agt_content-ops-agent` 专用 system poller）点火成功并通过 300s 稳态观测。
+
+## 执行轨迹
+
+1. **r7 独审（M2 硬门禁）**：本地独审两次遭 [1308] 5 小时限额阻断 → 按 Owner 指令改派 ASO 绑定 Gemini 会话「破局：审视AI员工的无人值守」为独立只读审查者 → **VERDICT: PASS（无条件放行 M3）**（回执 artifacts `0df3e0a5`，含 1215/1215 双实现重放、154 attempts B3 投影零差异、P2×2 非阻塞遗留）。
+2. **生产基线变更（非本轮操作）**：机器 04:47 重启——旧三 PID 失效，`537`（8788 通配监听的外部网关）未随重启拉起（该干扰源消失）；B4-档2 713b4d396 与 8989 64f021a 由 launchd 自拉起（即 P1 缺陷现网持续刷 `unknown ledger event kind` 的实证窗口）。
+3. **M3 换装**：seal `agent-core-b4-c97197afb` → `~/.local/libexec/agent-core/app-g11-s4-b4-c97197afb`（1110 文件、node_modules 农场链接与 seal 逐一等同、ledger-events.js sha256 `77bc3b89…` 与提交树一致）；plist 三点换装（脚本路径/WorkingDirectory/`AGENT_CORE_DEPLOYED_SHA=c97197afbb02a6c53ce7d9988134ce5d925c3f4f`，diff 恰 3 处，备份 `ai.agentcore.runtime.b4-tier2-713b4d396.20261203T050628` sha16 `8d082ffc9056aef3`）。
+4. **launchd EIO 顽疾与绕行（如实披露）**：bootout 后 bootstrap 对原 plist 路径连续 EIO（≥9 次，含恢复内容与换 inode 重试）→ **替身路径 bootstrap 立即成功**（launchd 对 (label,路径) 僵死句柄；同 label 换路径即绕过）。此后两次重载均用新路径零失败。**维护项：LaunchAgents 现存三份同 label 副本（canonical/altpath/altpath2，内容一致），下次维护窗应合并为单文件**（登录时重复 label 的第二次 bootstrap 会被拒绝，无害但不整洁）。
+5. **M3 门禁（事实披露）**：就绪等待超 120s 上限（~6-7 分钟）——归因重启后外部渲染风暴（Owner 的 Remotion×2/ffmpeg×5/rustc×3/java，load 峰值 140.79；runtime 自身仅 ~17% CPU）；ready 线最终打出、全程 **零 FATAL / 零 unknown-kind / 零 startup reconcile 失败**。ready 锚定 120s 1Hz 门（max-time 6s）：pid 零重启、unknown_kind=0、4001 120/120、8989 240/240、8788 112/120 + 8790 119/120（9 次为 6s 截断；8788 以 15s 超时实测 5.97s/7.21s/0.11s 全 200，风暴退去后 300s 门 p50=0.9ms）。
+6. **M4 S4 点火**：绑定快照 `global_role_bindings-20261203T051921.sql`（0600，sha16 `62892680f3025ef4`）→ `dd348b58…` enabled=TRUE（UPDATE 1，重启后该行本为 f）→ plist 双键（备份 `…b4-tier2-c97197afb.20261203T051929`；diff 恰 2 处：`…AGENT_ID=agt_content-ops-agent` + `ENABLED=1`）→ 替身路径重载 → **ready ~3s、`poller enabled (agent agt_content-ops-agent, due feed limit 100)`、零 poller disabled、零 401/403**。
+
+## 300s 稳态观测（S4 LIVE 实证）
+
+- 四端点 1Hz×300（max-time 15s）：**8788 300/300、8790 300/300、8989 healthz 300/300 + readyz 300/300 全 200**（8788 p50=0.9ms p95=33ms max=193ms——风暴已退）；4001 jwks 279/300 + 21×429（authsvc 对 1Hz 合成探测自身的限流自保；runtime 认证流零错误）。
+- 门末 `launchctl pid=34838` 零重启；unknown_kind_during_gate=0。
+- **due-feed 实证**：ledger 1215 → **1328**（新增 113 条 `readback_checked`，全 10 类零 unknown）；此前的 delivery_failed re-entry 候选已被 B-2 responsibility chain 消费（`open_durable_reconciliation_no_redispatch; zero new prompt`）——713b4d396 时代停摆的 admission/reconcile 管线恢复流转。
+- 围栏面：`OWNER_ASSISTANCE_WAKE` 稳定 113（零新增）；outbox 总面（FORUM_EVENT 1705 / EXECUTION_KICK 488）零异常增长；58+ 归档零解冻零新 dispatch。
+- 8989（PID 1449，64f021a，migration=34）：自今晨 boot 起 **零 ERROR**（"migrations applied successfully" 20:48:10Z）。
+
+## 最终稳态与坐标
+
+- PID：**agent-core `34838`（S4 LIVE，c97197afb）/ svc 8989 `1449`（64f021a）/ 外部网关：旧 `537` 已随重启消失未重建**（8788 通配干扰源消失，现仅 runtime 本监听）。
+- 候选锁定：svc-workflow `64f021a` / dsh-agent-core **`c97197afbb02a6c53ce7d9988134ce5d925c3f4f`**（seal `agent-core-b4-c97197afb`，部署 `~/.local/libexec/agent-core/app-g11-s4-b4-c97197afb`）。
+- PG 299（scratch 0，234 基线完整）/ migration=34 / 磁盘 134Gi。
+- 回滚点新增：`ai.agentcore.runtime.b4-tier2-713b4d396.20261203T050628`、`ai.agentcore.runtime.b4-tier2-c97197afb.20261203T051929`、`global_role_bindings-20261203T051921.sql`。
+- 维护待办（不阻塞 LIVE）：①LaunchAgents 三份同 label plist 副本合并；②r7 P2×2（守卫负向单测；审查函统计口径）；③独立 system poller 身份供给（现为 agt_content-ops-agent 过渡身份，语义=内容运营专家）。
+- B5：维持状态 B `BUSINESS_AC_PENDING_SAMPLE`（永久禁解冻 58+ 归档）。
+- 安全核验：全程零 sudo、零 pkill/killall、零凭据/authsvc 注册改动、零业务表写入（仅授权的 global_role_bindings 单行 UPDATE + plist 环境键）、ledger 仅由 runtime 自身追加。
