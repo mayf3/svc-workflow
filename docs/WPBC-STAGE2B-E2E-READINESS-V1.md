@@ -41,7 +41,7 @@
 |---|---|
 | svc: responsibility.rs | `c00f3a9c6c0b665d` |
 | svc: responsibility_chain.rs | `abeebe90dd15bc70` |
-| svc: responsibility_worker.rs | `198b11ac52dbceb8` |
+| svc: responsibility_worker.rs | `8fcb9f9faea51032` |
 | svc: reconcile_fairness.rs | `be554557b8e30ffe` |
 | JS: responsibility-kernel.js | `691f38165f56b4a8` |
 | JS: responsibility-transport.js | `273d8bd63abab1a7` |

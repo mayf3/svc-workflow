@@ -22,10 +22,10 @@
      真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
      若返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`：说明候选 profile 的 native-goal 外部队列面与当前 harness 不匹配——
      **必须** ①密封内固定匹配 harness，或 ②经复审批准在采用 profile 显式关闭 native-goal 面；两者皆无 → 停止切流。
-5. **R2-A 余项门禁**：agent-router r22/r28/r30/operator-exact-generation-recovery/workflow-recovery-chain 移植（见 `R2A-STAGING-DIFFERENTIAL-AUDIT-V1.md` Port-P0）未完成前不得切流。
+5. **R2-A 余项门禁**：agent-router r22/r28×2/r30/operator-exact-generation-recovery 五模块 + dueWake/itops 控制面（compose/product-api 暴露）移植完成前不得切流（见 `R2A-STAGING-DIFFERENTIAL-AUDIT-V1.md` Port-P0；workflow-recovery-chain/r38 为 Drop 项，不在门禁内）。
 6. **B4 归档集漂移裁决门禁**：Spec 冻结 111 visits/58 instances/9 bindings，现网只读快照 137/72/10 ——
    Owner 必须明确裁决（接受漂移 / 暂缓切流）并记录在案；未裁决前禁止执行 §1–§3。
-6. **B5 样本门禁**：无合格在途样本时标记「待样本」并**停机**（stage-0 契约）；不得以任何合成样本替代。
+6. **B5 双态（R2-F Owner 裁决）**：状态 B `BUSINESS_AC_PENDING_SAMPLE` —— 无合格在途样本时保持待样本，业务 AC 由上线后真实有效带授权任务闭环；**永久禁止解冻 58 项已取消/归档历史实例凑数**；状态 B 不阻塞状态 A 的就绪判定，但严禁伪造样本。
 7. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
    - `pg_dump -Fc` 全量 `svc_workflow_dogfood_clean` → `db-<timestamp>.dump`，记录 SHA256；
    - 现网二进制、`com.svc-workflow` plist、`ai.agentcore.runtime` plist 时间戳备份。
