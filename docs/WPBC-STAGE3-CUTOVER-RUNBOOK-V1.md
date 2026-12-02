@@ -1,8 +1,8 @@
 # WPBC 阶段 3：生产切流操作单（定稿 · 待 Owner 一次性审批）
 
-> 状态：**READY_FOR_CUTOVER（待 M5 复审无条件 PASS 后生效）**。本单零执行。
-> 候选：svc-workflow `9532b1e`（`wpb-b3-reconcile-fairness-v1`，含 `570ba37` 全部内容 + 注释对齐）；
-> dsh-agent-core `d7a19b3ad`（`wpb-b2-responsibility-chain-js-v1`）。
+> 状态：**BLOCKED（M5 r2 = FAIL；禁止执行；待 R2-A 基线与 B5 治理裁决）**。本单零执行。
+> 候选：svc-workflow `5e01893`（`wpb-b3-reconcile-fairness-v1`，含 `570ba37` + 注释 + BLK-2/R2-E）；
+> dsh-agent-core `b24c49f83`（`wpb-b2-responsibility-chain-js-v1`，含 `d7a19b3ad` + BLK-1 装配）。
 > 稳态基线：PID **20607**（B3 运行时）/**537**（web 网关）/**70523**（8989）；`SYSTEM_POLLER=0`。
 
 ## 0. 前置门禁（全部只读，任一失败即停机）
@@ -17,7 +17,7 @@
      `target/debug` 制品不得用于切流（仅 E2E 证据用，SHA 前16 `38eca65b491529ee` 对应 `570ba37`）；
    - agent-core B4 候选密封目录：B3 骨架 + `d7a19b3ad` packages；闭包扫描 0 运行时悬空、`farmLinks 10/10`；
    - **B4 initialize 冒烟必须 PASS（对密封目录执行，不是源码工作树）**：
-     `REPO=~/wpbc-candidates/agent-core-b4-<sha> DSH_HARNESS_ROOT=<pin> node init-smoke.mjs` →
+     `WPBC_REPO=~/wpbc-candidates/agent-core-b4-<sha> DSH_HARNESS_ROOT=<pin> node init-smoke.mjs` →
      真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
      若返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`：说明候选 profile 的 native-goal 外部队列面与当前 harness 不匹配——
      **必须** ①密封内固定匹配 harness，或 ②经复审批准在采用 profile 显式关闭 native-goal 面；两者皆无 → 停止切流。
@@ -54,7 +54,7 @@ env DATABASE_URL="$SERVICE_DATABASE_URL" ./svc-workflow --migrate   # 幂等复�
 4. **B4 initialize 冒烟（换装后立即）**：对候选 worker 发 JSON-RPC `initialize`；PASS 条件见 §0.4；失败即回退。
 5. **15s 预热 + 120s 延迟门**：
    - 先证明 8788 监听者 = 新 B4 PID（`lsof -nP -iTCP:8788 -sTCP:LISTEN` 与 `ps -p <new>` 对得上；若 8788 同时被 537/20607 监听，必须先澄清端口归属，否则门禁判 FAIL）；
-   - 新 PID 就绪（8788 `/health` 连续 3×200）后固定 15s 预热；随后 120s 1Hz 四端点：8788 `/health`、8790 产品 API 现网实际健康端点（无监听则该端点标记 N/A 并记录）、4001 JWKS、8989 `/healthz`；
+   - 新 PID 就绪（8788 `/health` 连续 3×200）后固定 15s 预热；随后 120s 1Hz 四端点：8788 `/health`、8790 notification ingress `/health`（`/healthz` 为 404，不得探测错端点）、4001 JWKS、8989 `/healthz`；
    - 门限：0 超时、0 个 >2s、8788 p95 <2s（现网基线 p95≈0.599s，<500ms 不现实）；不满足即回退。
 6. 失败自动回退：还原 plist（备份）→ bootout/bootstrap → 确认 B3 稳态（原 PID 语义：20607）。
 
