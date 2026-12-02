@@ -1,7 +1,7 @@
 # WPBC 阶段 3：生产切流操作单（定稿 · 待 Owner 一次性审批）
 
 > 状态：**READY_FOR_OWNER_APPROVAL（M5-r5 无条件 PASS，2026-12-02；严禁自动执行，须 Owner 一次性审批 + 逐条门禁复核）**。
-> R2-F 双态裁决（Owner 2026-12-02）：状态 A `CODE_AND_CUTOVER_READY`（r3 PASS + Owner 审批后方可切流）；状态 B `BUSINESS_AC_PENDING_SAMPLE`（无合格样本时诚实保持待样本，由上线后真实有效带授权任务自然闭环；**硬红线：永久禁止解冻 58 项已取消/归档历史实例凑数**）。
+> R2-F 双态裁决（Owner 2026-12-02）：状态 A `CODE_AND_CUTOVER_READY`（r5 无条件 PASS + Owner 审批后方可切流）；状态 B `BUSINESS_AC_PENDING_SAMPLE`（无合格样本时诚实保持待样本，由上线后真实有效带授权任务自然闭环；**硬红线：永久禁止解冻 58 项已取消/归档历史实例凑数**）。
 > 候选：svc-workflow `64f021a`（`wpb-b3-reconcile-fairness-v1`；二进制前16 `433e40c06f85c711`）；
 > dsh-agent-core `88e5fc326`（`wpb-b2-responsibility-chain-js-v1`，R2-A 主体 + R3-A 五模块 + dueWake/itops）。
 > 稳态基线：PID **20607**（B3 运行时）/**537**（web 网关）/**70523**（8989）；`SYSTEM_POLLER=0`。
