@@ -1,8 +1,9 @@
 # WPBC 阶段 3：生产切流操作单（定稿 · 待 Owner 一次性审批）
 
-> 状态：**BLOCKED（M5 r2 = FAIL；禁止执行；待 R2-A 基线与 B5 治理裁决）**。本单零执行。
-> 候选：svc-workflow `5e01893`（`wpb-b3-reconcile-fairness-v1`，含 `570ba37` + 注释 + BLK-2/R2-E）；
-> dsh-agent-core `b24c49f83`（`wpb-b2-responsibility-chain-js-v1`，含 `d7a19b3ad` + BLK-1 装配）。
+> 状态：**BLOCKED（待 M5-r3 无条件 PASS + Owner 审批；通过后改 `READY_FOR_OWNER_APPROVAL`，严禁自动执行）**。
+> R2-F 双态裁决（Owner 2026-12-02）：状态 A `CODE_AND_CUTOVER_READY`（r3 PASS + Owner 审批后方可切流）；状态 B `BUSINESS_AC_PENDING_SAMPLE`（无合格样本时诚实保持待样本，由上线后真实有效带授权任务自然闭环；**硬红线：永久禁止解冻 58 项已取消/归档历史实例凑数**）。
+> 候选：svc-workflow `64f021a`（`wpb-b3-reconcile-fairness-v1`；二进制前16 `433e40c06f85c711`）；
+> dsh-agent-core `7e36c3734`（`wpb-b2-responsibility-chain-js-v1`，R2-A 移植完成）。
 > 稳态基线：PID **20607**（B3 运行时）/**537**（web 网关）/**70523**（8989）；`SYSTEM_POLLER=0`。
 
 ## 0. 前置门禁（全部只读，任一失败即停机）
@@ -21,7 +22,8 @@
      真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
      若返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`：说明候选 profile 的 native-goal 外部队列面与当前 harness 不匹配——
      **必须** ①密封内固定匹配 harness，或 ②经复审批准在采用 profile 显式关闭 native-goal 面；两者皆无 → 停止切流。
-5. **B4 归档集漂移裁决门禁**：Spec 冻结 111 visits/58 instances/9 bindings，现网只读快照 137/72/10 ——
+5. **R2-A 余项门禁**：agent-router r22/r28/r30/operator-exact-generation-recovery/workflow-recovery-chain 移植（见 `R2A-STAGING-DIFFERENTIAL-AUDIT-V1.md` Port-P0）未完成前不得切流。
+6. **B4 归档集漂移裁决门禁**：Spec 冻结 111 visits/58 instances/9 bindings，现网只读快照 137/72/10 ——
    Owner 必须明确裁决（接受漂移 / 暂缓切流）并记录在案；未裁决前禁止执行 §1–§3。
 6. **B5 样本门禁**：无合格在途样本时标记「待样本」并**停机**（stage-0 契约）；不得以任何合成样本替代。
 7. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
