@@ -51,10 +51,10 @@
 | JS: workflow-execution-runtime.js (seam) | `700e1c0cb8fd9335` |
 
 - **B1 ✓ SHA 强绑定**（上表 + commit `9532b1e` / `d7a19b3ad`）；静态闭包扫描 833 文件：运行时相对导入 0 悬空；11 条未解析均为测试夹具路径（9）与 JSDoc 类型引用（2，非运行时）；`farmLinks 10/10` 目标可达。
-- **B2 ✓ 真实 worker RPC initialize 冒烟（带配置前提）**：候选 packages + 生产 harness CLI → initialize 成功。**前提**：native-goal 外部入队面所需 harness 本机不可得（原样 profile 返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`）；临时 home profile 副本停用该未采用新面后 PASS。**M5 r1 追加要求**：冒烟必须对 `~/wpbc-candidates/...seal` 执行（当前脚本按源码工作树执行，已列为切流前门禁）。
+- **B2 ✓ 真实 worker RPC initialize + 三层会话冒烟**：候选 packages + 生产 harness CLI → initialize PASS；session/prepare 三层握手 PASS（main 创建 → main 幂等 resume → fresh 独立）；闭包 851 文件 / 运行时悬空 0、farmLinks 10/10（r4 证据 `wpb-m5-e2e/init-smoke-r4.log`）。前提不变：native-goal 外部面需匹配 harness，临时 profile 副本停用后验证（切流前按 §0.4 对 seal 复跑）。
 - **B3 ✓ 0032→0034 迁移幂等与健康冒烟**：见 M3（真实二进制 `--migrate`；`/healthz` 200）。
 - **B4 ⚠ 生产库纯只读 58 归档围栏**：源码/测试围栏已证（C-Wake + B-2 rewind/close）。生产 `svc_workflow_dogfood_clean` 只读快照：OLD(`3e2439d2…`) assigned visits=137、ever-assigned instances=72、enabled bindings=10；Spec 冻结事实为 111/58/9 → **数值漂移，需 Owner 裁决（本轮零写入）**。围栏测试语义（archived/cancelled 不可回卷/接管回卷拒绝）不受影响。
-- **B5 待样本**（无合格在途样本；禁解冻 58 归档）。按 stage-0 契约：**待样本 = 停机信号**；切流单 §0.6 已将其设为硬门禁。
+- **B5 双态（R2-F）**：状态 B `BUSINESS_AC_PENDING_SAMPLE`——上线后真实带授权任务闭环；永久禁解冻 58 归档。
 
 ## 门禁
 
@@ -76,3 +76,9 @@
   - **R2-A（致命）**：B3 部署态 `workflow-execution-runtime.js` 含 system poller / `AdmissionPauseControl` / `recoveryObserver` / `dueWake/pollGovern`，候选 J-B 基线全部缺失且差 91/122 行；`SYSTEM_POLLER=1` 在候选中为 no-op，J-B staging 对拍未做。⇒ 采用路径（J-B 补齐移植 vs 退回 J-A）超出本轮授权，须 Owner 裁决。
   - **R2-F（治理）**：B5 待样本 = stage-0 停机信号；是否允许「代码就绪 / 采用待样本」双态须 Owner 书面裁决。
 - 在此之前：**不得宣称无条件 PASS，不得执行切流**。
+
+## M5-r3/r4 修复与证据（2026-12-02）
+
+- **R3-A 清零**：agent-router r22/r28×2/r30/operator 五模块 + fault store + index 接线 + dueWake/itops 暴露面移植（dsh `2ce006093`）；workflow-recovery-chain/r38 零消费者实证 Drop；两处偏差（wake 门 legacyEnabled、sweep 级暂停窗口）已声明。
+- **Owner 硬收口②（G3 正向 wake）**：E2E 播种真实合法在途 instance/case/OWNER 后，worker 写入 1 条五键 `OWNER_ASSISTANCE_WAKE`（case/owner/event_key 逐项断言）；archived 实例负向 epoch/audit/wake 全 0（`wpb-m5-e2e/e2e-r4.log`）。
+- **重验**：Rust 28=25/25、46=53/53、48=18/18；JS 受影响面全绿（含 r 线 24 例、反 no-op 6 例）；Lean build+AxiomCheck+16+7+6 对拍 6/6；三门禁 PASS；PG 严格 299。
