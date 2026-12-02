@@ -922,3 +922,46 @@ async fn activation_facts_are_immutable() {
         "DELETE on workflow_activations must be rejected"
     );
 }
+
+/// Exercise the same PostgreSQL projection used by the current-work reads.
+/// A future initial instant is a valid stored fact even without a later event.
+#[tokio::test]
+async fn eligibility_uses_the_initial_instant_until_an_event_overrides_it() {
+    use svc_workflow::application::workflow_instance::eligibility::{
+        EligibilityFactRow, WorkEligibility, ELIGIBILITY_FACT_JOINS, ELIGIBILITY_FACT_SELECT,
+    };
+
+    let pool = PgPool::connect(&common::test_database_url()).await.unwrap();
+    let sql = format!(
+        "WITH v(node_visit_id) AS (VALUES ($1::uuid)),
+              workflow_activations AS (
+                SELECT $1::uuid AS node_visit_id, $2::uuid AS activation_id,
+                       'DISPATCH_INTENT' AS activation_kind, $3::timestamptz AS initial_next_eligible_at
+              ),
+              workflow_activation_closures AS (SELECT NULL::uuid AS activation_id WHERE false),
+              workflow_dispatch_eligibility_events AS (
+                SELECT $2::uuid AS activation_id, $4::timestamptz AS new_next_eligible_at,
+                       now() AS created_at, $2::uuid AS eligibility_event_id
+                WHERE $4 IS NOT NULL
+              )
+         SELECT {ELIGIBILITY_FACT_SELECT} FROM v {ELIGIBILITY_FACT_JOINS}"
+    );
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let initial = now + chrono::Duration::hours(1);
+    let later = now + chrono::Duration::hours(2);
+    for (event, expected) in [
+        (None, WorkEligibility::WaitingForTime(initial)),
+        (Some(now), WorkEligibility::ActionableNow),
+        (Some(later), WorkEligibility::WaitingForTime(later)),
+    ] {
+        let facts = sqlx::query_as::<_, EligibilityFactRow>(&sql)
+            .bind(Uuid::new_v4())
+            .bind(Uuid::new_v4())
+            .bind(initial)
+            .bind(event)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(facts.classify(now), expected);
+    }
+}
