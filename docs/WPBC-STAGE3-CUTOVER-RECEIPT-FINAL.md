@@ -1,4 +1,4 @@
-# WPBC 阶段 3 最终切流回执（阶段 3A 自主执行）
+# WPBC 阶段 3 最终切流回执（STAGE3_CLOSED_AT_TIER2_STATUS_B —— 阶段 3A 最终收官态）
 
 > 2026-12-02。执行依据：GOAL-WPBC-STAGE3-FINAL-AUTONOMOUS-CUTOVER（Owner 一次性授权 G1–G3）。
 > 最终态：**S3 完成——B4-档2 已上线（`SYSTEM_POLLER_ENABLED=0`）；S4 点火被 anti-no-op 设计如实拒绝，已精准回滚 B4-档2**；S4 激活需先解决专用 poller 身份（见 §5）。
@@ -34,3 +34,35 @@
 - 回滚点：`db-…T191010.dump`、`svc-workflow.bak-…T191010`、`com.svc-workflow.plist.…T191010`、`ai.agentcore.runtime.plist.{T191010,T194233,T195928,T202129}`、`ai.agentcore.runtime.b4-tier2.T202424`、`incidents-…T202058.json`。
 - 三门禁：floor_lint 4/4、guard(impl) 13/0/0、preconditions PASS。
 - B5：状态 B `BUSINESS_AC_PENDING_SAMPLE`（真实带授权样本闭环；永久禁解冻 58+ 归档）。
+
+---
+
+# 终局补记（GOAL-WPBC-STAGE3-FINAL-CLOSEOUT-A1，2026-12-02 21:1x）
+
+## 收官态判定：`STAGE3_CLOSED_AT_TIER2_STATUS_B`
+
+Owner 方案甲（`agt_itops-agent`）执行至其步骤 1 触发停机分支（下述实证），按本回执 §4 兜底协议以方案丙收官。
+
+## A1 执行轨迹与失败点
+
+1. **A1 前置核验通过项**：principals `271876c1…`「内容运营专家」在位；credentials 条目在位；≠ agt_hr-agent 无自环。
+2. **authsvc 探针修正后全绿**：初版探针用 form 参数传 client 鉴权 → 7 键全 `invalid_client`（探针缺陷）；改用 Basic 头（与 `transport/token.js` 逐字一致）后 **7/7 TOKEN_OK**（含 `agt_content-ops-agent`，scope=workflow.read 可签发；workflow.execute 亦可签发）→ 「4001 拒签」熔断条件不成立。
+3. **GLOBAL_SCHEDULER_READ 授予 ✓**：正规 API `PUT /internal/v1/admin/global-role-bindings/{principalId}` 存在但无可用 provisioner 凭据（cto-agent 不在 credentials 7 键内）→ 走 Owner 预授权兜底：`global_role_bindings-20261202T210011.sql` 0600 快照（sha16 `d90c305a7b85df68`）+ 单条幂等 UPSERT → 绑定 `dd348b58…` enabled=t（新增行，非启用既有）。
+4. **plist 双键 ✓**：备份 `ai.agentcore.runtime.b4-tier2.20261202T210023` → 加键 `…AGENT_ID=agt_content-ops-agent` + `ENABLED=1`（diff 仅 2 处，其余零漂移）→ lint OK。
+5. **S4 点火 ✓（但暴露新缺陷）**：ready 24s、FATAL=0 → 随后出现**部署候选对生产 ledger 的投影缺陷**（见下）→ 触发 G3 循环报错护栏 → 精准回滚 B4-档2 → 最终重载 **B4-档2 PID 68107→(现 54254 时代) 稳态**，legacy 轮询恢复；绑定按 §4.2 精准回退（`dd348b58…` enabled=f，审计行保留）。
+
+## 新发现 P1 缺陷（本轮 G2 门未覆盖，阻断 S4/档 3a）
+
+- 部署候选（`713b4d396`）的 ledger 投影**不认识生产 ledger 中的事件类 `needs_review_recheck_started`**（attempts.jsonl 内 42 条，atMs 均为 **2026-11-06 08:02**（B3 时代写入，先于候选任何部署））→ 每次 poll tick 抛 `unknown ledger event kind` → **B4-档2 的 due-feed admission 与 reconcile 完全停摆**（82健康端点不受影响，故 G2 端点门未捕获；本缺陷在 G2 68107 窗口已存在，本轮 S4 观测窗被 42 条错误刷屏后显性化）。
+- 影响面：无合格在途样本（B5）→ 当前无可见业务影响；一旦有真实 due 意图即被阻塞（P1）。
+- 修复路径（下一轮）：候选 ledger-events 投影补该事件类（或 ledger 迁移）→ 重走 seal+复审。
+
+## 需 Owner 决策（S4 后续，非本 goal 阻塞）
+
+- A1'：以 `agt_content-ops-agent` 为 poller 身份（绑定已授予，回滚后现置 enabled=f——点火时再启用）重试 S4；
+- A2'：完整供给 `agt_itops-agent`（需临时解禁凭据红线）；
+- 或维持方案丙归档。
+
+## 安全终核
+
+`migration=34`；PG **299**、scratch 0；磁盘 42Gi；PID **54254（B4-档2）/ 537 / 84127** ALIVE；8989 200/200；全程零 sudo、零 pkill、零业务表/incident 越权写、零硬造身份记录。
