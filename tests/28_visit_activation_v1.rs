@@ -841,7 +841,7 @@ async fn due_read_gate_and_projection() {
 }
 
 /// ACC-VAI-008: legacy instances never gain activations; v1 instances
-/// reject legacy-only commands (revise).
+/// reject both legacy-only commands on fresh calls and same-key retries.
 #[tokio::test]
 async fn legacy_protection_and_v1_command_guards() {
     let pool = common::create_pool().await;
@@ -855,33 +855,86 @@ async fn legacy_protection_and_v1_command_guards() {
     let (kind, _) = activation_state(&pool, legacy_visit).await;
     assert!(kind.is_none(), "legacy visits must not be activated");
 
-    // V1 revise is rejected deterministically.
-    let (v1_ver, ..) = seed_v1_definition(&pool, domain_id, agent).await;
-    let (v1_instance, _, _) = create_v1_instance(&pool, creator, domain_id, v1_ver).await;
-    let revise_result =
-        svc_workflow::application::workflow_instance::revise::revise_workflow_context(
-            &pool,
-            crate::common::admitting_gate(),
-            svc_workflow::domain::workflow_instance::commands::ReviseWorkflowContextCommand {
-                principal_id: PrincipalId::from_uuid(creator),
-                idempotency_key: format!("revise-{}", Uuid::new_v4()),
-                command_schema_version: "v1".to_string(),
-                workflow_instance_id: WorkflowInstanceId::from_uuid(v1_instance),
-                expected_workflow_state_version: 1,
-                context_payload: serde_json::json!({ "title": "mutated" }),
-            },
+    // CTR-VAI-012 applies the same deterministic rejection to both commands,
+    // including a retry after the service has persisted its failure receipt.
+    use svc_workflow::application::workflow_instance::{
+        revise::revise_workflow_context, revise_and_transition::revise_context_and_transition,
+    };
+    use svc_workflow::domain::workflow_instance::{
+        combined_errors::{error_code, error_label},
+        commands::{ReviseContextAndTransitionCommand, ReviseWorkflowContextCommand},
+        errors::{revise_error_code, revise_error_label},
+    };
+
+    let (v1_ver, _, _, _, _, advance, _, _) = seed_v1_definition(&pool, domain_id, agent).await;
+    let (instance, _, version) = create_v1_instance(&pool, creator, domain_id, v1_ver).await;
+    let revise = ReviseWorkflowContextCommand {
+        principal_id: PrincipalId::from_uuid(creator),
+        idempotency_key: format!("revise-{}", Uuid::new_v4()),
+        command_schema_version: "v1".to_owned(),
+        workflow_instance_id: WorkflowInstanceId::from_uuid(instance),
+        expected_workflow_state_version: version,
+        context_payload: json!({ "title": "mutated" }),
+    };
+    let combined = ReviseContextAndTransitionCommand {
+        principal_id: revise.principal_id,
+        idempotency_key: format!("combined-{}", Uuid::new_v4()),
+        command_schema_version: revise.command_schema_version.clone(),
+        workflow_instance_id: revise.workflow_instance_id,
+        expected_workflow_state_version: version,
+        context_payload: revise.context_payload.clone(),
+        transition_definition_id: TransitionId::from_uuid(advance),
+        submission_payload: json!({}),
+    };
+    let rejected = (422, "legacy_command_not_supported_for_semantic_model");
+    for attempt in ["fresh", "same-key replay"] {
+        let revise_err = revise_workflow_context(&pool, common::admitting_gate(), revise.clone())
+            .await
+            .expect_err("legacy revise rejected");
+        let combined_err =
+            revise_context_and_transition(&pool, common::admitting_gate(), combined.clone())
+                .await
+                .expect_err("legacy combined command rejected");
+        assert_eq!(
+            [
+                (
+                    revise_error_code(&revise_err),
+                    revise_error_label(&revise_err)
+                ),
+                (error_code(&combined_err), error_label(&combined_err))
+            ],
+            [rejected, rejected],
+            "{attempt}"
+        );
+    }
+
+    for key in [&revise.idempotency_key, &combined.idempotency_key] {
+        let rows: Vec<(i32, Value)> = sqlx::query_as(
+            "SELECT response_status, response_body FROM workflow_command_receipts
+             WHERE principal_id = $1 AND idempotency_key = $2 AND receipt_status = 'COMPLETED'",
         )
-        .await;
-    let revise_err = revise_result.expect_err("revise must be rejected for VISIT_ACTIVATION_V1");
-    // Deterministic 422 wire contract (CTR-VAI-012): status + label.
+        .bind(creator)
+        .bind(key)
+        .fetch_all(&pool)
+        .await
+        .expect("stored rejection");
+        assert_eq!(rows, vec![(rejected.0, json!({ "error": rejected.1 }))]);
+    }
+    let facts: (i32, i64, i64, i64) = sqlx::query_as(
+        "SELECT workflow_state_version,
+            (SELECT count(*) FROM workflow_context_revisions WHERE workflow_instance_id = $1),
+            (SELECT count(*) FROM workflow_node_visits WHERE workflow_instance_id = $1),
+            (SELECT count(*) FROM workflow_events WHERE workflow_instance_id = $1)
+         FROM workflow_instances WHERE workflow_instance_id = $1",
+    )
+    .bind(instance)
+    .fetch_one(&pool)
+    .await
+    .expect("model 3 business facts");
     assert_eq!(
-        svc_workflow::domain::workflow_instance::errors::revise_error_code(&revise_err),
-        422,
-        "revise rejection must be 422"
-    );
-    assert_eq!(
-        svc_workflow::domain::workflow_instance::errors::revise_error_label(&revise_err),
-        "legacy_command_not_supported_for_semantic_model"
+        facts,
+        (version, 1, 1, 1),
+        "only the instance birth facts exist"
     );
 
     // The legacy instance is untouched by the v1 instance's rejection.
