@@ -43,7 +43,7 @@
 |---|---|---|
 | 需求 | 执行失败时由原责任链持有。已有授权可做的诊断、修复、取证应继续。需要真人时，呈送具体决定；合法答复后，接回原业务目标。 | 哪些在办原任务有真实消费者接手、哪一个具体决定需由谁回答，要逐案举证。“人工队列为零”不足以验收。 |
 | 数学模型 | 令 q 是原业务义务，AC(q) 是原验收。责任守恒要求未合法结束的 q 仍有可追踪的执行、恢复或合法等待责任。活性要求在有限可下降的策略、可执行的授权、可用消费者、公平服务等前提成立时到达目标。未知外部效果须先对账。 | 生产初态可能只有旧 Case 和耗尽预算。必须从这个真实初态证明可进入下一步，且投递者与接手者交接无缺口。 |
-| 形式证明 | 外部证据仓的 C1Stock.lean 给出旧人工案在旧命令集下不能自行绑定、单写 pending 不足、采纳幂等和有资格接收者下可接手等 6 个定理。本轮独立复跑 C1 的 Lean 文件通过。SelfHealingLoop.tla 另对“技术留责或真实人工门”建模，存档 TLC 记录在给定边界内遍历 131,804 个不同状态并验证 7 个不变量、3 条时序性质。本轮重跑本地 v2.6 有限模型，摘要逐字节与留存结果一致，8,213 个 checker 检查、34 项证书检查；完整 JSON 仅 Python 版本不同。 | 这些定理和有限模型以明确前提成立。没有一个结果证明今天这 73 个业务任务都被正确分流、真人实际收到一次具体请求、合法答复后原任务自动完成。 |
+| 形式证明 | 外部证据仓的 C1Stock.lean 给出旧人工案在旧命令集下不能自行绑定、单写 pending 不足、采纳幂等和有资格接收者下可接手等 6 个定理。本轮独立复跑 C1 的 Lean 文件通过。SelfHealingLoop.tla 另对“技术留责或真实人工门”建模，本轮 TLC 正向复跑在给定边界内遍历 131,804 个不同状态并验证 7 个不变量、3 条时序性质。本轮重跑本地 v2.6 有限模型，摘要逐字节与留存结果一致，8,213 个 checker 检查、34 项证书检查；完整 JSON 仅 Python 版本不同。 | 这些定理和有限模型以明确前提成立。没有一个结果证明今天这 73 个业务任务都被正确分流、真人实际收到一次具体请求、合法答复后原任务自动完成。 |
 | 代码与运行 | Svc 的 open、显式升级、resolve 是三个动作。Core 消费原 Case 与恢复证据。64f021a 的 C1 允许经批准的 Owner 给合格旧案创建 INTAKE。 | 现场 21:18 查询到 owner policy approval 0、owner obligation intent 0、成功 ADOPT_STOCK_OWNER_INTAKE 回执 0；这条特定接手机制没有可计入的生产样本。其他路径须独立核证。 |
 
 **一个具体的模型到代码缺口。** 在 64f021a，`assistance_transaction/write.rs` 的 C1 采纳可把 INTAKE 写成 PENDING、保留 Case 为 HUMAN_REQUIRED；`owner_obligation/reconcile.rs:213` 在尝试创建接收工作前调用 cleanup_retired，后者在约 413–431 行把 HUMAN_REQUIRED 列为过期条件，仅豁免特定成功 REVIEW。对满足该条件的 INTAKE，`intents::retire` 可先把它改成 RETIRED；绑定又要求仍有效的 INTAKE。另有一条路径在插入冲突时只检查同案 INTAKE 是否存在，可能对已 STOPPED 的历史行返回采纳成功。现有 C1 的去重用例检查回执与条数。待补的实现验收是从原旧案进入，跨过真实的一轮 reconcile，由唯一有资格的消费者接收并接回原任务，同时保留本应停止的反例。这是条件源码反例；现场 0 条采用记录不能把九个任务的历史原因归到这段代码上。
@@ -57,7 +57,7 @@
 - Svc 运行版本来源见 12-02 切换回执及工作树 64f021a；全局 OPEN 列表在 `src/store/postgres/workflow_instance_repository/assistance_transaction/query.rs`。本轮只读数据库，未发起派单、resolve、采纳、取消或生产配置变更。
 - Core 的已接受消费合同见 `dsh-agent-core@713b4d396:docs/specs/AGENT_CORE_WORKFLOW_HUMAN_GATE_PROTOCOL_V1.md`，尤其 §8–9 和 Svc 依赖。它引用 Owner 在 #1352 的裁定。
 - 本机 dsh-agent-core 调查文件 `docs/investigations/ZERO_OPS_HUMAN_GATE_COHORT_REVIEW_20261119.md` SHA-256 为 `3165bc4259524d1afff076d40af0d7311b2c966c40f068e566dd4ef81585b7fd`；`ZERO_OPS_FORMAL_ALIGNMENT_ROADMAP_V1.md` 为 `8d21e4e5fbfc1c1427c931678feb53074f13668b710f51cabb582a70e662f7e3`。两份在所查工作副本为未跟踪调查材料，供核对需求沿革。v2.6 模型文件 SHA-256 为 `bd1c7bce9b7499995a2bd1f118e2b84d338f53f5bdcbe5e0a85777406ad442c1`。
-- C1 的六个 Lean 定理位于 `goal-svc-workflow-zero-ops-001@b13a13d:m0-node/c1-stock-proof-20261120/C1Stock.lean`。该证明的 receive 是模型里的接手转移。独立自修复证据仓 self-healing-v1@f9c0346091e4c69578297549b0c81ed537ca8928 的 formal/SelfHealingLoop.tla 第 294、309–310 行区分真实人工门、具名技术等待和有前提的最终进展；formal/tlc-report.txt 为历史执行记录，预算耗尽误转人工的负控被拒。参考 [上一轮四层矩阵](STAGE_TRACEABILITY_20261202.md) 时，Wake 和时间投影的证明只适用于各自切片。
+- C1 的六个 Lean 定理位于 `goal-svc-workflow-zero-ops-001@b13a13d:m0-node/c1-stock-proof-20261120/C1Stock.lean`。该证明的 receive 是模型里的接手转移。独立自修复证据仓 self-healing-v1@f9c0346091e4c69578297549b0c81ed537ca8928 的 formal/SelfHealingLoop.tla 第 294、309–310 行区分真实人工门、具名技术等待和有前提的最终进展；formal/ObligationTransfer.lean:663,691 的 Lean 定理本轮复编通过，分别约束技术对账计数与真人求助的必要条件。humanNeed 仍是来自原合同或授权者的模型输入，生产入口是否正确识别它需另验。2026-12-02 21:23:57 TLC 正向重跑结束，模型生成 274,534 个状态、131,804 个不同状态，队列为空、exit 0，日志 SHA-256 为 303f5a20f283524392f26999128854097b0690c222bf932b15512dcf0ee452ae。预算耗尽误转人工的负控来自既有 formal/tlc-report.txt。参考 [上一轮四层矩阵](STAGE_TRACEABILITY_20261202.md) 时，Wake 和时间投影的证明只适用于各自切片。
 
 核心计数可由下式复核。数据会随原仓运行变化。
 
