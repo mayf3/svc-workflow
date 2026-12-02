@@ -8,17 +8,23 @@
 ## 0. 前置门禁（全部只读，任一失败即停机）
 
 1. Owner 批准本单；窗口 = 深夜静默（无在途业务样本；B5 待样本）。
-2. 现网稳态：`ps -p 20607,537,70523` 三者 ALIVE；`curl 127.0.0.1:8989/healthz` = 200；
+2. 现网稳态：`ps -p 20607,537,70523` 三者 ALIVE；`curl 127.0.0.1:8989/healthz` = 200（存活）；`/readyz` = 200（就绪/DB 校验）；
    `_sqlx_migrations max(version)=32`；`SYSTEM_POLLER` 未设/为 0。
 3. **磁盘余量硬门禁（DB 备份前）**：`df -h /System/Volumes/Data` 可用 ≥ **15 GiB**
    （DB 5.1G + 全量 dump 余量 + 回滚空间）；低于 10 GiB 一律停止，不得备份/迁移。
 4. 候选制品核验：
-   - svc 二进制由 `9532b1e` 构建，SHA256 记录在案（M3 现场二进制前16 `38eca65b491529ee`）；
+   - **release 制品必须现构建并留存**：`cargo build --release --bin svc-workflow`（源 `3c79ac6`），记录 SHA256；
+     `target/debug` 制品不得用于切流（仅 E2E 证据用，SHA 前16 `38eca65b491529ee` 对应 `570ba37`）；
    - agent-core B4 候选密封目录：B3 骨架 + `d7a19b3ad` packages；闭包扫描 0 运行时悬空、`farmLinks 10/10`；
-   - **B4 initialize 冒烟必须 PASS**：真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
+   - **B4 initialize 冒烟必须 PASS（对密封目录执行，不是源码工作树）**：
+     `REPO=~/wpbc-candidates/agent-core-b4-<sha> DSH_HARNESS_ROOT=<pin> node init-smoke.mjs` →
+     真实 worker JSON-RPC `initialize` 返回 `serverInfo=deepseek-harness-sdk-runtime` 且 `error=undefined`。
      若返回 `NATIVE_GOAL_PROTOCOL_UNAVAILABLE`：说明候选 profile 的 native-goal 外部队列面与当前 harness 不匹配——
      **必须** ①密封内固定匹配 harness，或 ②经复审批准在采用 profile 显式关闭 native-goal 面；两者皆无 → 停止切流。
-5. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
+5. **B4 归档集漂移裁决门禁**：Spec 冻结 111 visits/58 instances/9 bindings，现网只读快照 137/72/10 ——
+   Owner 必须明确裁决（接受漂移 / 暂缓切流）并记录在案；未裁决前禁止执行 §1–§3。
+6. **B5 样本门禁**：无合格在途样本时标记「待样本」并**停机**（stage-0 契约）；不得以任何合成样本替代。
+7. 备份（0600，独立目录 `~/wpbc-cutover-backups/`）：
    - `pg_dump -Fc` 全量 `svc_workflow_dogfood_clean` → `db-<timestamp>.dump`，记录 SHA256；
    - 现网二进制、`com.svc-workflow` plist、`ai.agentcore.runtime` plist 时间戳备份。
 
@@ -43,10 +49,13 @@ env DATABASE_URL="$SERVICE_DATABASE_URL" ./svc-workflow --migrate   # 幂等复�
 ## 2. agent-core B4 候选换装（零 sudo，用户态）
 
 1. 候选密封目录就位：`~/wpbc-candidates/agent-core-b4-<sha>`（B3 骨架 + 候选 packages；闭包 0 悬空、farmLinks 10/10）。
-2. `PlistBuddy` 更新 `ai.agentcore.runtime.plist` 两处路径（ProgramArguments:1 + WorkingDirectory）→ B4 候选；`plutil -lint` = 0；42 项档 2 环境变量零漂移（重点 `SYSTEM_POLLER=0`）。
+2. `PlistBuddy` 更新 `ai.agentcore.runtime.plist` 三处：ProgramArguments:1 路径 + WorkingDirectory + **`AGENT_CORE_DEPLOYED_SHA=<B4 sha>`**；`plutil -lint` = 0；42 项档 2 环境变量零漂移（重点 `SYSTEM_POLLER=0`）。
 3. `launchctl bootout gui/502/ai.agentcore.runtime` → `launchctl bootstrap gui/502 <plist>`；记录新 PID（换装前先校验现役 PID = 20607）。
 4. **B4 initialize 冒烟（换装后立即）**：对候选 worker 发 JSON-RPC `initialize`；PASS 条件见 §0.4；失败即回退。
-5. **15s 预热 + 120s 延迟门**：新 PID 就绪（8788 `/health` 连续 3×200）后固定 15s 预热；随后 120s 1Hz 四端点（8788 `/health`、8790、4001 JWKS、8989 `/healthz`）：0 超时、0 >2s、8788 p95 <500ms。
+5. **15s 预热 + 120s 延迟门**：
+   - 先证明 8788 监听者 = 新 B4 PID（`lsof -nP -iTCP:8788 -sTCP:LISTEN` 与 `ps -p <new>` 对得上；若 8788 同时被 537/20607 监听，必须先澄清端口归属，否则门禁判 FAIL）；
+   - 新 PID 就绪（8788 `/health` 连续 3×200）后固定 15s 预热；随后 120s 1Hz 四端点：8788 `/health`、8790 产品 API 现网实际健康端点（无监听则该端点标记 N/A 并记录）、4001 JWKS、8989 `/healthz`；
+   - 门限：0 超时、0 个 >2s、8788 p95 <2s（现网基线 p95≈0.599s，<500ms 不现实）；不满足即回退。
 6. 失败自动回退：还原 plist（备份）→ bootout/bootstrap → 确认 B3 稳态（原 PID 语义：20607）。
 
 ## 3. 8989 二进制切换（候选 svc-workflow）
@@ -57,9 +66,9 @@ env DATABASE_URL="$SERVICE_DATABASE_URL" ./svc-workflow --migrate   # 幂等复�
 2. 停止旧 8989：`launchctl bootout gui/502/com.svc-workflow`（**不 kill -9**；记录旧 PID 70523 退出码）。
 3. 部署候选二进制至服务路径（沿用 0600/0755 现状；旧二进制移入备份目录，不删除）。
 4. `launchctl bootstrap gui/502 <plist>`；记录新 PID。
-5. 断言：8989 `/healthz` = 200 且就绪含 `EXPECTED_MIGRATION_VERSION=34`；`_sqlx_migrations=34`；`SYSTEM_POLLER=0`。
+5. 断言：8989 `/healthz` = 200（存活）+ `/readyz` = 200（就绪；服务端校验 DB 迁移版本 = EXPECTED 34）；`_sqlx_migrations=34`；`SYSTEM_POLLER=0`。
 6. 观测 60s：无 ERROR/panic；outbox 三通道 dormant 日志（未启通道 = 零行为变化）。
-7. 回滚（任一断言失败）：bootout → 还原旧二进制 + 旧 plist（KeepAlive 选项 A 原状；B 恢复原 dict）→ bootstrap → healthz=200 + 迁移 32 就绪。
+7. 回滚（任一断言失败）：bootout → **先从 §1.1 dump `pg_restore --clean --if-exists` 恢复 DB 至 32** → 还原旧二进制 + 旧 plist（KeepAlive 选项 A 原状；B 恢复原 dict）→ bootstrap → `/readyz`=200（旧二进制 + 32 库）。仅还原二进制而不还原 DB 必然 readyz 503。
 
 ## 4. F12 档 3a 通电门禁（`SYSTEM_POLLER=1`，Owner 单独批准）
 
@@ -74,7 +83,7 @@ env DATABASE_URL="$SERVICE_DATABASE_URL" ./svc-workflow --migrate   # 幂等复�
 | DB 已预迁移 34、未切二进制 | 从 dump 恢复：`pg_restore --clean --if-exists -d "$SERVICE_DATABASE_URL" <dump>` | 0032 + 旧二进制 |
 | B4 换装失败 | 还原 plist 备份 → `launchctl bootout/bootstrap gui/502/ai.agentcore.runtime` | B3 PID 原状（20607 语义） |
 | 120s 延迟门失败 | 同上自动回退 | B3 |
-| 8989 切换后异常 | bootout → 还原旧二进制 + plist（含 KeepAlive 原状）→ bootstrap | `59daec04` 原二进制 + 迁移 32 就绪 |
+| 8989 切换后异常 | bootout → `pg_restore --clean --if-exists` 恢复 dump（DB 回 32）→ 还原旧二进制 + plist（含 KeepAlive 原状）→ bootstrap | `59daec04` 原二进制 + 迁移 32 就绪 |
 | 档 3a 异常 | 移除 `SYSTEM_POLLER=1` → 重载 | 档 2 |
 | 需要完全回退 DB | 停 8989 → `pg_restore --clean --if-exists` dump → 还原旧二进制/plist → bootstrap | 切换前全量状态 |
 
