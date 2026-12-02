@@ -68,7 +68,8 @@ env DATABASE_URL="$SERVICE_DATABASE_URL" ./svc-workflow --migrate   # 幂等复�
 3. 部署候选二进制至服务路径（沿用 0600/0755 现状；旧二进制移入备份目录，不删除）。
 4. `launchctl bootstrap gui/502 <plist>`；记录新 PID。
 5. 断言：8989 `/healthz` = 200（存活）+ `/readyz` = 200（就绪；服务端校验 DB 迁移版本 = EXPECTED 34）；`_sqlx_migrations=34`；`SYSTEM_POLLER=0`。
-6. 观测 60s：无 ERROR/panic；outbox 三通道 dormant 日志（未启通道 = 零行为变化）；G3 正向 wake 已由 E2E 实证（五键闭包 + archived 围栏）。
+6. 观测 60s：无 ERROR/panic；outbox 三通道 dormant 日志；G3 正向 wake 已由 E2E 实证。
+   阶段 3A 实测补充（2026-12-02）：①候选部署需同目录 `migrations/`（34 文件），否则 `VersionMissing(33)` 崩溃环；②服务角色需对 0033/0034 新表+序列 GRANT（`svc_wf`：SELECT/INSERT/UPDATE/DELETE + 序列 USAGE/SELECT）；③**S3 前置新门禁**：生产 incident 状态需先通过候选的 `validateIncidentDeliveryBindings`——现网存在 `incoherent incident delivery binding`（R7-A），未决前不得重试 S3。
 7. 回滚（任一断言失败）：bootout → **先从 §1.1 dump `pg_restore --clean --if-exists` 恢复 DB 至 32** → 还原旧二进制 + 旧 plist（KeepAlive 选项 A 原状；B 恢复原 dict）→ bootstrap → `/readyz`=200（旧二进制 + 32 库）。仅还原二进制而不还原 DB 必然 readyz 503。
 
 ## 4. F12 档 3a 通电门禁（`SYSTEM_POLLER=1`，Owner 单独批准）
