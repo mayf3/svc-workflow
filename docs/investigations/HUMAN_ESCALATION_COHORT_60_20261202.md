@@ -6,6 +6,29 @@
 
 前五组对应 11 月 19 日冻结的 49 个业务实例。其后 3 项另列，另有 8 项缺少这份清册的逐案判断。行号指向[11 月 19 日逐案调查](/Users/yanfenma/workspace/project/dsh-agent-core/docs/investigations/ZERO_OPS_HUMAN_GATE_COHORT_REVIEW_20261119.md)，其 SHA-256 为 `3165bc4259524d1afff076d40af0d7311b2c966c40f068e566dd4ef81585b7fd`。
 
+## 12 月 3 日对旧实例处置与业务接手的复核
+
+逐项分析给出了原角色可以先做什么。执行系统另有正式的取消、归档与接单记录。将 60 个原始 ID 与正式库、冻结名单及最终执行回执对齐后，得到以下结果。
+
+| 原实例如何退出或留在工作队列 | 数量 | 能从证据确定的结论 |
+|---|---:|---|
+| 11 月 30 日批量取消并归档 | 44 | 这 44 个分别命中清理回执的取消列表和归档列表。原决定覆盖 43 项冻结求助及 15 项过期老单，实际共处理 58 个实例，与本清单重合 44 个。执行修订采用先取消原实例、再归档的做法，取消同时作废仍开放的求助。原业务交付需另找成果与验收。 |
+| 因其他原因取消 | 5 | 去向各异。例如 `47d25025` 的原决定明确停止采购与找源。`4a43e23f` 的取消理由指向后继 `8661dbc8` 和购物车提交 `ddd7b7ea`，两者在正式库可关联，提交使后继进入 terminal_done。其凭证只支持购物车阶段，原记录保留不得重复采购或付款的限制。 |
+| 已进入 done 后归档 | 2 | `8f837da8` 与 `e981c941` 有真实节点流转和提交，两者从未取消。具体业务验收范围以各自的原条款为准。 |
+| 仍在办 | 9 | 全是旧模型 1。最近一次原任务流转为 11 月 11 日 14:42 的退回；截至 12 月 3 日 07:58，近 7 天 0 份提交。 |
+
+11 月 29 日登记的 Owner 决定将冻结案和过期旧单作为历史记录归档，对过期 v2 单明确要求停止重派。归档是旧执行实例的永久管理终态，若需重做必须建立新的实例 ID。正式库在 12 月 3 日 08:15 的最后一个新 Workflow 实例创建于 11 月 28 日 16:05，11 月 30 日清理后创建的新实例数为 0。逐项归类、原案例结案和旧实例归档均不能证明另一个执行者已经接手。[原裁决 §1–2、Q2](/Users/yanfenma/workspace/artifacts/goal-svc-workflow-zero-ops-001/systemic-formal-v1/07-OWNER-RULINGS-F2.md:15) · [执行修订](/Users/yanfenma/workspace/artifacts/goal-svc-workflow-zero-ops-001/systemic-formal-v1/specs/SPEC-SAFE-CLEANUP-EPOCH-EXEC-V1.md:129) · [58 项实际回执](/Users/yanfenma/workspace/artifacts/goal-svc-workflow-zero-ops-001/systemic-formal-v1/f11/live/epoch-step-b-receipt.json)
+
+有些原目标早已有替代实例。按这 60 个原 ID 查询正式库的 `metadata.rebuildOf`，可核对三条关联，包括批量清理组的 `a0c1b8f8 → c7d20ade`、`e1a07d92 → 01af34b4`，以及另行取消的 `4a43e23f → 8661dbc8`。三个后继分别在 11 月 6 日已有两张提交并进入 terminal_done，其中前两例的现场 QA 仍记录了 SKU、数量或材质安全证据缺口。[现场 QA 对账](/Users/yanfenma/workspace/artifacts/goal-svc-workflow-zero-ops-001/R106-case-matrix/R106-M7-semantic-QA-v4.md:32)
+
+另一种关系 `metadata.replacesInstanceId` 查到 6 个原 ID 对应 7 个替代实例。7 个都创建于 11 月 9 日，正式提交为 0，如今均已取消并归档。其中 6 个停在 publishing，另 1 个停在 entry。平台发布结果仍需从原平台读回。此前的六对候选文档另行登记了后续承接的条件。[六对候选及其承接条件](/Users/yanfenma/workspace/project/svc-workflow/docs/R131_LEGACY_SUCCESSOR_HANDOFF.md)
+
+60 个原实例共有 112 张 Assistance Case，其中 93 张曾升级。按原案 ID 核对，治理子单绑定、Owner 接手意图和受管子实例均为 0。上述三个重建后继由实例元数据及其真实提交另行认回，这些渠道的观察不能互相替代。正式库之外可能另有交付记录。
+
+原库另有一组容易误读的数字。12 月 3 日 08:16:11 的只读快照中，上述 44 个清理项里有 9 个在取消后仍反复写入投递失败，累计 3,504 条 `open` 责任记录，全都标为 `delivery_failed:delivery_rejected:AGENT_PROCESS_TURN_FENCED`，零条有领取人。44 个原实例在取消后均无业务节点流转。这 9 个已取消 ID 与表中仍在办的 9 个完全不同。
+
+后续统计应保留全部 60 个原 ID，分别登记原需求的继续或停止决定、接收人的凭证和原验收结果。9 只表示旧实例仍在队列的数量。仍需履行的独立业务目标总数待逐项核定，多个原实例也可能服务于同一目标。
+
 ## 内容制作与分发（18 个原任务，35 张升级单）
 
 | 原实例 ID | 定义版本 / 快照节点 | 升级案数 | 父实例状态 | 历史材料支持的第一步 | 依据行 |
