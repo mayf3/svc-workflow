@@ -100,3 +100,9 @@ P1 ledger 投影缺陷修复（dsh `c97197afb`）经 r7 独审无条件 PASS 后
 - 维护待办（不阻塞 LIVE）：①LaunchAgents 三份同 label plist 副本合并；②r7 P2×2（守卫负向单测；审查函统计口径）；③独立 system poller 身份供给（现为 agt_content-ops-agent 过渡身份，语义=内容运营专家）。
 - B5：维持状态 B `BUSINESS_AC_PENDING_SAMPLE`（永久禁解冻 58+ 归档）。
 - 安全核验：全程零 sudo、零 pkill/killall、零凭据/authsvc 注册改动、零业务表写入（仅授权的 global_role_bindings 单行 UPDATE + plist 环境键）、ledger 仅由 runtime 自身追加。
+
+---
+
+# B5 正式关闭（2026-12-03 20:1x，GOAL-WPBC-FLEET-SIGMA-MATRIX-AND-CLOSED-PILOT）
+
+**`BUSINESS_AC_PENDING_SAMPLE` → `CLOSED`**：首个真实 BUSINESS 无人值守闭环样本 `ae4e7691-bdca-4b36-a28a-2e98902d047d`（`ep57_dual_review_v1`，content-ops 起草 → efficiency 终审 → done，4 分 20 秒全程零人工）达成；样本类（EP57 内容双审）待 Owner 例行确认即归档为授权 AC。58+ 历史归档维持永久禁解冻。全舰队 93 员工持证 100%（Σ 矩阵 V2，artifacts `d15f8503`）；platform admission 门修复 `a0a6935b9`（Gemini 独审 PASS）。
