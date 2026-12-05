@@ -14,6 +14,8 @@ pub mod current_task_input;
 /// Canonical work-eligibility classification shared by read projections
 /// (SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V1).
 pub mod eligibility;
+pub mod reconcile_fairness;
+pub mod responsibility_decision;
 pub mod execute_transition;
 pub mod execution_escalation;
 pub mod idempotency;

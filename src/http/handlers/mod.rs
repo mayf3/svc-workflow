@@ -10,6 +10,7 @@ pub(crate) mod escalations;
 pub(crate) mod health;
 pub(crate) mod instances;
 pub(crate) mod provisioning;
+pub(crate) mod responsibility;
 pub(crate) mod self_projection;
 pub(crate) mod submissions;
 pub(crate) mod timeline;

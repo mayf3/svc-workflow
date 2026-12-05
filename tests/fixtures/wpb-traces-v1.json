@@ -1,0 +1,43 @@
+{
+  "adversarialTraces": [
+  {"scenario": "ack_then_consumer_crash_reentry", "steps": [
+    {"op": "claim", "epochBefore": 0, "epochAfter": 1, "owner": "consumer-A"},
+    {"op": "consumer_crash", "effect": "row lock dies with connection; lease expiry transfers responsibility"},
+    {"op": "takeOverOnTimeout", "epochBefore": 1, "epochAfter": 2, "owner": "consumer-B",
+     "guard": "I2b: takeover bumps epoch; I3: takeover never re-derives not-executed"}],
+   "verdict": "reentry by new epoch only; no silent redispatch" },
+  {"scenario": "double_consumer_race", "steps": [
+    {"op": "claimOn", "by": "consumer-A", "from": "pending", "result": "won", "claimEpochAfter": 1},
+    {"op": "claimOn", "by": "consumer-B", "from": "claimed", "result": "rejected",
+     "guard": "I2: claim preconditioned on pending -- exactly one active lease holder (claim_mutual_exclusion)"}],
+   "verdict": "exactly one active lease holder per generation" },
+  {"scenario": "late_ack_stale_epoch", "steps": [
+    {"op": "claim", "epochAfter": 1},
+    {"op": "takeOverOnTimeout", "epochAfter": 2},
+    {"op": "ack", "ackEpoch": 1, "recordEpoch": 2, "result": "rejected", "guard": "I2a: stale ack is none"}],
+   "verdict": "late ack never overwrites the new responsible party" },
+  {"scenario": "unknown_attempt_redispatch", "steps": [
+    {"op": "decide", "evidence": "effect_unknown", "action": "open_durable_reconciliation_no_redispatch"},
+    {"op": "assert", "requirement": "no second dispatch under any new/different key"}],
+   "verdict": "UNKNOWN -> durable reconciliation only (I3c)" },
+  {"scenario": "item65_scheduling", "steps": [
+    {"op": "enqueue", "count": 65},
+    {"op": "scan", "shape": "fixed64", "item65Visible": false, "falsifiedBy": "anti_req_item65_starved"},
+    {"op": "scan", "shape": "fairKeyset", "bound": "fair_visits_within_backoff: every item within backoff rounds"}],
+   "verdict": "fixed-64 breaks I4 (fixed64_breaks_fairness); fair keyset restores it" },
+  {"scenario": "delivery_failed_missing_delivered_rollback", "steps": [
+    {"op": "admit", "result": "delivery_failed", "attemptDelivered": null, "boundary": "delivered only on run_delivered (contract rule1)"},
+    {"op": "prodStaleReentry", "result": "none", "falsifiedBy": "prodStaleReentry_skips_none / anti_req_delivery_failed_no_reentry"},
+    {"op": "requiredFixPath", "action": "register responsibility + rollback next_eligible_at via ORIGINAL dispatch_intent_id and operation_key",
+     "guard": "redispatch only via due feed rediscovery; key-change resend forbidden (I3c)"}],
+   "verdict": "current production never re-admits (N1); next stage must rollback eligibility explicitly" }
+  ],
+  "invariantProvenance": {
+    "I1": "settle_bound",
+    "I2": "ack_unique_epoch + takeover_bumps_epoch + takeover_state_unchanged + claim_preconditioned_pending_only + claim_mutual_exclusion",
+    "I3": "redispatch_only_proven + observed_no_redispatch + unknown_only_reconcile + missing_only_wait",
+    "I4": "fair_visits_within_backoff",
+    "antiRequirements": "anti_req_delivery_failed_orphan + anti_req_delivery_failed_no_reentry + anti_req_late_ack_overwrites + anti_req_item65_starved + fixed64_breaks_fairness",
+    "boundaryTheorems": "prodStaleReentry_skips_none (delivered=None entry skips -- 0B delivered field boundary)"
+  }
+}

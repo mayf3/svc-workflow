@@ -1,0 +1,30 @@
+{
+  "model": "LowerBound.WpbResponsibility (candidate sha bound in WPB-STAGE0 doc)",
+  "decisionTable": [
+    {"evidence": "trusted_not_executed", "acSatisfied": false, "responsible": false, "action": "redispatch_original_key", "guard": "I3a: redispatch only on trusted_not_executed"},
+    {"evidence": "trusted_not_executed", "acSatisfied": false, "responsible": true, "action": "redispatch_original_key", "guard": "I3a: redispatch only on trusted_not_executed"},
+    {"evidence": "trusted_not_executed", "acSatisfied": true, "responsible": false, "action": "redispatch_original_key", "guard": "I3a: redispatch only on trusted_not_executed"},
+    {"evidence": "trusted_not_executed", "acSatisfied": true, "responsible": true, "action": "redispatch_original_key", "guard": "I3a: redispatch only on trusted_not_executed"},
+    {"evidence": "effect_observed", "acSatisfied": false, "responsible": false, "action": "fetch_original_result_zero_new_prompt", "guard": "I3b: zero new prompt"},
+    {"evidence": "effect_observed", "acSatisfied": false, "responsible": true, "action": "fetch_original_result_zero_new_prompt", "guard": "I3b: zero new prompt"},
+    {"evidence": "effect_observed", "acSatisfied": true, "responsible": false, "action": "close_original_ac", "guard": "I3b: zero new prompt"},
+    {"evidence": "effect_observed", "acSatisfied": true, "responsible": true, "action": "close_original_ac", "guard": "I3b: zero new prompt"},
+    {"evidence": "effect_unknown", "acSatisfied": false, "responsible": false, "action": "open_durable_reconciliation_no_redispatch", "guard": "I3c: UNKNOWN forces durable reconciliation, key-change resend forbidden"},
+    {"evidence": "effect_unknown", "acSatisfied": false, "responsible": true, "action": "open_durable_reconciliation_no_redispatch", "guard": "I3c: UNKNOWN forces durable reconciliation, key-change resend forbidden"},
+    {"evidence": "effect_unknown", "acSatisfied": true, "responsible": false, "action": "open_durable_reconciliation_no_redispatch", "guard": "I3c: UNKNOWN forces durable reconciliation, key-change resend forbidden"},
+    {"evidence": "effect_unknown", "acSatisfied": true, "responsible": true, "action": "open_durable_reconciliation_no_redispatch", "guard": "I3c: UNKNOWN forces durable reconciliation, key-change resend forbidden"},
+    {"evidence": "missing_precondition_or_auth", "acSatisfied": false, "responsible": false, "action": "save_wait_responsibility", "guard": "I3d: wait responsibility only"},
+    {"evidence": "missing_precondition_or_auth", "acSatisfied": false, "responsible": true, "action": "save_wait_responsibility", "guard": "I3d: wait responsibility only"},
+    {"evidence": "missing_precondition_or_auth", "acSatisfied": true, "responsible": false, "action": "save_wait_responsibility", "guard": "I3d: wait responsibility only"},
+    {"evidence": "missing_precondition_or_auth", "acSatisfied": true, "responsible": true, "action": "save_wait_responsibility", "guard": "I3d: wait responsibility only"}
+  ],
+  "leaseArbitration": [
+    {"op": "ack", "recordEpoch": 5, "ackEpoch": 4, "accepted": false, "guard": "I2a: ack unique epoch -- stale ack never effective"},
+    {"op": "ack", "recordEpoch": 5, "ackEpoch": 5, "accepted": true, "guard": "I2a: ack unique epoch -- stale ack never effective"},
+    {"op": "ack", "recordEpoch": 5, "ackEpoch": 6, "accepted": false, "guard": "I2a: ack unique epoch -- stale ack never effective"},
+    {"op": "takeOverOnTimeout", "state": "pending", "recordEpoch": 5, "accepted": false, "newEpoch": null, "guard": "I2b/I2c: takeover only bumps epoch, never re-derives not-executed"},
+    {"op": "takeOverOnTimeout", "state": "claimed", "recordEpoch": 5, "accepted": true, "newEpoch": 6, "guard": "I2b/I2c: takeover only bumps epoch, never re-derives not-executed"},
+    {"op": "takeOverOnTimeout", "state": "acked", "recordEpoch": 5, "accepted": false, "newEpoch": null, "guard": "I2b/I2c: takeover only bumps epoch, never re-derives not-executed"},
+    {"op": "takeOverOnTimeout", "state": "closed", "recordEpoch": 5, "accepted": false, "newEpoch": null, "guard": "I2b/I2c: takeover only bumps epoch, never re-derives not-executed"}
+  ]
+}

@@ -88,7 +88,23 @@ pub struct ForumEventConfig {
 /// `workflow.execute` scope. Latency-only — never a correctness dependency.
 pub struct ExecutionKickConfig {
     pub url: String,
-    pub token: String,
+    pub token_source: KickTokenSource,
+}
+
+/// KICK 通道凭证来源（WPBC-L3A T4）：
+/// - `ClientCredentials`：生产路径——用正规机读凭据向 Auth 4001 签发
+///   `workflow.execute` scope 的 JWKS JWT（带缓存与过期前刷新，绝不打印密钥）；
+/// - `Static`：隔离测试/回滚兜底（静态 Bearer，现网已由 agent-core 侧 JWKS
+///   校验废弃，静态 token 只会得到 401）。
+pub enum KickTokenSource {
+    Static(String),
+    ClientCredentials {
+        auth_base_url: String,
+        client_id: String,
+        client_secret: String,
+        resource: String,
+        scope: String,
+    },
 }
 
 /// Dedicated client-credentials path for durable Owner Assistance wakes.
@@ -311,13 +327,87 @@ impl OutboxReconcilerConfig {
     }
 
     fn kick_from_values() -> Option<ExecutionKickConfig> {
-        let url = std::env::var("WORKFLOW_EXECUTION_KICK_URL").ok()?;
-        let token = std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").ok()?;
-        if url.trim().is_empty() || token.trim().is_empty() {
+        let env3 = |a: &str, b: &str, c: &str| {
+            [
+                std::env::var(a).ok(),
+                std::env::var(b).ok(),
+                std::env::var(c).ok(),
+            ]
+        };
+        Self::kick_from_parts(
+            std::env::var("WORKFLOW_EXECUTION_KICK_URL").ok(),
+            std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").ok(),
+            // 凭证优先级（2026-12-04 实证校正）：既有的机读身份里，只有 Owner
+            // Assistance Wake 客户端持有 svc-workflow 观众 + workflow.execute
+            // scope 的正式授权（machine_access_grants 实查）；admission 客户端
+            // 仅有目录读/通知投递授权，铸造必然 400。因此：
+            //   1) 专用 WORKFLOW_EXECUTION_KICK_AUTH_*（若运维单独配置）
+            //   2) 复用 WORKFLOW_OWNER_ASSISTANCE_WAKE_*（scope 完全匹配）
+            //   3) 静态 Bearer（仅测试/回滚兜底）
+            env3(
+                "WORKFLOW_EXECUTION_KICK_AUTH_BASE_URL",
+                "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_ID",
+                "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_SECRET",
+            ),
+            env3(
+                "WORKFLOW_OWNER_ASSISTANCE_WAKE_AUTH_BASE_URL",
+                "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_ID",
+                "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_SECRET",
+            ),
+        )
+    }
+
+    /// WPBC-L3A T4 凭证选择（纯函数，可单测）：优先专用机读凭据，其次复用
+    /// wake 客户端（实证持有 svc-workflow/workflow.execute）；两者都无 →
+    /// 回退静态 Bearer（仅测试/回滚；现网静态 token 已被 agent-core JWKS 校验淘汰）。
+    fn kick_from_parts(
+        url: Option<String>,
+        static_token: Option<String>,
+        dedicated: [Option<String>; 3],
+        wake: [Option<String>; 3],
+    ) -> Option<ExecutionKickConfig> {
+        let url = url?;
+        if url.trim().is_empty() {
             return None;
         }
         validate_kick_url(&url).ok()?;
-        Some(ExecutionKickConfig { url, token })
+        for trio in [dedicated, wake] {
+            let [auth_base_url, client_id, client_secret] = trio;
+            if let (Some(auth_base_url), Some(client_id), Some(client_secret)) =
+                (auth_base_url, client_id, client_secret)
+            {
+                if !auth_base_url.trim().is_empty()
+                    && !client_id.trim().is_empty()
+                    && !client_secret.trim().is_empty()
+                {
+                    // agent-core 的 /workflow-execution/kicks 验证器 = scheduler
+                    // 观众（SCHEDULER_AUTH_AUDIENCE=scheduler, issuer=auth-service）；
+                    // 资源/scope 可经 env 覆盖，缺省 scheduler + workflow.execute。
+                    let resource = std::env::var("WORKFLOW_EXECUTION_KICK_AUTH_RESOURCE")
+                        .ok()
+                        .filter(|v| !v.trim().is_empty())
+                        .unwrap_or_else(|| "scheduler".to_string());
+                    return Some(ExecutionKickConfig {
+                        url,
+                        token_source: KickTokenSource::ClientCredentials {
+                            auth_base_url,
+                            client_id,
+                            client_secret,
+                            resource,
+                            scope: "workflow.execute".to_string(),
+                        },
+                    });
+                }
+            }
+        }
+        let token = static_token?;
+        if token.trim().is_empty() {
+            return None;
+        }
+        Some(ExecutionKickConfig {
+            url,
+            token_source: KickTokenSource::Static(token),
+        })
     }
 
     /// Wake channel switch. Explicit `WORKFLOW_OWNER_ASSISTANCE_WAKE_ENABLED`
@@ -372,6 +462,7 @@ pub struct ForumClient {
     owner_wake_http: reqwest::Client,
     config: OutboxReconcilerConfig,
     token: Mutex<Option<CachedToken>>,
+    kick_token: Mutex<Option<CachedToken>>,
     owner_wake_tokens: tokio::sync::Mutex<HashMap<OwnerWakeTokenKey, CachedToken>>,
 }
 
@@ -444,6 +535,7 @@ impl ForumClient {
                 .expect("owner wake http client"),
             config,
             token: Mutex::new(None),
+            kick_token: Mutex::new(None),
             owner_wake_tokens: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -541,6 +633,103 @@ impl ForumClient {
         let mut tokens = self.owner_wake_tokens.lock().await;
         if tokens.get(key).is_some_and(|cached| cached.token == bearer) {
             tokens.remove(key);
+        }
+    }
+
+    /// WPBC-L3A T4：KICK 通道 bearer。ClientCredentials 模式向 Auth 4001 铸造
+    /// `workflow.execute` JWT（缓存 + 过期前刷新；401/403 时由调用方
+    /// invalidate 后下次重铸）。Static 模式原样返回（测试/回滚兜底）。
+    async fn kick_bearer(&self, kick: &ExecutionKickConfig) -> Result<String, ChannelFailure> {
+        let KickTokenSource::ClientCredentials {
+            auth_base_url,
+            client_id,
+            client_secret,
+            resource,
+            scope,
+        } = &kick.token_source
+        else {
+            let KickTokenSource::Static(token) = &kick.token_source else {
+                unreachable!()
+            };
+            return Ok(token.clone());
+        };
+        {
+            let cached = self.kick_token.lock().expect("kick token mutex");
+            if let Some(entry) = cached.as_ref() {
+                if entry.expires_at > Instant::now() {
+                    return Ok(entry.token.clone());
+                }
+            }
+        }
+        let credentials = format!("{client_id}:{client_secret}");
+        use base64::Engine;
+        let authorization = format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes())
+        );
+        let url = format!("{auth_base_url}/oauth/token");
+        let body = format!("grant_type=client_credentials&resource={resource}&scope={scope}");
+        let request_started = Instant::now();
+        let response = self
+            .kick_http
+            .post(&url)
+            .header(reqwest::header::AUTHORIZATION, authorization)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| {
+                ChannelFailure::Retryable(format!(
+                    "kick token mint transport failure: {error}"
+                ))
+            })?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(ChannelFailure::Retryable(format!(
+                "kick token mint rejected by Auth: {}",
+                response.status().as_u16()
+            )));
+        }
+        #[derive(serde::Deserialize)]
+        struct TokenResponse {
+            access_token: String,
+            token_type: String,
+            expires_in: u64,
+            scope: String,
+        }
+        let token: TokenResponse = response.json().await.map_err(|_| {
+            ChannelFailure::Retryable("kick token mint returned an invalid response".to_string())
+        })?;
+        if token.token_type != "Bearer"
+            || token.access_token.trim().is_empty()
+            || !token.scope.split_whitespace().any(|s| s == scope)
+            || !(1..=3600).contains(&token.expires_in)
+        {
+            return Err(ChannelFailure::Retryable(
+                "kick token mint returned an invalid token (type/scope/expiry)".to_string(),
+            ));
+        }
+        let renewal_margin = Duration::from_secs_f64((token.expires_in as f64 * 0.10).min(60.0));
+        let renew_at = request_started + Duration::from_secs(token.expires_in) - renewal_margin;
+        if Instant::now() >= renew_at {
+            return Err(ChannelFailure::Retryable(
+                "kick token arrived after its renewal point".to_string(),
+            ));
+        }
+        let bearer = token.access_token;
+        *self.kick_token.lock().expect("kick token mutex") = Some(CachedToken {
+            token: bearer.clone(),
+            expires_at: renew_at,
+        });
+        Ok(bearer)
+    }
+
+    fn invalidate_kick_bearer(&self, bearer: &str) {
+        let mut cached = self.kick_token.lock().expect("kick token mutex");
+        if cached.as_ref().is_some_and(|entry| entry.token == bearer) {
+            *cached = None;
         }
     }
 
@@ -1125,13 +1314,14 @@ async fn deliver_kick(forum: &ForumClient, row: &outbox::OutboxRow) -> Result<()
             "kick endpoint not configured (WORKFLOW_EXECUTION_KICK_URL/TOKEN)".to_string(),
         )
     })?;
+    let bearer = forum.kick_bearer(kick).await?;
     let started = Instant::now();
     let response = forum
         .kick_http
         .post(&kick.url)
         .header(
             reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", kick.token),
+            format!("Bearer {bearer}"),
         )
         // Stable request identity for audit/replay correlation (the gateway
         // currently ignores it; it must never contradict the payload).
@@ -1155,9 +1345,12 @@ async fn deliver_kick(forum: &ForumClient, row: &outbox::OutboxRow) -> Result<()
             }
             let code = status.as_u16();
             match code {
-                401 | 403 => Err(ChannelFailure::Retryable(format!(
-                    "kick endpoint {code}: authentication/authorization failure — verify WORKFLOW_EXECUTION_KICK_TOKEN and its workflow.execute scope"
-                ))),
+                401 | 403 => {
+                    forum.invalidate_kick_bearer(&bearer);
+                    Err(ChannelFailure::Retryable(format!(
+                        "kick endpoint {code}: authentication/authorization failure — verify the kick JWT workflow.execute scope (client-credentials minted, WORKFLOW_ADMISSION_* machine client)"
+                    )))
+                }
                 408 | 409 | 429 => Err(ChannelFailure::Retryable(format!(
                     "kick endpoint {code}"
                 ))),
@@ -1366,7 +1559,10 @@ mod owner_assistance_wake_tests {
             let config = config_with_forum_flag(flag, true, false);
             assert!(config.any_channel_enabled());
             assert!(config.forum.is_none());
-            assert_eq!(config.kick.unwrap().token, "push-secret");
+            assert!(matches!(
+                config.kick.unwrap().token_source,
+                KickTokenSource::Static(ref token) if token == "push-secret"
+            ));
         }
     }
 
@@ -1728,7 +1924,7 @@ mod owner_assistance_wake_tests {
             poll_interval_ms: 5_000,
             kick: Some(ExecutionKickConfig {
                 url,
-                token: token.to_string(),
+                token_source: KickTokenSource::Static(token.to_string()),
             }),
             owner_assistance_wake: Ok(Some(OwnerAssistanceWakeConfig {
                 url: format!(
@@ -2257,7 +2453,7 @@ mod owner_assistance_wake_tests {
             poll_interval_ms: 5_000,
             kick: Some(ExecutionKickConfig {
                 url,
-                token: "kick-token".to_string(),
+                token_source: KickTokenSource::Static("kick-token".to_string()),
             }),
             owner_assistance_wake: Ok(None),
         })
@@ -2659,7 +2855,7 @@ mod owner_assistance_wake_tests {
             poll_interval_ms: 5_000,
             kick: Some(ExecutionKickConfig {
                 url: format!("http://{addr}/workflow-execution/kicks"),
-                token: "must-not-be-used".to_string(),
+                token_source: KickTokenSource::Static("must-not-be-used".to_string()),
             }),
             owner_assistance_wake: Ok(Some(OwnerAssistanceWakeConfig {
                 url: format!("http://{addr}/workflow-execution/owner-assistance-wakes"),
@@ -2745,5 +2941,111 @@ mod owner_assistance_wake_tests {
             "attemptCount": 3,
         }));
         assert!(attempts.contains("OWNER_PENDING"));
+    }
+
+    // ── WPBC-L3A T4：KICK JWT（client-credentials）──────────────────────────
+
+    #[test]
+    fn kick_credentials_source_prefers_dedicated_then_wake_over_static_token() {
+        let admission = [
+            Some("http://127.0.0.1:4001".to_string()),
+            Some("svc-workflow".to_string()),
+            Some("secret".to_string()),
+        ];
+        let config = OutboxReconcilerConfig::kick_from_parts(
+            Some("http://127.0.0.1:8788/workflow-execution/kicks".to_string()),
+            Some("legacy-static".to_string()),
+            admission,
+            [None, None, None],
+        )
+        .expect("config");
+        match config.token_source {
+            KickTokenSource::ClientCredentials {
+                ref resource,
+                ref scope,
+                ..
+            } => {
+                assert_eq!(resource, "scheduler", "kick verifier audience is scheduler");
+                assert_eq!(scope, "workflow.execute");
+            }
+            KickTokenSource::Static(_) => panic!("machine client must take precedence"),
+        }
+
+        // 机读凭据不完整 → 回退静态 token（测试/回滚路径）
+        let fallback = OutboxReconcilerConfig::kick_from_parts(
+            Some("http://127.0.0.1:8788/workflow-execution/kicks".to_string()),
+            Some("legacy-static".to_string()),
+            [None, None, None],
+            [Some("http://127.0.0.1:4001".to_string()), None, None],
+        )
+        .expect("fallback config");
+        match fallback.token_source {
+            KickTokenSource::Static(token) => assert_eq!(token, "legacy-static"),
+            KickTokenSource::ClientCredentials { .. } => panic!("partial credentials must fall back"),
+        }
+
+        // 两者都没有 → 关闭通道
+        assert!(OutboxReconcilerConfig::kick_from_parts(
+            Some("http://127.0.0.1:8788/workflow-execution/kicks".to_string()),
+            None,
+            [None, None, None],
+            [None, None, None],
+        )
+        .is_none());
+    }
+
+    #[tokio::test]
+    async fn kick_jwt_is_minted_cached_and_attribute_provenance() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/oauth/token", post(token_handler))
+            .route("/workflow-execution/kicks", post(capture_handler))
+            .with_state(capture.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let forum = ForumClient::new(OutboxReconcilerConfig {
+            forum: None,
+            poll_interval_ms: 5_000,
+            kick: Some(ExecutionKickConfig {
+                url: format!("http://{addr}/workflow-execution/kicks"),
+                token_source: KickTokenSource::ClientCredentials {
+                    auth_base_url: format!("http://{addr}"),
+                    client_id: "svc-workflow".to_string(),
+                    client_secret: "machine-secret".to_string(),
+                    resource: "svc-workflow".to_string(),
+                    scope: "workflow.execute".to_string(),
+                },
+            }),
+            owner_assistance_wake: Ok(None),
+        });
+
+        deliver_kick(&forum, &kick_row(serde_json::json!({"n": 1})))
+            .await
+            .expect("first kick");
+        deliver_kick(&forum, &kick_row(serde_json::json!({"n": 2})))
+            .await
+            .expect("second kick");
+
+        // 两次交付都用铸造出的 JWT，且只向 Auth 铸造一次（缓存生效）
+        let authorization = capture.authorization.lock().unwrap().clone();
+        assert_eq!(authorization.as_deref(), Some("Bearer fresh-token"));
+        let auth_calls = capture
+            .auth_calls
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(auth_calls, 1, "JWT 必须在过期前复用（单次铸造）");
+        let auth_body = capture.auth_body.lock().unwrap().clone().unwrap_or_default();
+        assert!(
+            auth_body.contains("resource=svc-workflow") && auth_body.contains("scope=workflow.execute"),
+            "token 请求必须点明 resource=svc-workflow 与 workflow.execute scope: {auth_body}"
+        );
+        let auth_authorization = capture.auth_authorization.lock().unwrap().clone();
+        assert!(
+            auth_authorization
+                .as_deref()
+                .is_some_and(|v| v.starts_with("Basic ")),
+            "机读凭据必须以 HTTP Basic 发送"
+        );
+        server.abort();
     }
 }

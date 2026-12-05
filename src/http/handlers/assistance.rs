@@ -9,15 +9,16 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::application::workflow_instance::assistance::{
-    escalate_assistance_to_human, get_assistance_case, get_human_required_assistance_case,
-    list_assistance, list_human_required_assistance, request_assistance, resolve_assistance,
-    AssistanceCursor, AssistanceListView,
+    adopt_stock_owner_intake as adopt_stock_owner_intake_command, escalate_assistance_to_human,
+    get_assistance_case, get_human_required_assistance_case, list_assistance,
+    list_human_required_assistance, request_assistance, resolve_assistance, AssistanceCursor,
+    AssistanceListView,
 };
 use crate::auth::AuthenticatedPrincipal;
 use crate::domain::ids::{AssistanceCaseId, NodeVisitId, WorkflowInstanceId};
 use crate::domain::workflow_instance::assistance::{
-    AssistanceCaseStatus, AssistanceError, AssistancePayload, EscalateAssistanceCommand,
-    RequestAssistanceCommand, ResolveAssistanceCommand,
+    AdoptStockOwnerIntakeCommand, AssistanceCaseStatus, AssistanceError, AssistancePayload,
+    EscalateAssistanceCommand, RequestAssistanceCommand, ResolveAssistanceCommand,
 };
 use crate::http::error::ApiError;
 use crate::http::AppState;
@@ -37,6 +38,15 @@ pub(crate) struct RequestAssistanceBody {
 pub(crate) struct EscalateAssistanceBody {
     expected_workflow_state_version: i32,
     escalation: AssistancePayload,
+    #[serde(default)]
+    intent_cancel_ref: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AdoptStockOwnerIntakeBody {
+    current_node_visit_id: Uuid,
+    expected_workflow_state_version: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +150,33 @@ pub(crate) async fn request(
     Ok((status, Json(result)))
 }
 
+pub(crate) async fn adopt_stock_owner_intake(
+    State(state): State<AppState>,
+    principal: AuthenticatedPrincipal,
+    Path(case_id): Path<String>,
+    headers: HeaderMap,
+    payload: Result<Json<AdoptStockOwnerIntakeBody>, JsonRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_scope(&principal, "workflow.execute")?;
+    let idempotency_key = idempotency_key(&headers)?;
+    let case_id = path_id(&case_id)?;
+    let Json(payload) = payload.map_err(ApiError::from_json_rejection)?;
+    let result = adopt_stock_owner_intake_command(
+        &state.pool,
+        AdoptStockOwnerIntakeCommand {
+            principal_id: principal.principal_id,
+            idempotency_key,
+            command_schema_version: "v1".to_string(),
+            assistance_case_id: AssistanceCaseId::from_uuid(case_id),
+            current_node_visit_id: NodeVisitId::from_uuid(payload.current_node_visit_id),
+            expected_workflow_state_version: payload.expected_workflow_state_version,
+        },
+    )
+    .await
+    .map_err(ApiError::from_assistance)?;
+    Ok((StatusCode::OK, Json(result)))
+}
+
 pub(crate) async fn escalate(
     State(state): State<AppState>,
     principal: AuthenticatedPrincipal,
@@ -150,7 +187,58 @@ pub(crate) async fn escalate(
     require_scope(&principal, "workflow.execute")?;
     let idempotency_key = idempotency_key(&headers)?;
     let case_id = path_id(&case_id)?;
-    let Json(payload) = payload.map_err(ApiError::from_json_rejection)?;
+    let Json(mut payload) = payload.map_err(ApiError::from_json_rejection)?;
+    if let Some(intent) = payload.intent_cancel_ref {
+        let mut object = payload
+            .escalation
+            .supporting_payload
+            .take()
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(map) = object.as_object_mut() {
+            map.insert(
+                "intentCancelRef".into(),
+                serde_json::Value::String(intent.to_string()),
+            );
+        }
+        payload.escalation.supporting_payload = Some(object);
+    }
+    // ── WPBC-T7：Lean 4 oracle 双端硬锁的服务端权威兜底。 ──
+    // 绕过 broker 直调本端点的无证升级，在写 workflow_assistance_cases /
+    // 发 OWNER_ASSISTANCE_WAKE 之前，经原生二进制（T7_ORACLE_BIN）
+    // `check-escalate` 裁决：exit=2 → 确定性 422（t3_escalation_locked，
+    // 零写入零唤醒）；exit=0 放行；oracle 异常 → 结构化告警 + fail-safe
+    // 放行（绝不吞掉真实外发节点的安全门，由审计日志留痕）。
+    if let Some(cfg) = crate::t7_oracle::T7OracleConfig::from_env() {
+        match crate::t7_oracle::node_context_for_case(&state.pool, case_id).await {
+            Ok(Some((node_key, rounds))) => {
+                match crate::t7_oracle::check_escalate(&cfg, &node_key, rounds).await {
+                    crate::t7_oracle::T7Verdict::Locked { effect, rounds, k_max } => {
+                        tracing::warn!(
+                            case = %case_id, node = %node_key, %effect, rounds, k_max,
+                            "escalate-to-human rejected by Lean T7 oracle (t3_escalation_locked) — zero assistance-case writes, zero wakes"
+                        );
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "t3_escalation_locked",
+                            "T7 oracle: pure-internal node below kMax must not escalate to a human — advance with explicit assumptions or submit to internal review",
+                        ));
+                    }
+                    crate::t7_oracle::T7Verdict::Allow { effect } => {
+                        tracing::info!(case = %case_id, node = %node_key, effect = %effect, "T7 oracle allowed escalation (irreversible-external or rounds exhausted)");
+                    }
+                    other => {
+                        tracing::warn!(case = %case_id, detail = ?other, "T7 oracle unavailable — fail-safe pass-through for external gates (audited)");
+                    }
+                }
+            }
+            Ok(None) => {
+                tracing::warn!(case = %case_id, "T7 oracle: case node context unresolvable — fail-safe pass-through (audited)");
+            }
+            Err(e) => {
+                tracing::warn!(case = %case_id, error = %e, "T7 oracle node-context query failed — fail-safe pass-through (audited)");
+            }
+        }
+    }
     let result = escalate_assistance_to_human(
         &state.pool,
         EscalateAssistanceCommand {

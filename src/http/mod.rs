@@ -27,7 +27,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 32;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 34;
 
 pub fn router(state: AppState, config: &HttpConfig) -> Router {
     let request_id = HeaderName::from_static("x-request-id");
@@ -65,6 +65,12 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             post(handlers::assistance::request).layer(middleware::from_fn_with_state(
                 state.clone(),
                 canary_guard::canary_write_guard,
+            )),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/adopt-stock-owner-intake",
+            post(handlers::assistance::adopt_stock_owner_intake).layer(middleware::from_fn_with_state(
+                state.clone(), canary_guard::canary_write_guard,
             )),
         )
         .route(
@@ -147,6 +153,30 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/node-visits/{nodeVisitId}/wake",
             post(handlers::wake::wake),
+        )
+        .route(
+            "/internal/v1/responsibilities",
+            post(handlers::responsibility::register),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/claim",
+            post(handlers::responsibility::claim),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/ack",
+            post(handlers::responsibility::ack),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/takeover",
+            post(handlers::responsibility::takeover),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/rewind",
+            post(handlers::responsibility::rewind),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/close-ac",
+            post(handlers::responsibility::close_ac),
         )
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalations",
