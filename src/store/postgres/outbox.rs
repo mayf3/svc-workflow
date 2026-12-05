@@ -232,6 +232,11 @@ pub(crate) async fn mark_delivered(
 /// queries stop selecting it, and the recovery entry is the requeue statement
 /// in migrations/0032_outbox_dead_letter.sql. `None` keeps the
 /// never-dead-lettered correctness-path discipline (no silent loss).
+/// Clamp the exponent before POWER: clamping its result cannot prevent overflow.
+/// Legacy negative counters remain visible and increment normally; exponent zero
+/// gives them a finite one-second retry without assuming an absent CHECK constraint.
+/// The persisted i32 attempt counter saturates at INT_MAX (a lower bound there),
+/// so a long-lived failure can still record its error and next retry time.
 pub(crate) async fn mark_attempt_failed(
     tx: &mut Transaction<'_, Postgres>,
     outbox_id: Uuid,
@@ -245,11 +250,11 @@ pub(crate) async fn mark_attempt_failed(
         .collect();
     sqlx::query(
         "UPDATE workflow_outbox
-            SET attempt_count = attempt_count + 1,
-                next_attempt_at = now() + make_interval(secs => LEAST(POWER(2, attempt_count + 1), 600)),
+            SET attempt_count = LEAST(attempt_count::bigint + 1, 2147483647)::int,
+                next_attempt_at = now() + make_interval(secs => LEAST(POWER(2, LEAST(GREATEST(attempt_count::bigint + 1, 0), 10)), 600)),
                 last_error = $2,
                 dead_lettered_at = CASE
-                    WHEN $3::int IS NOT NULL AND attempt_count + 1 >= $3 THEN now()
+                    WHEN $3::int IS NOT NULL AND attempt_count::bigint + 1 >= $3 THEN now()
                     ELSE dead_lettered_at END
           WHERE outbox_id = $1 AND delivered_at IS NULL",
     )
@@ -275,7 +280,7 @@ pub(crate) async fn mark_dead_lettered(
         .collect();
     sqlx::query(
         "UPDATE workflow_outbox
-            SET attempt_count = attempt_count + 1,
+            SET attempt_count = LEAST(attempt_count::bigint + 1, 2147483647)::int,
                 dead_lettered_at = now(),
                 last_error = $2
           WHERE outbox_id = $1 AND delivered_at IS NULL",
@@ -395,6 +400,81 @@ mod regression_tests {
         .await
         .unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn retry_arithmetic_saturates_before_exponent_and_counter_overflow() {
+        let pool = fixture().await;
+        for (before, expected_delay) in [
+            (i32::MIN, 1_i64),
+            (-2, 1),
+            (-1, 1),
+            (0, 2),
+            (8, 512),
+            (9, 600),
+            (1023, 600),
+            (i32::MAX - 1, 600),
+            (i32::MAX, 600),
+        ] {
+            let id = Uuid::new_v4();
+            let payload = serde_json::json!({"retained": true});
+            sqlx::query("INSERT INTO workflow_outbox (outbox_id,workflow_instance_id,outbox_kind,event_key,payload,attempt_count) VALUES ($1,$2,'OWNER_ASSISTANCE_WAKE',$3,$4,$5)")
+                .bind(id).bind(Uuid::new_v4()).bind(id.to_string()).bind(&payload).bind(before)
+                .execute(&pool).await.unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            mark_attempt_failed(&mut tx, id, "receiver still unavailable", None)
+                .await
+                .unwrap();
+            let row: (i32,i64,bool,bool,serde_json::Value,String) = sqlx::query_as(
+                "SELECT attempt_count,EXTRACT(EPOCH FROM next_attempt_at-now())::bigint,delivered_at IS NULL,dead_lettered_at IS NULL,payload,last_error FROM workflow_outbox WHERE outbox_id=$1")
+                .bind(id).fetch_one(&mut *tx).await.unwrap();
+            assert_eq!(
+                row.0,
+                (i64::from(before) + 1).min(i64::from(i32::MAX)) as i32
+            );
+            assert_eq!(row.1, expected_delay);
+            assert!(
+                row.2 && row.3,
+                "correctness-path responsibility must stay pending"
+            );
+            assert_eq!(row.4, payload);
+            assert_eq!(row.5, "receiver still unavailable");
+            tx.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn both_dead_letter_paths_settle_at_counter_limit_without_losing_payload() {
+        let pool = fixture().await;
+        for permanent in [false, true] {
+            let id = Uuid::new_v4();
+            let payload = serde_json::json!({"retained": true});
+            sqlx::query("INSERT INTO workflow_outbox (outbox_id,workflow_instance_id,outbox_kind,event_key,payload,attempt_count) VALUES ($1,$2,'EXECUTION_KICK',$3,$4,$5)")
+                .bind(id).bind(Uuid::new_v4()).bind(id.to_string()).bind(&payload).bind(i32::MAX)
+                .execute(&pool).await.unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            if permanent {
+                mark_dead_lettered(&mut tx, id, "known rejection")
+                    .await
+                    .unwrap();
+            } else {
+                mark_attempt_failed(
+                    &mut tx,
+                    id,
+                    "cap exhausted",
+                    Some(EXECUTION_KICK_MAX_ATTEMPTS),
+                )
+                .await
+                .unwrap();
+            }
+            let row:(i32,bool,bool,serde_json::Value)=sqlx::query_as(
+                "SELECT attempt_count,delivered_at IS NULL,dead_lettered_at IS NOT NULL,payload FROM workflow_outbox WHERE outbox_id=$1")
+                .bind(id).fetch_one(&mut *tx).await.unwrap();
+            assert_eq!(row.0, i32::MAX);
+            assert!(row.1 && row.2);
+            assert_eq!(row.3, payload);
+            tx.commit().await.unwrap();
+        }
     }
 
     #[tokio::test]
