@@ -1,6 +1,6 @@
 //! Canonical work-eligibility classification for read projections.
 //!
-//! SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V1: ONE derivation shared by
+//! SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V2: ONE derivation shared by
 //! every Workflow read projection that answers "is this work actionable
 //! now, or waiting for its Visit Activation timer?". Derived per current
 //! Node Visit from existing Workflow + Visit Activation truth only —
@@ -72,9 +72,9 @@ impl EligibilityFactRow {
 /// is the caller's current node-visit column pair; safe to LEFT JOIN into
 /// both summary-list and detail queries.
 pub const ELIGIBILITY_FACT_SELECT: &str = r#"
-    a_open.activation_kind AS activation_kind,
+    a_open.activation_kind::text AS activation_kind,
     a_open.activation_id   AS open_activation_id,
-    eff.effective_next_eligible_at AS effective_next_eligible_at
+    COALESCE(eff.effective_next_eligible_at, a_open.initial_next_eligible_at) AS effective_next_eligible_at
 "#;
 
 pub const ELIGIBILITY_FACT_JOINS: &str = r#"
@@ -88,7 +88,7 @@ pub const ELIGIBILITY_FACT_JOINS: &str = r#"
        FROM workflow_dispatch_eligibility_events e
        WHERE e.activation_id = a_open.activation_id
        ORDER BY e.created_at DESC, e.eligibility_event_id DESC
-       LIMIT 1) eff ON eff.effective_next_eligible_at IS NOT NULL
+       LIMIT 1) eff ON TRUE
 "#;
 
 #[cfg(test)]
@@ -148,8 +148,8 @@ mod tests {
     #[test]
     fn no_effective_instant_with_open_dispatch_intent_is_actionable() {
         // initial_next_eligible_at is NOT NULL for DISPATCH_INTENT by schema
-        // CHECK; a NULL here can only mean the lateral found no rows, which
-        // cannot happen for an open DISPATCH_INTENT. Fail open to actionable
+        // CHECK; a NULL after applying the initial-time fallback indicates
+        // an anomalous stored fact. Fail open to actionable
         // rather than inventing a waiting state from nothing.
         assert_eq!(row(Some("DISPATCH_INTENT"), true, None).classify(now()), WorkEligibility::ActionableNow);
     }

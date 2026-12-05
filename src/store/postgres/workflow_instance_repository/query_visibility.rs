@@ -1,6 +1,9 @@
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::application::workflow_instance::eligibility::{
+    ELIGIBILITY_FACT_JOINS, ELIGIBILITY_FACT_SELECT,
+};
 use crate::application::workflow_instance::query_types::WorkflowQueryError;
 
 use super::query_rows::QueryBaseRow;
@@ -221,7 +224,7 @@ pub(crate) async fn load_base(
     tx: &mut Transaction<'_, Postgres>,
     instance_id: Uuid,
 ) -> Result<Option<QueryBaseRow>, WorkflowQueryError> {
-    sqlx::query_as::<_, QueryBaseRow>(
+    let sql = format!(
         "SELECT wi.workflow_instance_id, wi.domain_id,
                 wd.domain_id AS definition_domain_id, wi.definition_version_id,
                 wdv.version_status::text AS definition_version_status,
@@ -235,19 +238,17 @@ pub(crate) async fn load_base(
                 cr.payload AS context_payload, cr.payload_digest AS context_payload_digest,
                 cr.created_by_principal_id AS context_created_by_principal_id,
                 cr.created_at AS context_created_at,
-                nv.workflow_instance_id AS visit_instance_id,
-                nv.node_id AS current_node_id, nv.visit_number,
-                nv.assignee_principal_id AS current_assignee_principal_id,
+                v.workflow_instance_id AS visit_instance_id,
+                v.node_id AS current_node_id, v.visit_number,
+                v.assignee_principal_id AS current_assignee_principal_id,
                 wisl.canonical_agent_id AS current_assignee_canonical_agent_id,
-                nv.entered_by_transition_id, nv.created_at AS visit_created_at,
+                v.entered_by_transition_id, v.created_at AS visit_created_at,
                 nd.definition_version_id AS node_definition_version_id,
                 nd.node_key AS current_node_key, nd.display_name AS current_node_display_name,
                 nd.node_type::text AS current_node_type,
                 nd.instructions AS current_node_instructions,
                 nd.primary_advance_transition_id AS current_primary_advance_transition_id,
-                a_open.activation_kind::TEXT AS activation_kind,
-                a_open.activation_id AS open_activation_id,
-                eff.effective_next_eligible_at AS effective_next_eligible_at,
+                {ELIGIBILITY_FACT_SELECT},
                 COALESCE(es.event_count, 0) AS event_count,
                 es.min_event_sequence, es.max_event_sequence,
                 es.event_references_consistent
@@ -259,26 +260,16 @@ pub(crate) async fn load_base(
            ON wd.workflow_definition_id = wdv.workflow_definition_id
          LEFT JOIN workflow_context_revisions cr
            ON cr.context_revision_id = wi.current_context_revision_id
-         LEFT JOIN workflow_node_visits nv
-           ON nv.node_visit_id = wi.current_node_visit_id
-         LEFT JOIN workflow_node_definitions nd ON nd.node_id = nv.node_id
+         LEFT JOIN workflow_node_visits v
+           ON v.node_visit_id = wi.current_node_visit_id
+         LEFT JOIN workflow_node_definitions nd ON nd.node_id = v.node_id
          -- Identity repair lineage (migration 0025): read-projection
          -- enrichment ONLY. Surfaces the canonical agent id recorded for a
          -- stale naked-name assignee Principal; the assignee UUID itself is
          -- never rewritten and no historical fact is touched.
          LEFT JOIN workflow_identity_successor_lines wisl
-           ON wisl.source_principal_id = nv.assignee_principal_id
-         LEFT JOIN workflow_activations a_open
-           ON a_open.node_visit_id = nv.node_visit_id
-          AND NOT EXISTS (
-            SELECT 1 FROM workflow_activation_closures c
-            WHERE c.activation_id = a_open.activation_id)
-         LEFT JOIN LATERAL (
-           SELECT e.new_next_eligible_at AS effective_next_eligible_at
-           FROM workflow_dispatch_eligibility_events e
-           WHERE e.activation_id = a_open.activation_id
-           ORDER BY e.created_at DESC, e.eligibility_event_id DESC
-           LIMIT 1) eff ON eff.effective_next_eligible_at IS NOT NULL
+           ON wisl.source_principal_id = v.assignee_principal_id
+         {ELIGIBILITY_FACT_JOINS}
          LEFT JOIN LATERAL (
            SELECT COUNT(*) AS event_count, MIN(event_sequence) AS min_event_sequence,
                   MAX(event_sequence) AS max_event_sequence,
@@ -303,11 +294,12 @@ pub(crate) async fn load_base(
            FROM workflow_events e WHERE e.workflow_instance_id = wi.workflow_instance_id
          ) es ON TRUE
          WHERE wi.workflow_instance_id = $1",
-    )
-    .bind(instance_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(storage)
+    );
+    sqlx::query_as::<_, QueryBaseRow>(&sql)
+        .bind(instance_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(storage)
 }
 
 async fn classify_visibility(
