@@ -32,7 +32,7 @@ async fn request_vs_transition_is_serialized_without_orphan_case(pool: PgPool) {
     let transition = transition_command(&fixture, 1);
     let request_task = tokio::spawn(async move {
         request_barrier.wait().await;
-        request_assistance(&request_pool, request).await
+        request_assistance(&request_pool, request, 5).await
     });
     let transition_task = tokio::spawn(async move {
         transition_barrier.wait().await;

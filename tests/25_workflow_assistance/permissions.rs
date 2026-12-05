@@ -87,7 +87,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     let mut non_assignee = request_command(&fixture, Uuid::new_v4().to_string());
     non_assignee.principal_id = PrincipalId::from_uuid(fixture.outsider);
     assert!(matches!(
-        request_assistance(&pool, non_assignee).await.unwrap_err(),
+        request_assistance(&pool, non_assignee, 5).await.unwrap_err(),
         AssistanceError::PrincipalNotAssignee
     ));
 
@@ -101,7 +101,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     .unwrap();
     let ownerless_command = request_command(&fixture, Uuid::new_v4().to_string());
     assert!(matches!(
-        request_assistance(&pool, ownerless_command.clone())
+        request_assistance(&pool, ownerless_command.clone(), 5)
             .await
             .unwrap_err(),
         AssistanceError::DomainOwnerMissing
@@ -116,7 +116,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     .await
     .unwrap();
     assert!(matches!(
-        request_assistance(&pool, ownerless_command)
+        request_assistance(&pool, ownerless_command, 5)
             .await
             .unwrap_err(),
         AssistanceError::DomainOwnerMissing
@@ -125,26 +125,26 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     let mut invalid = request_command(&fixture, Uuid::new_v4().to_string());
     invalid.request.message = " untrimmed ".to_string();
     assert!(matches!(
-        request_assistance(&pool, invalid.clone())
+        request_assistance(&pool, invalid.clone(), 5)
             .await
             .unwrap_err(),
         AssistanceError::InvalidPayload(_)
     ));
     assert!(matches!(
-        request_assistance(&pool, invalid).await.unwrap_err(),
+        request_assistance(&pool, invalid, 5).await.unwrap_err(),
         AssistanceError::InvalidPayload(_)
     ));
 
     let command = request_command(&fixture, Uuid::new_v4().to_string());
-    let first = request_assistance(&pool, command.clone()).await.unwrap();
-    let replay = request_assistance(&pool, command.clone()).await.unwrap();
+    let first = request_assistance(&pool, command.clone(), 5).await.unwrap();
+    let replay = request_assistance(&pool, command.clone(), 5).await.unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.assistance_case_id, first.assistance_case_id);
     assert_eq!(replay.workflow_state_version, first.workflow_state_version);
     let mut conflict = command;
     conflict.request.message = "different request under same key".to_string();
     assert!(matches!(
-        request_assistance(&pool, conflict).await.unwrap_err(),
+        request_assistance(&pool, conflict, 5).await.unwrap_err(),
         AssistanceError::IdempotencyConflict
     ));
 
