@@ -1,0 +1,43 @@
+name: Formal proofs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  formal-proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the reviewed sources
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean with archive verification
+        shell: bash
+        run: |
+          bash formal/ci/install-lean.sh "$RUNNER_TEMP/lean-4.19.0"
+          printf '%s\n' "$RUNNER_TEMP/lean-4.19.0/bin" >> "$GITHUB_PATH"
+      - name: Verify Wake models
+        run: python3 formal/wake/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/wake"
+      - name: Verify Task Lifecycle models
+        run: python3 formal/task_lifecycle/verify.py
+      - name: Verify unified reliability models (Outbox retry + WPB-B3 fairness)
+        run: python3 formal/reliability/verify_unified.py --lean lean
+      - name: Preserve verification receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: formal-proof-evidence
+          path: ${{ runner.temp }}/formal-proof-evidence
+          if-no-files-found: ignore
+          retention-days: 30

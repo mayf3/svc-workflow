@@ -771,7 +771,7 @@ fn kick_only_config(base_url: &str) -> OutboxReconcilerConfig {
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: format!("{base_url}/workflow-execution/kicks"),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
     }
@@ -861,7 +861,7 @@ async fn forum_api_outage_does_not_block_kick_channel() {
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: format!("{base_url}/workflow-execution/kicks"),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
     };
@@ -1221,7 +1221,7 @@ async fn transport_unknown_result_schedules_retry_and_carries_stable_request_id(
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: "http://127.0.0.1:1/workflow-execution/kicks".to_string(),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
     };
@@ -1275,7 +1275,7 @@ async fn restart_does_not_lose_pending_rows() {
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: "http://127.0.0.1:1/workflow-execution/kicks".to_string(),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
     };
@@ -1351,7 +1351,7 @@ fn forum_and_kick_config(forum_base: &str, kick_base: &str) -> OutboxReconcilerC
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: format!("{kick_base}/workflow-execution/kicks"),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
     }
@@ -1581,7 +1581,7 @@ async fn all_three_channels_deliver_independently_in_one_pass() {
         poll_interval_ms: 250,
         kick: Some(ExecutionKickConfig {
             url: format!("{kick_base}/workflow-execution/kicks"),
-            token: "kick-static-token".to_string(),
+            token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(Some(OwnerAssistanceWakeConfig {
             url: format!("http://{wake_addr}/workflow-execution/owner-assistance-wakes"),

@@ -14,5 +14,6 @@ pub mod application;
 pub mod auth;
 pub mod domain;
 pub mod forum_sync;
+pub mod t7_oracle;
 pub mod http;
 pub mod store;

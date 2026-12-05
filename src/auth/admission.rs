@@ -398,6 +398,10 @@ impl AdmissionClient {
         })
     }
 
+    pub(crate) fn command_deadline(&self, start: Instant) -> Instant {
+        start + Duration::from_millis(self.config.deadline_ms)
+    }
+
     /// Remaining admission budget in milliseconds for the command that began
     /// at `start` (saturating at zero).
     pub fn remaining_budget_ms(&self, start: Instant) -> u64 {

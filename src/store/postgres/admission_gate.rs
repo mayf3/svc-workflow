@@ -197,8 +197,17 @@ impl<'a> AdmissionGate<'a> {
         self
     }
 
+    /// Start an independent command using the same directory and lineage configuration.
+    pub(super) fn for_new_command(self) -> Self {
+        Self::new(self.client).with_pool(self.pool)
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.client.is_some()
+    }
+
+    pub(super) fn command_deadline(&self) -> Option<Instant> {
+        self.client.map(|client| client.command_deadline(self.start))
     }
 
     /// Bind the transaction-scoped database statement deadline to the
@@ -217,8 +226,15 @@ impl<'a> AdmissionGate<'a> {
             return Ok(());
         };
         let remaining_ms = client.remaining_budget_ms(self.start);
+        Self::set_statement_timeout(tx, remaining_ms).await
+    }
+
+    pub(super) async fn set_statement_timeout(
+        tx: &mut Transaction<'_, Postgres>,
+        millis: u64,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-            .bind(remaining_ms.to_string())
+            .bind(millis.to_string())
             .execute(&mut **tx)
             .await
             .map(|_| ())

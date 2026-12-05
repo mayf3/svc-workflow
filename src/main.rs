@@ -51,14 +51,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let actor = state.workflow_policy_actor_principal_id;
         let producer_pool = pool.clone();
         let admission_client = state.admission_client.clone();
-        tokio::spawn(async move {
+        svc_workflow::t7_oracle::startup_self_check();
+    tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tick.tick().await;
                 let gate =
                     AdmissionGate::new(admission_client.as_ref()).with_pool(Some(&producer_pool));
-                if let Err(error)=svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_configured(&producer_pool,actor,gate).await {
+                let worker_stats = svc_workflow::store::postgres::responsibility_worker::tick(&producer_pool).await;
+                    if worker_stats.taken_over + worker_stats.rewound + worker_stats.wakes_emitted > 0 {
+                        tracing::info!(taken_over = worker_stats.taken_over, rewound = worker_stats.rewound, wakes_emitted = worker_stats.wakes_emitted, "wpb responsibility worker tick");
+                    }
+                    if let Err(error)=svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_configured(&producer_pool,actor,gate).await {
                     tracing::warn!(code=%error.code,"owner obligation producer deferred");
                 }
             }

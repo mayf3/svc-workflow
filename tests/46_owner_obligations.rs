@@ -47,3 +47,8 @@ mod context_support;
 
 #[path = "owner_obligations/independent_counterexamples.rs"]
 mod independent_counterexamples;
+
+#[path = "owner_obligations/c1_adoption.rs"]
+mod c1_adoption;
+#[path = "wpb_b3/reconcile_fairness.rs"]
+mod wpb_b3_reconcile_fairness;

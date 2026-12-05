@@ -19,6 +19,8 @@ mod common;
 
 #[path = "visit_activation_v1/wake_receipts.rs"]
 mod wake_receipts;
+#[path = "wpb_b2/responsibility_chain.rs"]
+mod wpb_b2_responsibility;
 
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
