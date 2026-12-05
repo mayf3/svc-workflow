@@ -1,7 +1,9 @@
 ---
 spec_id: SVC_WORKFLOW_ASSISTANCE_DECISION_HANDOFF_V1
 title: 原求助工单的指定真人决定、可信收件与解案凭证
-status: proposed
+status: accepted
+accepted_by: mayf3
+accepted_at: 2026-12-05
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -178,6 +180,13 @@ Managed Case 禁止经这条普通 ingress 取得成功；只允许已有 `requi
 
 首次投产及任何生产 credential、Grant、Schema 或历史数据变更须另有 mandate。协议版本不兼容时停新接入，已知/未知责任保持可查询并由已有权人接手。只有存在真实闭环凭证的阶段才能作为业务对外状态。
 
-## 13. 待接受的依赖
+## 13. 已接受的依赖与 Owner 裁定（2026-12-05）
 
-独立审查必须固定父权威实际可用版本，以及指定关系、外部账户到 canonical HUMAN、消息签名及撤销、受权代表该人的收到者所依据的既有受信合同。若现有上层权限不允许该人的原案读或指定角色，先在所属权威处理，不得由 Svc 实现新增 Grant。分别锁定 Personal 和渠道收件适配的可撤销绑定；若某渠道始终不能共享源键和事务，只能作为通知/历史，不得在已启用范围形成第二个答复入口。受管 guard 新增了升级资格，不能仅用 NEW Spec 重写原权威。具体相交条款为 `SVC_WORKFLOW_EXECUTION_CONTROL_V3#CTR-SWEC-004` 的系统策略只产生 OWNER_PENDING、Owner 使用现有显式命令，`SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3` 的 REVIEW operations 与既有 `ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN` receipt/Event / `reviewOutcome` 契约，以及 `docs/specs/WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1.md#CTR-AA-005` 的可操作项与现有共享 guard。现有 `write.rs::owner_action_on_tx` 承载普通 HTTP 与 `owner_obligation/effects.rs` 的实际 managed effect；`execution_escalation.rs` 只建 OWNER_PENDING。接受前须由这些 owning authorities 逐项裁定显式 opt-in 是否可在现有决定内增加前置条件；任何被改变的既有合同必须有整体后继、保留稳定 ID 与未入 cohort 语义，并与本 NEW 合同配对接受。未取得时，源端 guard 的实施/激活均未获授权，不能以先做 UI 过滤代替；原动作可见性/源码或 managed 收件线未对齐也不能宣告源头修复。对真实不可达的 managed 后继保留缺口。此稿未被接受，尚无配对运行验收。
+2026-12-05 Owner（`mayf3`）正式接受本 Spec（`status: accepted`，`implementation_authority: contracts`，`production_apply_authority: none`），并就相交契约与跨仓信任边界作出配对裁定：
+
+1. **认证与确认凭据**：`personal`（`mayf3/personal-agent`）接入 `auth-service` OAuth 2.0 PKCE 人类身份认证，换取受限 `token_use=workflow_decision_human`（`principal_type=human`）令牌访问 `/internal/v1/assistance-cases/decision-questions*` 与 `/answers*`；每次 `POST <Q>/answers` 须携带 `auth-service` 以同一受信任 JWKS 签发的短时 `token_use=decision_confirmation` 签名凭据（绑定 `Q, sourceRevision, humanPrincipalId, answerDigest, requestId, sourceMessageId, channel`）。既有 Agent/Owner 路由保持严格 `principal_type=agent` 不变。
+2. **Opt-in 灰度与 T7 组合围栏（§13 配对裁定）**：对显式加入 `workflow_decision_cohorts` 的新域/新案启用 CTR-ADH-007 六分类升级围栏；未入 cohort 的旧域保持 `SVC_WORKFLOW_EXECUTION_CONTROL_V3`、`SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3` 与 `WORKFLOW_INSTANCE_AUTHORIZED_ACTIONS_V1` 原语义不变。在受管 cohort 内，由 `formal/handoff/T7ClassificationComposition.lean` 形式化证明的组合围栏生效：`rounds >= kMax` 与 oracle 不可用均不再放行无证 `HUMAN_REQUIRED`，保持 `OWNER_PENDING` 托管；经核验的 `PERSONAL_DECISION` 立即生成个人助理工作台决定卡，无需等待满轮重试。
+3. **首批卡片触达面**：Personal Web 工作台（Workbench「现在」决定卡）；飞书卡片与移动端 App 后续复用同一 `Q` 与 `answers` 串行收件面。
+4. **形式化验证基线**：`svc-workflow` `formal/handoff/{DirectedHandoff,DecisionEligibility,TechnicalCustody,QuestionRevision,DecisionAuthority,T7ClassificationComposition}.lean`（75 条定理，0 `sorryAx`）与 `personal` `formal/TaskCommitment/{WorkflowDecisionOutbox,WorkflowDecisionProjection}.lean`（24 条定理，0 `sorryAx`）作为实施与验收不变量基准。
+
+独立审查与首次生产投产仍须另行签发 `production_apply_authority` 与生产 Grant/Schema 变更授权；所有非本人类零发卡、同问唯一、五阶段诚实投影及 24h 原期限不重置均须经隔离联调验收（`ACC-ADH-001..007`）。
