@@ -18,6 +18,7 @@ pub struct ExecutionControlConfig {
     /// return_policy_exhausted). Env WORKFLOW_POLICY_MAX_RETURNS_PER_EDGE,
     /// default 3, minimum 1.
     pub max_returns_per_edge: u32,
+    pub max_assistance_per_node: u32,
 }
 
 impl ExecutionControlConfig {
@@ -31,8 +32,22 @@ impl ExecutionControlConfig {
         if max_returns_per_edge < 1 {
             return Err("WORKFLOW_POLICY_MAX_RETURNS_PER_EDGE must be >= 1".to_string());
         }
+        // CTR-T12b (GOAL-WPBC-PHASE2 2026-12-05): cumulative AI-internal
+        // request_assistance cap per (instance, node). Bounds the assistance
+        // measure mu_a so AI-to-AI help loops cannot run unbounded around the
+        // T7 escalation oracle.
+        let max_assistance_per_node = std::env::var("WORKFLOW_POLICY_MAX_ASSISTANCE_PER_NODE")
+            .unwrap_or_else(|_| "5".to_string())
+            .parse::<u32>()
+            .map_err(|_| {
+                "WORKFLOW_POLICY_MAX_ASSISTANCE_PER_NODE must be a positive integer".to_string()
+            })?;
+        if max_assistance_per_node < 1 {
+            return Err("WORKFLOW_POLICY_MAX_ASSISTANCE_PER_NODE must be >= 1".to_string());
+        }
         Ok(Self {
             max_returns_per_edge,
+            max_assistance_per_node,
         })
     }
 }

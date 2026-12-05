@@ -51,6 +51,7 @@ fn build_app(pool: sqlx::PgPool, jwks_url: &str, canary: AuthV1CanaryConfig) -> 
         admission: svc_workflow::auth::admission::AdmissionConfig::disabled(),
         execution_control: svc_workflow::http::ExecutionControlConfig {
             max_returns_per_edge: 3,
+            max_assistance_per_node: 5,
         },
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         request_body_max_bytes: 2_097_152,

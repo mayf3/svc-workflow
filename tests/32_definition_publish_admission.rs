@@ -252,6 +252,7 @@ fn http_config(jwks_url: &str, admission: AdmissionConfig) -> HttpConfig {
         admission,
         execution_control: svc_workflow::http::ExecutionControlConfig {
             max_returns_per_edge: 3,
+            max_assistance_per_node: 5,
         },
     }
 }

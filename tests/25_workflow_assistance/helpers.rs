@@ -250,7 +250,7 @@ pub(crate) fn request_command(f: &Fixture, key: String) -> RequestAssistanceComm
 }
 
 pub(crate) async fn request_case(pool: &PgPool, f: &Fixture) -> AssistanceCommandResult {
-    request_assistance(pool, request_command(f, Uuid::new_v4().to_string()))
+    request_assistance(pool, request_command(f, Uuid::new_v4().to_string()), 5)
         .await
         .unwrap()
 }
