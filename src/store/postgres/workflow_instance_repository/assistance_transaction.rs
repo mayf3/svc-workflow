@@ -200,6 +200,12 @@ fn replay_error(status: i32, body: &serde_json::Value) -> AssistanceError {
                 .unwrap_or("invalid payload")
                 .to_string(),
         ),
+        "decision_routing_guard_failed" => AssistanceError::DecisionRoutingGuardFailed(
+            body.get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("decision routing guard failed")
+                .to_string(),
+        ),
         "size_limit_exceeded" => AssistanceError::SizeLimitExceeded,
         _ => AssistanceError::InternalConsistency(format!(
             "unknown replayed assistance failure: status={status}, code={code}"
@@ -358,7 +364,7 @@ async fn increment_instance_and_event(
     new_status: &str,
     payload_digest: &str,
     governance_review: Option<&serde_json::Value>,
-) -> Result<i32, AssistanceError> {
+) -> Result<(i32, Uuid), AssistanceError> {
     let old_version = instance.workflow_state_version;
     let new_version = old_version + 1;
     let affected = sqlx::query(
@@ -393,6 +399,7 @@ async fn increment_instance_and_event(
     }
     let event_digest =
         digest::compute_json_digest(&event_data).map_err(AssistanceError::InternalConsistency)?;
+    let event_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO workflow_events
          (event_id, workflow_instance_id, event_sequence, event_schema_version,
@@ -403,7 +410,7 @@ async fn increment_instance_and_event(
           old_workflow_state_version, new_workflow_state_version)
          VALUES ($1,$2,$3,$4,$5,$6,NULL::transition_effect,$7,$7,$8,NULL,$9,$10,$11,$12,$12,$13,$3)",
     )
-    .bind(Uuid::new_v4())
+    .bind(event_id)
     .bind(instance.workflow_instance_id)
     .bind(new_version)
     .bind(EVENT_SCHEMA_VERSION)
@@ -419,7 +426,7 @@ async fn increment_instance_and_event(
     .execute(&mut **tx)
     .await
     .map_err(storage)?;
-    Ok(new_version)
+    Ok((new_version, event_id))
 }
 
 async fn deterministic_failure(
@@ -496,4 +503,4 @@ pub(crate) use write::{
     adopt_stock_owner_intake, escalate_assistance, request_assistance, resolve_assistance,
 };
 
-pub(crate) use write::{owner_action_on_tx, OwnerAction};
+pub(crate) use write::{owner_action_on_tx, owner_action_on_tx_with_event, OwnerAction};

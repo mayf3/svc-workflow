@@ -2,6 +2,7 @@
 
 pub mod admin_recovery_repository;
 pub mod admission_gate;
+pub mod decision_handoff;
 pub mod definition_repository;
 pub mod domain_role_repository;
 pub mod identity_successor;

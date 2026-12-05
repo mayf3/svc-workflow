@@ -3,6 +3,7 @@ pub(crate) mod assistance;
 pub(crate) mod cancel;
 pub(crate) mod coordinator_domains;
 pub(crate) mod current_task_input;
+pub(crate) mod decision_handoff;
 pub(crate) mod definitions;
 pub(crate) mod dispatch_intents;
 pub(crate) mod domain_members;

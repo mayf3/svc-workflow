@@ -273,6 +273,7 @@ impl ApiError {
                 }));
             }
             AssistanceError::InvalidPayload(detail)
+            | AssistanceError::DecisionRoutingGuardFailed(detail)
             | AssistanceError::InvalidPagination(detail) => {
                 mapped = mapped.with_details(serde_json::json!({"detail": detail}));
             }

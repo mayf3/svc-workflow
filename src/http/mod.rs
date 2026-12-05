@@ -27,7 +27,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 34;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 35;
 
 pub fn router(state: AppState, config: &HttpConfig) -> Router {
     let request_id = HeaderName::from_static("x-request-id");
@@ -111,6 +111,64 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/internal/v1/assistance-cases/requested-by-me",
             get(handlers::assistance::requested_by_me),
+        )
+        .route(
+            "/internal/v1/assistance-cases/decision-questions",
+            get(handlers::decision_handoff::list_decision_questions),
+        )
+        .route(
+            "/internal/v1/domains/{domainId}/decision-cohort",
+            put(handlers::decision_handoff::set_domain_cohort).layer(
+                middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+            ),
+        )
+        .route(
+            "/internal/v1/domains/{domainId}/decision-designations",
+            put(handlers::decision_handoff::set_human_designation).layer(
+                middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-routing",
+            get(handlers::decision_handoff::get_decision_routing).put(
+                handlers::decision_handoff::put_decision_routing.layer(
+                    middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+                ),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-routing/{decisionRevision}/custody/{requestId}",
+            put(handlers::decision_handoff::put_custody).layer(
+                middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-questions/{questionId}",
+            get(handlers::decision_handoff::get_decision_question).put(
+                handlers::decision_handoff::supersede_decision_question.layer(
+                    middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+                ),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-questions/{questionId}/answers",
+            post(handlers::decision_handoff::submit_decision_answer).layer(
+                middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-questions/{questionId}/answers/{requestId}",
+            get(handlers::decision_handoff::readback_decision_answer),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-questions/{questionId}/answers/{requestId}/resolve",
+            post(handlers::decision_handoff::resolve_with_decision_answer).layer(
+                middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
+            ),
+        )
+        .route(
+            "/internal/v1/assistance-cases/{assistanceCaseId}/decision-questions/{questionId}/answers/{requestId}/resolution",
+            get(handlers::decision_handoff::get_decision_resolution),
         )
         .route(
             "/internal/v1/assistance-cases/{assistanceCaseId}",

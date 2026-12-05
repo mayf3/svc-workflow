@@ -94,3 +94,48 @@ impl FromRequestParts<AppState> for AuthenticatedPrincipal {
         Ok(principal)
     }
 }
+
+/// CTR-ADH-002/003: Authenticated canonical human caller for `/decision-questions*`
+/// and `/answers*` routes only (`token_use=workflow_decision_human`, `principal_type=human`).
+#[derive(Debug, Clone)]
+pub struct AuthenticatedDecisionHuman(pub AuthenticatedPrincipal);
+
+impl FromRequestParts<AppState> for AuthenticatedDecisionHuman {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let value = parts
+            .headers
+            .get(AUTHORIZATION)
+            .ok_or_else(|| ApiError::unauthorized("unauthenticated", "bearer token is required"))?;
+        let value = value.to_str().map_err(|_| {
+            ApiError::unauthorized("unauthenticated", "authorization header is invalid")
+        })?;
+        let token = value.strip_prefix("Bearer ").ok_or_else(|| {
+            ApiError::unauthorized("unauthenticated", "authorization scheme must be Bearer")
+        })?;
+        if token.is_empty() {
+            return Err(ApiError::unauthorized(
+                "unauthenticated",
+                "bearer token is required",
+            ));
+        }
+        let principal = state.auth_verifier.verify_decision_human(token).await?;
+        let request_id = parts
+            .headers
+            .get("x-request-id")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("-")
+            .to_string();
+        let endpoint = parts
+            .uri
+            .path_and_query()
+            .map(|pq| format!("{} {}", parts.method.as_str(), pq.path()))
+            .unwrap_or_else(|| parts.method.to_string());
+        principal.auth_context.log_audit(&endpoint, &request_id);
+        Ok(Self(principal))
+    }
+}

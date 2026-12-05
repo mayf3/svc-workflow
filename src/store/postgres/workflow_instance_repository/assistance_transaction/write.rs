@@ -97,7 +97,7 @@ pub(crate) async fn request_assistance(
             storage(error)
         }
     })?;
-    let new_version = increment_instance_and_event(
+    let (new_version, _) = increment_instance_and_event(
         &mut tx,
         &instance,
         command_id,
@@ -230,6 +230,20 @@ pub(crate) async fn owner_action_on_tx(
     action: OwnerAction,
     command_id: Uuid,
 ) -> Result<AssistanceCommandResult, AssistanceError> {
+    let (result, _) =
+        owner_action_on_tx_with_event(tx, actor, case_id, expected_version, action, command_id)
+            .await?;
+    Ok(result)
+}
+
+pub(crate) async fn owner_action_on_tx_with_event(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    case_id: Uuid,
+    expected_version: i32,
+    action: OwnerAction,
+    command_id: Uuid,
+) -> Result<(AssistanceCommandResult, Uuid), AssistanceError> {
     let (_command_type, event_type, payload_ref, target_status) = match &action {
         OwnerAction::Escalate(payload) => (
             COMMAND_TYPE_ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN,
@@ -311,6 +325,19 @@ pub(crate) async fn owner_action_on_tx(
     }
 
     super::super::owner_obligation::intents::require_effect(tx, case_id, command_id).await?;
+    // CTR-ADH-007: For opt-in cohort domains, enforce pre-escalation PERSONAL_DECISION
+    // classification + active human designation atomically inside the escalation tx.
+    let approved_decision_draft = if let OwnerAction::Escalate(ref esc_payload) = action {
+        crate::store::postgres::decision_handoff::verify_escalation_guard_on_tx(
+            tx,
+            instance.domain_id,
+            case_id,
+            esc_payload,
+        )
+        .await?
+    } else {
+        None
+    };
     let governance_review = if matches!(action, OwnerAction::Resolve(_)) {
         match super::governance_child::validate_resolve(tx, case_id, &payload).await {
             Ok(review) => review,
@@ -328,46 +355,55 @@ pub(crate) async fn owner_action_on_tx(
         None
     };
 
-    let affected = match action {
-        OwnerAction::Escalate(_) => sqlx::query(
-            "UPDATE workflow_assistance_cases
-             SET status='HUMAN_REQUIRED', escalated_by_principal_id=$2,
-                 escalation_payload=$3, escalation_payload_digest=$4,
-                 escalation_command_id=$5, escalated_at=now(), updated_at=now()
-             WHERE assistance_case_id=$1 AND status='OWNER_PENDING'",
-        )
-        .bind(case_id)
-        .bind(actor)
-        .bind(&payload)
-        .bind(&payload_digest)
-        .bind(command_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?
-        .rows_affected(),
-        OwnerAction::Resolve(_) => sqlx::query(
-            "UPDATE workflow_assistance_cases
-             SET status='RESOLVED', resolved_by_principal_id=$2,
-                 resolution_payload=$3, resolution_payload_digest=$4,
-                 resolution_command_id=$5, resolved_at=now(), updated_at=now()
-             WHERE assistance_case_id=$1 AND status IN ('OWNER_PENDING','HUMAN_REQUIRED')",
-        )
-        .bind(case_id)
-        .bind(actor)
-        .bind(&payload)
-        .bind(&payload_digest)
-        .bind(command_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?
-        .rows_affected(),
+    let (affected, escalated_at_opt) = match action {
+        OwnerAction::Escalate(_) => {
+            let row: Option<DateTime<Utc>> = sqlx::query_scalar(
+                "UPDATE workflow_assistance_cases
+                 SET status='HUMAN_REQUIRED', escalated_by_principal_id=$2,
+                     escalation_payload=$3, escalation_payload_digest=$4,
+                     escalation_command_id=$5, escalated_at=now(), updated_at=now()
+                 WHERE assistance_case_id=$1 AND status='OWNER_PENDING'
+                 RETURNING escalated_at",
+            )
+            .bind(case_id)
+            .bind(actor)
+            .bind(&payload)
+            .bind(&payload_digest)
+            .bind(command_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(storage)?;
+            match row {
+                Some(ts) => (1u64, Some(ts)),
+                None => (0u64, None),
+            }
+        }
+        OwnerAction::Resolve(_) => {
+            let n = sqlx::query(
+                "UPDATE workflow_assistance_cases
+                 SET status='RESOLVED', resolved_by_principal_id=$2,
+                     resolution_payload=$3, resolution_payload_digest=$4,
+                     resolution_command_id=$5, resolved_at=now(), updated_at=now()
+                 WHERE assistance_case_id=$1 AND status IN ('OWNER_PENDING','HUMAN_REQUIRED')",
+            )
+            .bind(case_id)
+            .bind(actor)
+            .bind(&payload)
+            .bind(&payload_digest)
+            .bind(command_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(storage)?
+            .rows_affected();
+            (n, None)
+        }
     };
     if affected != 1 {
         return Err(AssistanceError::InternalConsistency(
             "assistance update affected unexpected row count".to_string(),
         ));
     }
-    let new_version = increment_instance_and_event(
+    let (new_version, event_id) = increment_instance_and_event(
         tx,
         &instance,
         command_id,
@@ -380,6 +416,19 @@ pub(crate) async fn owner_action_on_tx(
         governance_review.as_ref(),
     )
     .await?;
+    if let (Some(draft), Some(escalated_at)) = (&approved_decision_draft, escalated_at_opt) {
+        crate::store::postgres::decision_handoff::create_question_on_tx(
+            tx,
+            instance.domain_id,
+            case.workflow_instance_id,
+            case.node_visit_id,
+            case_id,
+            event_id,
+            escalated_at,
+            draft,
+        )
+        .await?;
+    }
     // CTR-SWEC-008: escalate/resolve projected to the canonical forum thread.
     let lifecycle_event_type = match action {
         OwnerAction::Escalate(_) => "assistance_escalated",
@@ -410,7 +459,7 @@ pub(crate) async fn owner_action_on_tx(
         created_at: case.created_at,
         replayed: false,
     };
-    Ok(result)
+    Ok((result, event_id))
 }
 
 pub(crate) async fn escalate_assistance(
