@@ -106,6 +106,7 @@ pub enum AssistanceError {
     DomainOwnerMissing,
     NotDomainOwner,
     AssistanceAlreadyOpen,
+    AssistanceLimitExceeded { limit: u32 },
     AssistanceCaseNotFoundOrNotVisible,
     AssistanceStatusConflict,
     GlobalCoordinatorRequired,
@@ -133,6 +134,7 @@ impl AssistanceError {
             | Self::WorkflowStateVersionConflict { .. }
             | Self::DomainOwnerMissing
             | Self::AssistanceAlreadyOpen
+            | Self::AssistanceLimitExceeded { .. }
             | Self::AssistanceStatusConflict
             | Self::IdempotencyConflict => 409,
             Self::AssistanceCaseNotFoundOrNotVisible => 404,
@@ -159,6 +161,7 @@ impl AssistanceError {
             Self::DomainOwnerMissing => "domain_owner_missing",
             Self::NotDomainOwner => "not_domain_owner",
             Self::AssistanceAlreadyOpen => "assistance_already_open",
+            Self::AssistanceLimitExceeded { .. } => "assistance_limit_exceeded",
             Self::AssistanceCaseNotFoundOrNotVisible => "assistance_case_not_found_or_not_visible",
             Self::AssistanceStatusConflict => "assistance_status_conflict",
             Self::GlobalCoordinatorRequired => "global_coordinator_required",
