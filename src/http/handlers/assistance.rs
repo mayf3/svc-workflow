@@ -202,12 +202,16 @@ pub(crate) async fn escalate(
         }
         payload.escalation.supporting_payload = Some(object);
     }
-    // ── WPBC-T7：Lean 4 oracle 双端硬锁的服务端权威兜底。 ──
-    // 绕过 broker 直调本端点的无证升级，在写 workflow_assistance_cases /
-    // 发 OWNER_ASSISTANCE_WAKE 之前，经原生二进制（T7_ORACLE_BIN）
-    // `check-escalate` 裁决：exit=2 → 确定性 422（t3_escalation_locked，
-    // 零写入零唤醒）；exit=0 放行；oracle 异常 → 结构化告警 + fail-safe
-    // 放行（绝不吞掉真实外发节点的安全门，由审计日志留痕）。
+    // ── WPBC-T7 ↔ CTR-ADH-007 组合围栏（T7ClassificationComposition.lean）──
+    // 受管 opt-in cohort 内由 `owner_action_on_tx` 执行更强的六分类原子围栏
+    // （rounds>=kMax 或 oracle 不可用均绝不放行无证 HUMAN_REQUIRED，而经核验
+    // 的 PERSONAL_DECISION 立即出卡、不受 rounds<kMax 误杀）；非 cohort 域保持
+    // 既有 WPBC-T7 行为不变。
+    let in_decision_cohort =
+        crate::store::postgres::decision_handoff::is_case_in_enabled_cohort(&state.pool, case_id)
+            .await
+            .unwrap_or(false);
+    if !in_decision_cohort {
     if let Some(cfg) = crate::t7_oracle::T7OracleConfig::from_env() {
         match crate::t7_oracle::node_context_for_case(&state.pool, case_id).await {
             Ok(Some((node_key, rounds))) => {
@@ -238,6 +242,7 @@ pub(crate) async fn escalate(
                 tracing::warn!(case = %case_id, error = %e, "T7 oracle node-context query failed — fail-safe pass-through (audited)");
             }
         }
+    }
     }
     let result = escalate_assistance_to_human(
         &state.pool,

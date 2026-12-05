@@ -25,7 +25,10 @@ use crate::http::error::ApiError;
 use super::auth_context::AuthContext;
 use super::auth_mode::JwksConfig;
 use super::canary::AuthV1CanaryConfig;
-use super::claims::{self, V1DirectMachineClaims, V1OboMachineClaims};
+use super::claims::{
+    self, V1DecisionConfirmationClaims, V1DecisionHumanClaims, V1DirectMachineClaims,
+    V1OboMachineClaims,
+};
 use super::AuthenticatedPrincipal;
 
 /// Maximum response body size for JWKS fetch (1 MB).
@@ -441,6 +444,164 @@ impl JwksVerifier {
             scopes,
             auth_context,
         ))
+    }
+
+    /// Decode and verify RS256 signature, issuer, audience, and single-string `aud`
+    /// using the cached JWKS keyring. Shared by decision-human and confirmation verifiers.
+    async fn verify_rs256_value(&self, token: &str) -> Result<serde_json::Value, ApiError> {
+        if !self.config.enabled {
+            return Err(ApiError::unauthorized(
+                "auth_v1_disabled",
+                "Auth V1 authentication is not enabled",
+            ));
+        }
+        let header = decode_header(token)
+            .map_err(|_| ApiError::unauthorized("malformed_token", "malformed JWT header"))?;
+        if header.alg != Algorithm::RS256 {
+            return Err(ApiError::unauthorized(
+                "algorithm_not_allowed",
+                "only RS256 algorithm is accepted",
+            ));
+        }
+        let kid = header.kid.as_deref().ok_or_else(|| {
+            ApiError::unauthorized("malformed_token", "JWT must include a kid header")
+        })?;
+        let key = self.lookup_key(kid).await?;
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.algorithms = vec![Algorithm::RS256];
+        validation.set_issuer(&[&self.issuer]);
+        validation.set_audience(&[&self.audience]);
+        for claim in ["exp", "iat", "nbf", "sub"] {
+            validation.required_spec_claims.insert(claim.to_string());
+        }
+        validation.validate_exp = true;
+        validation.validate_nbf = true;
+        validation.leeway = self.clock_skew_seconds;
+
+        let data = decode::<serde_json::Value>(token, &key, &validation).map_err(|error| {
+            match error.kind() {
+                ErrorKind::ExpiredSignature => {
+                    ApiError::unauthorized("token_expired", "token has expired")
+                }
+                ErrorKind::InvalidAlgorithm => {
+                    ApiError::unauthorized("algorithm_not_allowed", "invalid JWT algorithm")
+                }
+                ErrorKind::InvalidIssuer => {
+                    ApiError::unauthorized("wrong_issuer", "token issuer mismatch")
+                }
+                ErrorKind::InvalidAudience => {
+                    ApiError::unauthorized("wrong_audience", "token audience mismatch")
+                }
+                _ => ApiError::unauthorized("malformed_token", "invalid JWT token"),
+            }
+        })?;
+        if data.claims.get("aud").and_then(|v| v.as_str()).is_none() {
+            return Err(ApiError::unauthorized(
+                "wrong_audience",
+                "audience must be a single string",
+            ));
+        }
+        Ok(data.claims)
+    }
+
+    /// CTR-ADH-002/003: Verify a scoped `workflow_decision_human` JWT (`principal_type=human`).
+    /// Strictly rejects agent/service/owner/coordinator tokens.
+    pub async fn verify_decision_human(&self, token: &str) -> Result<AuthenticatedPrincipal, ApiError> {
+        let claims_value = self.verify_rs256_value(token).await?;
+        let token_use = claims_value
+            .get("token_use")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ApiError::unauthorized("malformed_token", "token_use is required"))?;
+        if token_use != "workflow_decision_human" {
+            return Err(ApiError::unauthorized(
+                "invalid_token_use",
+                "decision endpoint requires token_use=workflow_decision_human",
+            ));
+        }
+        let claims: V1DecisionHumanClaims = serde_json::from_value(claims_value).map_err(|_| {
+            ApiError::unauthorized("malformed_token", "invalid decision human token claims")
+        })?;
+        if claims.principal_type != "human" {
+            return Err(ApiError::unauthorized(
+                "invalid_principal_type",
+                "principal_type must be human",
+            ));
+        }
+        if claims.token_type != "access" || claims.version != "v1" || claims.jti.len() < 16 {
+            return Err(ApiError::unauthorized(
+                "malformed_token",
+                "invalid decision human token profile",
+            ));
+        }
+        let sub_uuid = Uuid::parse_str(&claims.sub)
+            .map_err(|_| ApiError::unauthorized("malformed_token", "sub must be a valid UUID"))?;
+        let delegating = match &claims.act {
+            Some(act) => Some(PrincipalId::from_uuid(Uuid::parse_str(&act.sub).map_err(
+                |_| ApiError::unauthorized("malformed_token", "act.sub must be a valid UUID"),
+            )?)),
+            None => None,
+        };
+        claims::validate_v1_scope(&claims.scope)?;
+        claims::validate_v1_time_claims(
+            claims.iat,
+            claims.nbf,
+            claims.exp,
+            self.clock_skew_seconds,
+        )?;
+        let scopes: HashSet<String> = claims.scope.split(' ').map(str::to_owned).collect();
+        let auth_context = AuthContext {
+            subject: PrincipalId::from_uuid(sub_uuid),
+            principal_type: "human".to_string(),
+            token_use: "workflow_decision_human".to_string(),
+            delegating_principal_id: delegating,
+            authorized_party: Some(claims.client_id.clone()),
+            client_id: Some(claims.client_id),
+            token_id: Some(claims.jti),
+            audience: self.audience.clone(),
+            scope: claims.scope,
+        };
+        Ok(AuthenticatedPrincipal::new_with_context(
+            PrincipalId::from_uuid(sub_uuid),
+            scopes,
+            auth_context,
+        ))
+    }
+
+    /// CTR-ADH-003: Verify an `auth-service`-signed Decision Confirmation Proof JWS.
+    pub async fn verify_decision_confirmation(
+        &self,
+        proof_or_ref: &str,
+    ) -> Result<V1DecisionConfirmationClaims, ApiError> {
+        let token = proof_or_ref
+            .strip_prefix("v1.jws.")
+            .unwrap_or(proof_or_ref);
+        let claims_value = self.verify_rs256_value(token).await?;
+        let claims: V1DecisionConfirmationClaims =
+            serde_json::from_value(claims_value).map_err(|_| {
+                ApiError::unauthorized(
+                    "invalid_verifier_proof",
+                    "malformed decision confirmation proof",
+                )
+            })?;
+        if claims.token_use != "decision_confirmation"
+            || claims.token_type != "decision_confirmation"
+            || claims.principal_type != "human"
+            || claims.version != "v1"
+            || claims.jti.len() < 16
+            || claims.source_revision < 1
+        {
+            return Err(ApiError::unauthorized(
+                "invalid_verifier_proof",
+                "decision confirmation proof profile invalid",
+            ));
+        }
+        claims::validate_v1_time_claims(
+            claims.iat,
+            claims.nbf,
+            claims.exp,
+            self.clock_skew_seconds,
+        )?;
+        Ok(claims)
     }
 
     // ---- JWKS cache ----

@@ -50,7 +50,7 @@ pub struct V1DirectMachineClaims {
 ///
 /// `sub` is required.  Nested `act` (chained delegation) is implicitly
 /// rejected by `deny_unknown_fields`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OboActClaim {
     /// The proxy service principal (e.g. ADC) that initiated the delegation.
@@ -85,6 +85,64 @@ pub struct V1OboMachineClaims {
     pub nbf: usize,
     pub exp: usize,
     pub act: OboActClaim,
+}
+
+// ---------------------------------------------------------------------------
+// CTR-ADH-002/003: Scoped Human Decision Token & Signed Confirmation Proof
+// ---------------------------------------------------------------------------
+
+/// Narrow claims for `token_use=workflow_decision_human` (`principal_type=human`).
+/// Structurally disjoint from agent `access`/`workflow_obo` tokens so it can
+/// ONLY authenticate `/decision-questions*` and `/answers*` human endpoints.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct V1DecisionHumanClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: String,
+    pub principal_type: String,
+    pub client_id: String,
+    pub token_use: String,
+    #[serde(rename = "type")]
+    pub token_type: String,
+    pub version: String,
+    pub scope: String,
+    pub act: Option<OboActClaim>,
+    pub jti: String,
+    pub iat: usize,
+    pub nbf: usize,
+    pub exp: usize,
+}
+
+/// Signed confirmation proof minted by `auth-service` (`POST /oauth/decision-confirmations`),
+/// cryptographically binding `(Q, sourceRevision, humanPrincipalId, answerDigest, requestId,
+/// sourceMessageId, channel)`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct V1DecisionConfirmationClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: String,
+    pub principal_type: String,
+    pub token_use: String,
+    #[serde(rename = "type")]
+    pub token_type: String,
+    pub version: String,
+    pub jti: String,
+    pub domain_id: String,
+    pub workflow_instance_id: String,
+    pub node_visit_id: String,
+    pub assistance_case_id: String,
+    pub question_id: String,
+    pub source_revision: i32,
+    pub request_id: String,
+    pub answer_digest: String,
+    pub source_message_id: String,
+    pub channel: String,
+    pub act: Option<OboActClaim>,
+    pub iat: usize,
+    pub nbf: usize,
+    pub exp: usize,
 }
 
 // ---------------------------------------------------------------------------

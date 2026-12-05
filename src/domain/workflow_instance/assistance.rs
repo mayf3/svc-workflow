@@ -123,6 +123,7 @@ pub enum AssistanceError {
     GovernedOperationRequired,
     GlobalCoordinatorRequired,
     InvalidPayload(String),
+    DecisionRoutingGuardFailed(String),
     SizeLimitExceeded,
     InvalidPagination(String),
     IdempotencyConflict,
@@ -152,7 +153,9 @@ impl AssistanceError {
             | Self::GovernedOperationRequired
             | Self::IdempotencyConflict => 409,
             Self::AssistanceCaseNotFoundOrNotVisible => 404,
-            Self::InvalidPayload(_) | Self::InvalidPagination(_) => 422,
+            Self::InvalidPayload(_)
+            | Self::InvalidPagination(_)
+            | Self::DecisionRoutingGuardFailed(_) => 422,
             Self::SizeLimitExceeded => 413,
             Self::CommandStillProcessing => 425,
             Self::InternalConsistency(_) => 500,
@@ -182,6 +185,7 @@ impl AssistanceError {
             Self::GovernedOperationRequired => "governed_operation_required",
             Self::GlobalCoordinatorRequired => "global_coordinator_required",
             Self::InvalidPayload(_) => "invalid_assistance_payload",
+            Self::DecisionRoutingGuardFailed(_) => "decision_routing_guard_failed",
             Self::SizeLimitExceeded => "size_limit_exceeded",
             Self::InvalidPagination(_) => "invalid_pagination",
             Self::IdempotencyConflict => "idempotency_conflict",
@@ -200,6 +204,7 @@ impl std::fmt::Display for AssistanceError {
                 write!(f, ": expected={expected}, actual={actual}")
             }
             Self::InvalidPayload(detail)
+            | Self::DecisionRoutingGuardFailed(detail)
             | Self::InvalidPagination(detail)
             | Self::InternalConsistency(detail)
             | Self::StorageError(detail) => write!(f, ": {detail}"),
