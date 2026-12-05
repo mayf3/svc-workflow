@@ -33,6 +33,8 @@ jobs:
         run: python3 formal/task_lifecycle/verify.py
       - name: Verify unified reliability models (Outbox retry + WPB-B3 fairness)
         run: python3 formal/reliability/verify_unified.py --lean lean
+      - name: Verify cross-repo handoff & T7/personal bridge models
+        run: python3 formal/handoff/verify_bridge.py --lean lean
       - name: Preserve verification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
