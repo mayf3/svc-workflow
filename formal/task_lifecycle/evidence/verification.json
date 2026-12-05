@@ -1,0 +1,172 @@
+{
+  "result": "PASS_MODEL",
+  "lean_version": "4.19.0",
+  "public_theorems": {
+    "FiveState": 25,
+    "Census": 14,
+    "FloorChecks": 6
+  },
+  "compiled_declarations_audited": 729,
+  "named_axioms": {
+    "Proposed.FiveState.all_traces_preserve_register": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.answered_deferral_returns_to_work_and_original_acceptance_completes": [
+      "propext"
+    ],
+    "Proposed.FiveState.answered_newer_question_blocks_late_old_question_and_cancel": [
+      "propext"
+    ],
+    "Proposed.FiveState.archive_keeps_business_attribution": [
+      "propext"
+    ],
+    "Proposed.FiveState.archive_must_preserve_business_status": [
+      "propext"
+    ],
+    "Proposed.FiveState.authorized_over_continuous_source_window": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.cancel_has_later_issuance_exact_scope_and_signer": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.cancelled_requires_prior_escalation_and_authorized_consent": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.canonical_report_is_faithful": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.census_after_traces": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.completed_requires_trusted_original_acceptance": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.conflicting_evidence_cannot_finish": [
+      "propext"
+    ],
+    "Proposed.FiveState.conflicting_receipt_ref_rejected": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.consumed_fact_replay_is_noop": [
+      "propext"
+    ],
+    "Proposed.FiveState.counts_for_sixty": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.deferral_requires_trusted_personal_approval": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.direct_presigned_same_tick_revoked_and_wrong_context_cancel_refused": [
+      "propext"
+    ],
+    "Proposed.FiveState.due_tick_restores_and_marks_recheck": [
+      "propext"
+    ],
+    "Proposed.FiveState.early_tick_preserves_deferral": [
+      "propext"
+    ],
+    "Proposed.FiveState.faithful_has_unique_ids": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.faithful_includes_original": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.five_counts_sum": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.lawful_cancellation_and_archive_are_reachable": [
+      "propext"
+    ],
+    "Proposed.FiveState.lawful_deferral_unanswered_returns_to_person": [
+      "propext"
+    ],
+    "Proposed.FiveState.no_authorized_cancel_unreachable": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.original_acceptance_is_required": [
+      "propext"
+    ],
+    "Proposed.FiveState.original_ids_survive_all_histories": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.personal_defer_keeps_other_designated_recipient": [
+      "propext"
+    ],
+    "Proposed.FiveState.postpone_does_not_authorize_cancellation": [
+      "propext"
+    ],
+    "Proposed.FiveState.raw_archive_cancel_and_technical_events_preserve_state": [
+      "propext"
+    ],
+    "Proposed.FiveState.reachable_archive_requires_terminal_source_observation": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.report_cannot_invent_status": [],
+    "Proposed.FiveState.report_cannot_omit_original": [
+      "propext"
+    ],
+    "Proposed.FiveState.rows_match_original_statuses": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.same_id_substitution_breaks_register": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.same_number_replacement_cannot_reuse_original_facts": [
+      "propext"
+    ],
+    "Proposed.FiveState.silence_cannot_cancel": [
+      "propext"
+    ],
+    "Proposed.FiveState.sixty_verified_rows": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.source_backed_on_every_trace": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.task_identity_stable": [
+      "Quot.sound",
+      "propext"
+    ],
+    "Proposed.FiveState.terminal_phase_absorbs_every_trace": [
+      "propext"
+    ],
+    "Proposed.FiveState.terminal_phase_survives": [
+      "propext"
+    ],
+    "Proposed.FiveState.tick_never_changes_archive": [
+      "propext"
+    ],
+    "Proposed.FiveState.unique_kind": [],
+    "Proposed.FiveState.valid_cancel_is_reachable": [
+      "propext"
+    ]
+  },
+  "sha256": {
+    "FiveState.lean": "56553dcadfb33002f01c68450579564bbcd00dcc3ea1d25bbc2180a598572c63",
+    "Census.lean": "0170eb8cbedda13a416374e9e083c05db828848b2cbbcae83633dc061c5b30f0",
+    "FloorChecks.lean": "b84c30562c2edf3fdc82585712af03bc45fd90cbd8de9dfb4c6cc21d59a6b4f2",
+    "lean-toolchain": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea",
+    "verify.py": "5cc37923933175be38b5443c7e77e9ecc05bad8b8ad11e6ac8136db11b4ced91",
+    "../wake/verify.py": "a72306ff3c4da8bc6c34b85014549f7699d46ab38f92d7b1061c4bcd2aedbbb5"
+  }
+}

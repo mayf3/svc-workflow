@@ -68,3 +68,11 @@ python3 scripts/run_formal_regressions.py \
 ```
 
 数据库脚本自建并关闭一次性本地集群，不使用现有 `TEST_DATABASE_URL`。模型证明、Rust/SQL 验证与线上业务验收分别报告。
+
+## 原业务任务五态的候选模型
+
+每个原任务始终计入进行中、等人决定、已完成、本人批准暂缓、本人授权取消之一。模型要求取消前先逐案升级，到期提醒保留任务，完成须有原验收凭证。[需求、Lean 定理与现行服务差距](formal/task_lifecycle/README.md)
+
+```bash
+python3 formal/task_lifecycle/verify.py
+```
