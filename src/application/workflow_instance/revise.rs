@@ -105,6 +105,9 @@ pub async fn revise_workflow_context(
                     let actual = body["actual"].as_i64().unwrap_or(0) as i32;
                     ReviseWorkflowContextError::WorkflowStateVersionConflict { expected, actual }
                 }
+                (422, "legacy_command_not_supported_for_semantic_model") => {
+                    ReviseWorkflowContextError::LegacyCommandNotSupported
+                }
                 (422, "context_validation_failed") => {
                     ReviseWorkflowContextError::ContextValidationFailed(
                         body["error"].as_str().unwrap_or("unknown").to_string(),

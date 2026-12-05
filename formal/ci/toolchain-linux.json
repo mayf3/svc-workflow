@@ -1,0 +1,13 @@
+{
+  "toolchain": "leanprover/lean4:v4.19.0",
+  "platform": "linux-x86_64",
+  "url": "https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst",
+  "release_asset_id": 250981932,
+  "size_bytes": 343842845,
+  "sha256": "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe",
+  "digest_provenance": "Measured on 2026-12-01 from the official HTTPS release asset. GitHub returned no upstream digest for this historical asset; this is not a signed publisher attestation.",
+  "limits": [
+    "The checksum fixes the downloaded bytes; Lean's kernel, standard library, compiler and operating system remain trusted.",
+    "This workflow does not configure required checks, merge protection or production acceptance."
+  ]
+}

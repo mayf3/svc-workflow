@@ -1,0 +1,135 @@
+{
+  "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "tla_jar_sha256": "df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469",
+  "model_sha256": "a217cf5a3af63e04e016c2478461cdab627beb5f2d1bede31bf5677add06b286",
+  "lean": {
+    "DirectedHandoff": {
+      "sha256": "51227ed4ad681ca55cde26554b488aa5e00eb0a12b61f785b8f9b6156a0b74d6",
+      "theorems": 18,
+      "axioms": [
+        "propext"
+      ]
+    },
+    "DecisionEligibility": {
+      "sha256": "6093799d6938193176f6163bf764db6302aa71d0c7dfe15e16098e24b898dfe3",
+      "theorems": 14,
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    "TechnicalCustody": {
+      "sha256": "23f9fdb51ee106bd728752b7bec1c75a46252be57156870f9ed89cbda349eede",
+      "theorems": 16,
+      "axioms": [
+        "Quot.sound",
+        "propext"
+      ]
+    }
+  },
+  "tlc": {
+    "normal": {
+      "exit": 0,
+      "generated": 26226,
+      "distinct": 3896,
+      "config_sha256": "9a5f69170d21ee8904995ecb73cc0587ca04965e2fdc6b224b3dc82d6e85201e",
+      "trace": []
+    },
+    "Safety": {
+      "exit": 0,
+      "generated": 26226,
+      "distinct": 3896,
+      "config_sha256": "3bb6490de589f5fd6f4933a85d692e79322f3ac20406b0101601a33ec34baa4a",
+      "trace": []
+    },
+    "LostDuty": {
+      "exit": 13,
+      "generated": 31646,
+      "distinct": 4736,
+      "config_sha256": "4263fb709a1a2d0384e4383d3745fc4468eb7d559eb0dfaeaca25ee937fac47e",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Crash",
+        "Noise",
+        "ChangePermit",
+        "ChangePermit",
+        "Restart"
+      ]
+    },
+    "TechnicalGate": {
+      "exit": 13,
+      "generated": 31970,
+      "distinct": 4736,
+      "config_sha256": "572832e0c71243a35d11c8f89481d0779f60628f561f040b947200a514a15ef1",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Admit",
+        "Route",
+        "Show",
+        "AckOriginal",
+        "RejectOrExpire"
+      ]
+    },
+    "LostReceipt": {
+      "exit": 12,
+      "generated": 3591,
+      "distinct": 860,
+      "config_sha256": "328465ea5211a17d5762cb642a1630a7c31c31882159e711a564285044c116f8",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Admit",
+        "Crash",
+        "Restart",
+        "Redeliver",
+        "Admit"
+      ]
+    },
+    "WrongAnswer": {
+      "exit": 12,
+      "generated": 2875,
+      "distinct": 682,
+      "config_sha256": "f3a4c0a47b8632c7917bf403a4a22dcf33b1ba5e7cc120f1b1603b2051a776cc",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Admit",
+        "Route",
+        "Show",
+        "BadAnswer"
+      ]
+    },
+    "WrongIntent": {
+      "exit": 12,
+      "generated": 289,
+      "distinct": 147,
+      "config_sha256": "a28b9cdcfa51fe97b7f6919559f633fd2d402a03ea195420bea9c5be80b64467",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Noise",
+        "Admit"
+      ]
+    },
+    "Witness": {
+      "exit": 12,
+      "generated": 13875,
+      "distinct": 2656,
+      "config_sha256": "63e81cdacf54af47ed76f4a4ccb39852d6bc252a11c86515bd440cadab2271ae",
+      "trace": [
+        "Initial",
+        "AcceptA",
+        "Admit",
+        "AckOriginal",
+        "Route",
+        "Show",
+        "BadAnswer",
+        "Answer",
+        "Resolve",
+        "Resume"
+      ]
+    }
+  }
+}

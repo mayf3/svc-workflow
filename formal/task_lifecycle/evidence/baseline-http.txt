@@ -1,0 +1,16 @@
+waiting for server to start.... done
+server started
+base=ad24b568503c03266abdca9383be2a81b4661281 fixture_sha256=792c53537cacea94ab13baac2777d777b3dcbd103412a6937835e18b1bcef436 test_binary_sha256=159fade5d94564be1336e6f0026778d5107a4616922d1b2dd34bffda59aa78a6 private_db=/private/tmp/svc-five-state-http.hj1LAmJe/data socket=/private/tmp/svc-five-state-http.hj1LAmJe/socket port=46207
+
+running 1 test
+test http_cancel_archive::five_state_probe_coordinator_cancels_and_archives_without_a_case ... BEFORE instance=7afddb9b-cdfd-44d6-bd82-d317eb356c1e creator=5116276b-fa4e-44df-8384-77d849f83be7 coordinator=c22b7d21-d26d-4bd3-9abc-464d2931ab0b class=BUSINESS node=DRAFT coordinatorType=AGENT cases=0 submissions=0 agentDomainBindings=0
+HTTP operation=archive key=probe-premature-archive status=409 Conflict body={"error":{"code":"instance_not_terminal","message":"instance is not in a terminal state"}}
+HTTP operation=cancel key=probe-cancel status=200 OK body={"eventSequence":2,"replayed":false,"workflowInstanceId":"7afddb9b-cdfd-44d6-bd82-d317eb356c1e","workflowStateVersion":2}
+HTTP operation=archive key=probe-archive status=200 OK body={"eventSequence":3,"replayed":false,"workflowInstanceId":"7afddb9b-cdfd-44d6-bd82-d317eb356c1e","workflowStateVersion":3}
+AFTER cancelled=true archived=true cancelActorAgent=true archiveActorAgent=true cases=0 humanEscalationEvents=0 agentLifecycleEvents=2 submissions=0 businessInstances=1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 455 filtered out; finished in 8.53s
+
+waiting for server to shut down.... done
+server stopped

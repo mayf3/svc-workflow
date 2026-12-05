@@ -116,6 +116,9 @@ fn replayed_error(status: i32, body: &serde_json::Value) -> ReviseContextAndTran
         (409, "transition_not_applicable") => {
             ReviseContextAndTransitionError::TransitionNotApplicable(detail())
         }
+        (422, "legacy_command_not_supported_for_semantic_model") => {
+            ReviseContextAndTransitionError::LegacyCommandNotSupported
+        }
         (422, "context_validation_failed") => {
             ReviseContextAndTransitionError::ContextValidationFailed(detail())
         }
