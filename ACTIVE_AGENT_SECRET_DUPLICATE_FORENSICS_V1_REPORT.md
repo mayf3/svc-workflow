@@ -57,8 +57,8 @@ UID502 READ FILE → OTHER_AGENT_TOKEN → IMPERSONATION
 
 | 字段 | 值 |
 |---|---|
-| path | `~/.openclaw/groups/workspace-oc_f742da3b130899424b1da59caa872b6c/.workflow-env` + `.wf-writing-style-secret` |
-| owner/mode | yanfenma:staff 0644 / 0600 |
+| path | `~/.openclaw/groups/workspace-workspace-22ac4def/.workflow-env` + `.wf-writing-style-secret` |
+| owner/mode | local-user:staff 0644 / 0600 |
 | UID502_READABLE | **true** |
 | client_id | `mc_wf__lww-Twmf_rcPvmUsATR3g` |
 | principal_id | `61819256-07e1-4bd0-adea-e93e51243fa1` |
@@ -130,7 +130,7 @@ CURRENTLY_VALID=true。
   `archive/zerosecret-mixed-canary-20260808/*`：canonical 引用 → 保留。
 - `/tmp/eradication-*-workflow-env.bak`：无明文（引用）→ 保留。
 - 工作区 `memory/*.md`：仅路径/ID 引用（1 处含 2 个 rotate 后明文已清除）。
-- `/Users/yanfenma/workspace/reports/adc-v2-canary/env/svc-workflow.env`：脱敏模板，无明文。
+- `~/workspace/reports/adc-v2-canary/env/svc-workflow.env`：脱敏模板，无明文。
 
 ---
 

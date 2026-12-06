@@ -12,8 +12,13 @@ use uuid::Uuid;
 
 const PLAN_SHA: &str = "0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606";
 const PLAN_SIZE: usize = 540472;
-const PLAN_PATH: &str =
-    "/Users/yanfenma/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json";
+fn private_plan_path() -> &'static str {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| std::env::var("SVC_WORKFLOW_TRUSTED_FLEET_PLAN").unwrap_or_else(|_| {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        std::path::PathBuf::from(home).join("workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json").to_string_lossy().into_owned()
+    })).as_str()
+}
 const EVENT_TYPE: &str = "PRINCIPAL_SUCCESSOR_MIGRATION_COMMITTED";
 const COMMAND_TYPE: &str = "PRINCIPAL_SUCCESSOR_MIGRATION_V1";
 const AUDIT_ACTION: &str = "PRINCIPAL_SUCCESSOR_MIGRATION_V1_COMMITTED";
@@ -750,7 +755,7 @@ fn parse_args() -> Result<Cli> {
     Ok(Cli { mode })
 }
 fn load_plan() -> Result<(Plan, Vec<u8>)> {
-    let raw = fs::read(PLAN_PATH)?;
+    let raw = fs::read(private_plan_path())?;
     if raw.len() != PLAN_SIZE || hex::encode(Sha256::digest(&raw)) != PLAN_SHA {
         return Err(conflict("plan bytes do not match frozen size/SHA-256"));
     }

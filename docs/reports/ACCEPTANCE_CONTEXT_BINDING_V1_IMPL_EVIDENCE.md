@@ -152,7 +152,7 @@ create/reset it. Run from the candidate worktree after its writer has stopped.
 
 ```sh
 export TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/svc_workflow_acb_impl_27oct
-export ACB_OLD_BINARY=/Users/yanfenma/.local/services/svc-workflow/releases/b2e4736f4f7e6350bcf1db44e016d583b20e2b21/svc-workflow
+export ACB_OLD_BINARY=~/.local/services/svc-workflow/releases/b2e4736f4f7e6350bcf1db44e016d583b20e2b21/svc-workflow
 python3 - <<'PY'
 import subprocess
 import tempfile
@@ -172,7 +172,7 @@ PY
 These tests are source conformance evidence, not the complete independent
 six-ACC serving-runtime acceptance. The separately prepared independent
 harness is at
-`/Users/yanfenma/workspace/artifacts/workflow-acceptance-binding-20261027/independent-canary-harness-r3/`.
+`~/workspace/artifacts/workflow-acceptance-binding-20261027/independent-canary-harness-r3/`.
 Its README requires a completed source/build binding, a fresh dedicated
 database, minimal child environment, fault cleanup and original-key
 reconciliation. Its actual run and result remain separate evidence.
@@ -200,7 +200,7 @@ reconciliation. Its actual run and result remain separate evidence.
 ## 9. Fix round after the A1 independent review (2026-10-27)
 
 Review bound: `ACB-SOURCE-SNAPSHOT-A1-INDEPENDENT-REVIEW`
-(`/Users/yanfenma/workspace/artifacts/workflow-acceptance-binding-20261027/
+(`~/workspace/artifacts/workflow-acceptance-binding-20261027/
 source-snapshot-a1-review.json`, sha256 `a6b1a8de3f8612a793b33b4a273eae258dd24290b115d253cae9e6b4f5b0398c`),
 3 P2 findings, all closed by bounded fixes on the same branch.
 
@@ -285,7 +285,7 @@ of every integration key, and the owned cwd); owned temp cwd with an empty
 ### Old-binary identity (this round)
 
 Archived pre-implementation binary used, read-only:
-`/Users/yanfenma/.local/services/svc-workflow/releases/b2e4736f4f7e6350bcf1
+`~/.local/services/svc-workflow/releases/b2e4736f4f7e6350bcf1
 db44e016d583b20e2b21/svc-workflow`, sha256 verified in-run and externally:
 `d97aa01913b9324675af45b2384075bd542c4c0d91d8fedc0e463c6857ec20d5`, source
 `b2e4736f4f7e6350bcf1db44e016d583b20e2b21` (pre-implementation deployment

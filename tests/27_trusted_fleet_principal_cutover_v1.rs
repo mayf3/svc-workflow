@@ -3,8 +3,13 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::process::{Command, Output};
 
-const PLAN: &str =
-    "/Users/yanfenma/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json";
+fn private_plan_path() -> &'static str {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| std::env::var("SVC_WORKFLOW_TRUSTED_FLEET_PLAN").unwrap_or_else(|_| {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        std::path::PathBuf::from(home).join("workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json").to_string_lossy().into_owned()
+    })).as_str()
+}
 const PLAN_SHA: &str = "0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606";
 
 fn binary() -> &'static str {
@@ -23,7 +28,7 @@ fn run(args: &[&str]) -> Output {
 
 #[test]
 fn frozen_plan_digest_and_counts_are_exact() {
-    let raw = std::fs::read(PLAN).expect("read frozen plan");
+    let raw = std::fs::read(private_plan_path()).expect("read frozen plan");
     assert_eq!(raw.len(), 540_472);
     assert_eq!(hex::encode(Sha256::digest(&raw)), PLAN_SHA);
     let value: serde_json::Value = serde_json::from_slice(&raw).expect("parse plan");
@@ -80,7 +85,7 @@ fn cli_exposes_only_closed_modes_and_scopes() {
         vec!["--old", "00000000-0000-0000-0000-000000000000"],
         vec!["--new", "00000000-0000-0000-0000-000000000000"],
         vec!["--agent-id", "agt_efficiency-agent"],
-        vec!["--plan", PLAN],
+        vec!["--plan", private_plan_path()],
         vec!["--apply", "--scope", "arbitrary"],
         vec!["--apply", "--scope", "remaining-fleet", "--plan"],
     ] {
@@ -161,7 +166,7 @@ async fn empty_disposable_databases_fail_loud_with_zero_workflow_writes() {
         .unwrap();
     assert_eq!((audits, receipts), (0, 0));
 
-    let plan: serde_json::Value = serde_json::from_slice(&std::fs::read(PLAN).unwrap()).unwrap();
+    let plan: serde_json::Value = serde_json::from_slice(&std::fs::read(private_plan_path()).unwrap()).unwrap();
     let pair = plan["fleet_rows"]
         .as_array()
         .unwrap()

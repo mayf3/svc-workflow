@@ -41,9 +41,9 @@ NEXT_REAL_ACTION = execute existing WORKFLOW_PREREQUISITE_ORCHESTRATION_PLAN.md 
 NEXT_ACTION = CONTINUE
 ```
 
-Mandate: `/Users/yanfenma/workspace/artifacts/workflow-unattended-mechanisms-20261027/ART/child-wait-contract-recon-20261029/paired-implementation-mandate.md` and `svc-implementation-brief.md`, issued by root under mayf3 delegation.
+Mandate: `~/workspace/artifacts/workflow-unattended-mechanisms-20261027/ART/child-wait-contract-recon-20261029/paired-implementation-mandate.md` and `svc-implementation-brief.md`, issued by root under mayf3 delegation.
 
-Controlled source/test runbook: sole writer prerequisite_svc_impl; exact owned worktree `/Users/yanfenma/workspace/worktrees/codex-autocreate-wait-svc-20261029`; source, tests and review artifacts only. Validate exact closed schema, then transaction-scoped create/bind composition, then projections/routes. All database execution uses only a fresh explicitly named localhost test database; preserve prior databases. No secrets in evidence. Abort on any expansion trigger above. Record executed command/result/log and final source hash; root performs independent review and any integration. No push, merge, native launch, production deployment, restart, real Grant/credential/permission mutation, migration or old-run mutation.
+Controlled source/test runbook: sole writer prerequisite_svc_impl; exact owned worktree `~/workspace/worktrees/codex-autocreate-wait-svc-20261029`; source, tests and review artifacts only. Validate exact closed schema, then transaction-scoped create/bind composition, then projections/routes. All database execution uses only a fresh explicitly named localhost test database; preserve prior databases. No secrets in evidence. Abort on any expansion trigger above. Record executed command/result/log and final source hash; root performs independent review and any integration. No push, merge, native launch, production deployment, restart, real Grant/credential/permission mutation, migration or old-run mutation.
 
 Convergence: RETAIN raw due API and existing bind (distinct supported interfaces); share create/admission/readiness logic instead of introducing another workflow truth. No bridge or wait writer.
 

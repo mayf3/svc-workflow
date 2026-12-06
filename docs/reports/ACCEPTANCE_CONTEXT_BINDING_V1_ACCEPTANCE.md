@@ -36,7 +36,7 @@ proposal or introduce production authority.
 - Reviewer: `/root/weak_model_design_review`, independent of author
   `/root/closure_business_audit`.
 - Exact target: `b4827ebf186114e992af9f8dd7e80402e47b4098`.
-- Receipt: `/Users/yanfenma/workspace/artifacts/workflow-acceptance-binding-20261027/spec-review-b4827eb-20261027.json`.
+- Receipt: `~/workspace/artifacts/workflow-acceptance-binding-20261027/spec-review-b4827eb-20261027.json`.
 - Receipt SHA256: `80be7c529d6491aeb669c4e665eb78a49db7d29e40188c9d1755882bd640e573`.
 - [Published review record](https://github.com/mayf3/svc-workflow/pull/87#issuecomment-6428176298).
 - Recorded review result: `SPEC_REVIEW=ACCEPT`,

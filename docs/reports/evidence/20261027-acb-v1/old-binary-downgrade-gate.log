@@ -1,4 +1,4 @@
-   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/worktrees/codex-workflow-acceptance-impl-20261027)
+   Compiling svc-workflow v0.1.0 (~/workspace/worktrees/codex-workflow-acceptance-impl-20261027)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 4.24s
      Running tests/42_acceptance_binding_downgrade_gate.rs (target/debug/deps/42_acceptance_binding_downgrade_gate-c14e342ba7a63c54)
 

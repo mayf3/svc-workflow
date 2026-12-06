@@ -33,7 +33,7 @@ Source base and governing Spec revision: `22e862af8e47050ae1bf9e7c5db7eb22a4d81e
 - CTR-VAI-011: one focused test creates Definition and model 3 draft over authenticated HTTP, uses the actual PostgreSQL Definition repository, rejects a NORMAL graph with zero persisted nodes, accepts TASK→TERMINAL via existing draft route, publishes via existing HTTP route and reads model 3/PUBLISHED back. No Definition/Version/graph SQL seeding bypasses authoring. The only direct inserts are existing test principal/domain seeds and the deliberate model 4 DB constraint negative.
 - CTR-VAI-012/013: production change excludes validators, transactions, migration, runtime execution, and lifecycle. Historical Phase 4 20/20 remains unchanged and is not rerun. This focused test is not production E2E and does not claim deploy readiness.
 
-Commands use `CARGO_TARGET_DIR=/Users/yanfenma/workspace/deployment-artifacts/visit-activation-dispatch-v1/recovery-01a07001/model3-svc-target`:
+Commands use `CARGO_TARGET_DIR=~/workspace/deployment-artifacts/visit-activation-dispatch-v1/recovery-01a07001/model3-svc-target`:
 
 ```sh
 TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/model3_conformance_01a07001 cargo test --locked --test 29_model3_authoring_conformance -- --nocapture
