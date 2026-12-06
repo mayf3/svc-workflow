@@ -104,3 +104,5 @@ owned127.0.0.1:55483 的 41 个 DB dump/pg_restore-list 均 rc0，已 stop rc0�
 [evidence-index.json](evidence-index.json) 给出 [evidence.tar.gz](evidence.tar.gz) 的实测 SHA256、大小和条目数。包内 EVIDENCE_INDEX.json 为每项原始材料给出内容哈希；所有压缩条目已解包逐字节校验。绝对原始路径是执行坐标，包内 r6/r5/r4 前缀保存对应材料。数据库 dump 负载仍保留在本机原证据路径；包内提供实际 dump/hash/验证回执、必要 readback 和可在授权隔离环境复现的原测试/命令。未执行的旧单 DSN 复现草稿未交付；现势实际执行脚本及合法 fixture runbook 随包保存。
 
 Evaluation: 2026-11-01T09:52:34.382574+00:00。最终 GitHub PR/head/#1344 回填由交付回执另行绑定。
+
+公开归档已移除个人标识。外部与包内索引记录公开副本的摘要。历史运行回执保留初次验收时的语义。
