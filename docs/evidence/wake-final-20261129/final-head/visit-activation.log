@@ -1,6 +1,6 @@
-   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129)
+   Compiling svc-workflow v0.1.0 (~/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 30.94s
-     Running tests/28_visit_activation_v1.rs (/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/cargo-target/debug/deps/28_visit_activation_v1-06b354b92081baa1)
+     Running tests/28_visit_activation_v1.rs (~/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/cargo-target/debug/deps/28_visit_activation_v1-06b354b92081baa1)
 
 running 17 tests
 test activation_facts_are_immutable ... ok

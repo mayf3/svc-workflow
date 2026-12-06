@@ -1,6 +1,6 @@
 {
   "for_run": "denial",
-  "cargo_logged_test_binary": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/isolated-target/debug/deps/28_visit_activation_v1-06b354b92081baa1",
+  "cargo_logged_test_binary": "~/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/isolated-target/debug/deps/28_visit_activation_v1-06b354b92081baa1",
   "binary_size_bytes": 78427608,
   "binary_sha256": "6839aa699e670e39011c30d6c97fddad6a774bc59a3c7f1b0315a57b48c1e9bc",
   "build_script_output_sha256": "583222b70ab4f89418e56c305f215b5ef8161468a868747cbd0aaa6cee76b141",

@@ -45,7 +45,7 @@ python3 formal/reliability/verify.py --lean /path/to/lean --out /tmp/reliability
 On the reviewed development Mac the Lean path is:
 
 ```text
-/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean
+~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean
 ```
 
 The single command checks the source binding, runs positive and negative

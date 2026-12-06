@@ -15,7 +15,12 @@ use std::os::unix::fs::PermissionsExt;
 
 use svc_workflow::t7_oracle::{check_escalate, node_context_for_case, T7OracleConfig, T7Verdict};
 
-const REAL_ORACLE: &str = "/Users/yanfenma/mayf3/primitives/.lake/build/bin/certified_preflight";
+fn real_oracle() -> String {
+    std::env::var("T7_ORACLE_BIN").unwrap_or_else(|_| {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        std::path::PathBuf::from(home).join("mayf3/primitives/.lake/build/bin/certified_preflight").to_string_lossy().into_owned()
+    })
+}
 
 async fn seeded_instance_with_task_visit(
     pool: &sqlx::PgPool,
@@ -114,9 +119,9 @@ fn stub_bin(dir: &std::path::Path, name: &str, body: &str) -> String {
 
 #[tokio::test]
 async fn test_real_oracle_pure_internal_below_kmax_is_locked() {
-    let meta = std::fs::metadata(REAL_ORACLE);
+    let meta = std::fs::metadata(real_oracle());
     if meta.map(|m| m.is_file()).unwrap_or(false) {
-        let cfg = T7OracleConfig { bin: REAL_ORACLE.into(), k_max: 5, timeout_ms: 5000 };
+        let cfg = T7OracleConfig { bin: real_oracle().into(), k_max: 5, timeout_ms: 5000 };
         let v = check_escalate(&cfg, "outline_review", 1).await;
         assert!(matches!(v, T7Verdict::Locked { ref effect, rounds, k_max }
             if effect == "pureInternal" && rounds == 1 && k_max == 5), "got {v:?}");
@@ -125,9 +130,9 @@ async fn test_real_oracle_pure_internal_below_kmax_is_locked() {
 
 #[tokio::test]
 async fn test_real_oracle_rounds_exhausted_allows() {
-    let meta = std::fs::metadata(REAL_ORACLE);
+    let meta = std::fs::metadata(real_oracle());
     if meta.map(|m| m.is_file()).unwrap_or(false) {
-        let cfg = T7OracleConfig { bin: REAL_ORACLE.into(), k_max: 5, timeout_ms: 5000 };
+        let cfg = T7OracleConfig { bin: real_oracle().into(), k_max: 5, timeout_ms: 5000 };
         let v = check_escalate(&cfg, "outline_review", 5).await;
         assert!(matches!(v, T7Verdict::Allow { .. }), "got {v:?}");
     }
@@ -135,9 +140,9 @@ async fn test_real_oracle_rounds_exhausted_allows() {
 
 #[tokio::test]
 async fn test_real_oracle_irreversible_external_always_allows() {
-    let meta = std::fs::metadata(REAL_ORACLE);
+    let meta = std::fs::metadata(real_oracle());
     if meta.map(|m| m.is_file()).unwrap_or(false) {
-        let cfg = T7OracleConfig { bin: REAL_ORACLE.into(), k_max: 5, timeout_ms: 5000 };
+        let cfg = T7OracleConfig { bin: real_oracle().into(), k_max: 5, timeout_ms: 5000 };
         for key in ["publishing", "purchase_confirm"] {
             let v = check_escalate(&cfg, key, 0).await;
             assert!(matches!(v, T7Verdict::Allow { ref effect }
