@@ -2,7 +2,7 @@
 
 - reviewer: independent read-only reviewer (mechanical verification from repository)
 - date: 2026-09-05
-- review target: worktree `/Users/yanfenma/workspace/worktrees/svc-work-eligibility-projection`, branch `codex/work-eligibility-projection-v1`
+- review target: worktree `~/workspace/worktrees/svc-work-eligibility-projection`, branch `codex/work-eligibility-projection-v1`
 - base verified: `c4f1fa8d9bae7c91d9cc09751cfa8e2195c3911a` (github/main), impl commit `cfb0134`, spec commit `d1ec1dc`, HEAD = d1ec1dc, working tree clean
 - spec reviewed: `docs/specs/SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V1.md` (status: proposed)
 

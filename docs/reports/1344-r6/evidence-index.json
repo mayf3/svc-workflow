@@ -1,7 +1,8 @@
 {
   "archive": "evidence.tar.gz",
-  "sha256": "dc5761519582c486634951d51bd70a5356341656f80fb91b6663d2343bf0d01c",
-  "bytes": 4486612,
+  "sha256": "09d124c392f85fc7a9e70011514b019cdcea1fd5e3d6af8393086e7ed34e4cea",
+  "bytes": 4625335,
   "file_count": 2859,
-  "runtime_secret_scan": "PASS_FOR_RUNTIME_RECORDS"
+  "runtime_secret_scan": "PASS_FOR_RUNTIME_RECORDS",
+  "public_copy_note": "Redacted public copy. Checksums describe this archive."
 }

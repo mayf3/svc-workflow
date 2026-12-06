@@ -741,7 +741,7 @@ authority ref; and observed_at is 2026-09-01. Each item names its own basis.
 - Environment: local coordinator evidence plus the exact repository base.
 - Observed at: 2026-09-01, Asia/Shanghai authoring session.
 - Method: read
-  /Users/yanfenma/.codex/goal-coordination/GOAL_WORKFLOW_DISPATCH_CUTOVER_V1/state.json
+  ~/.codex/goal-coordination/GOAL_WORKFLOW_DISPATCH_CUTOVER_V1/state.json
   field LATEST_EVIDENCE.phase2_architecture_authority_investigation.
 - Result: SUPERSEDE v0.3.1, implementation NO, required successor and path,
   v0.3.2 reuse unchanged, Global Reader compatibility only, no child

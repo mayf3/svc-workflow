@@ -43,7 +43,7 @@ responsible for substantive acceptance.
 The attributable root assignment on 2026-10-27 authorizes this single author to
 write the proposed Spec, this Brief and preflight, check documents, and commit
 locally at `codex/workflow-acceptance-binding-20261027` in
-`/Users/yanfenma/workspace/worktrees/codex-workflow-acceptance-binding-20261027`.
+`~/workspace/worktrees/codex-workflow-acceptance-binding-20261027`.
 It does not accept the new Contract, accept PR #86, or authorize implementation.
 No product/test/DB/runtime change, push, merge or deployment is part of this task.
 

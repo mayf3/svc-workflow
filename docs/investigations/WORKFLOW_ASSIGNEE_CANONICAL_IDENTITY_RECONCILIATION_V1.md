@@ -4,7 +4,7 @@ Disposition: evidence gathering / authority gap; no implementation or production
 Goal: WORKFLOW_ASSIGNEE_CANONICAL_IDENTITY_RECONCILIATION_V1.
 Source base: svc e297ff1f3913133058d97bb30bcf8f63b3e137f9; dsh a95410e6c771c11f786a2f9a024b18931fecfdb4.
 Observed: 2026-09-06. Production reads are point-in-time observations, not durable readiness.
-Raw restricted evidence: /Users/yanfenma/workspace/deployment-artifacts/workflow-assignee-reconciliation-01a07639/.
+Raw restricted evidence: ~/workspace/deployment-artifacts/workflow-assignee-reconciliation-01a07639/.
 
 ## Observations
 

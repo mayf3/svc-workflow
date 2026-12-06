@@ -25,7 +25,7 @@ acceptance_authority_basis: >-
   6deb11e3873a734eb4aa4ffb21317c12e5da36b20ae620e9af57e84b7780b47f after
   verifying the complete applied body SHA-256
   6774a1481563f5059bf774e8dae05365e80bb1f4327b55ce4fec83096a3b01c0;
-  acceptance receipt: /Users/yanfenma/workspace/artifacts/workflow-unattended-
+  acceptance receipt: ~/workspace/artifacts/workflow-unattended-
   mechanisms-20261027/jwt-static-expiry-repro-luna/root-acceptance-review.json
   (SHA-256 899725e4d0242d158ade812c89a85a79d257b6365cec6c7259b59574a0d3d14d).
   Delegated under user's explicit authorization recorded in that receipt.

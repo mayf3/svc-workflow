@@ -4,7 +4,7 @@ Owner closure: GOAL = WORKFLOW_EXECUTION_CONTROL_V1_CLOSURE_AND_DEPLOYMENT_READI
 CLOSURE = PASS (see final closure report; SHIP_BLOCKERS resolved in this package's step 0).
 
 System Product API binding amendment accepted by mayf3 on 2026-09-24:
-`/Users/yanfenma/workspace/artifacts/DEPLOYMENT_BACKLOG/wec-live-base-candidate-20260924/RECOMMENDED-SERVICE-BINDING-DELTA.md`
+`~/workspace/artifacts/DEPLOYMENT_BACKLOG/wec-live-base-candidate-20260924/RECOMMENDED-SERVICE-BINDING-DELTA.md`
 (SHA-256 `2cabc4515fa45aec048ea43b9b6221905fcd9c4ec397c5dda73de19afab7d9a5`).
 The canonical system/authsvc runtime serves this release's Product API on
 `127.0.0.1:8788`; the existing GUI/502 runtime remains on `127.0.0.1:8787`.

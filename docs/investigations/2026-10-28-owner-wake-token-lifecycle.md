@@ -7,8 +7,8 @@ Contract or deployment permission.
 
 - Repository: `mayf3/svc-workflow`
 - Fresh fetched `origin/main`: `784ad4bbea6e4f6bdde1a10ce4efc80f815c145f`
-- Candidate worktree: `/Users/yanfenma/workspace/worktrees/codex-wec-kick-token-renewal-20261028`
-- Pinned implementation comparison only: `/Users/yanfenma/workspace/worktrees/codex-workflow-svc-combined-20261027` at `f4a1ed85e96936155e551eea6ac8b209ef360cda`; not modified.
+- Candidate worktree: `~/workspace/worktrees/codex-wec-kick-token-renewal-20261028`
+- Pinned implementation comparison only: `~/workspace/worktrees/codex-workflow-svc-combined-20261027` at `f4a1ed85e96936155e551eea6ac8b209ef360cda`; not modified.
 - Cross-repo accepted decision: `mayf3/dsh-agent-core` `AGENT_CORE_WORKFLOW_EXECUTION_CONTROL_V1`, accepted revision `50d8a69bc1996eb28029272f2fa7f8edb4f3baca`; `CTR-WEC1-005` requires durable Domain Owner wake and same request id on retry.
 
 ## Observations
@@ -29,7 +29,7 @@ At Agent Core source revision `b38a4ecb8d245becbec12044f7a60b8ef8f5aceb`, `packa
 
 ### OBS-004 — actual route short-expiry reproduction
 
-Task artifact `/Users/yanfenma/workspace/artifacts/workflow-unattended-mechanisms-20261027/jwt-static-expiry-repro-luna/repro.mjs`, SHA-256 `ffe782a65988534b09ee5428dbfa48a0496a91b037fa060599a76132fe31c0d0`. Command: `node --test /Users/yanfenma/workspace/artifacts/workflow-unattended-mechanisms-20261027/jwt-static-expiry-repro-luna/repro.mjs`; executed result 1/1 PASS. It sends a synthetic RS256 token through actual `handleWorkflowExecutionRequest` and actual verifier over a random loopback route/JWKS pair: first request is 200; after advancing injected time beyond exp plus verifier tolerance, two identical-static-bearer retries are 401 and only one wake is admitted.
+Task artifact `~/workspace/artifacts/workflow-unattended-mechanisms-20261027/jwt-static-expiry-repro-luna/repro.mjs`, SHA-256 `ffe782a65988534b09ee5428dbfa48a0496a91b037fa060599a76132fe31c0d0`. Command: `node --test ~/workspace/artifacts/workflow-unattended-mechanisms-20261027/jwt-static-expiry-repro-luna/repro.mjs`; executed result 1/1 PASS. It sends a synthetic RS256 token through actual `handleWorkflowExecutionRequest` and actual verifier over a random loopback route/JWKS pair: first request is 200; after advancing injected time beyond exp plus verifier tolerance, two identical-static-bearer retries are 401 and only one wake is admitted.
 
 This test proves product-api route expiry behavior and static replay failure. It does **not** run the svc Rust reconciler, PostgreSQL outbox, or real Auth service, and is not evidence of an end-to-end svc outbox failure or production state.
 

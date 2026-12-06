@@ -178,7 +178,7 @@ All State below is descriptive. Drift does not rewrite this Product Direction.
 #### OBS-V5-008 — Frozen trusted-fleet successor plan artifact
 
 - Subject: local canonical plan `workflow_trusted_fleet_successor_plan_v2.json`.
-- Source: file at `/Users/yanfenma/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json`, byte size 540472, `PLAN_SHA256 = 0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606`, frozen roster digest `ROSTER_SHA256 = f046d18f76da838ba94775af7c960d0ee548f2e392c22e6c7b0e3add36cb8e5f`, snapshot `2026-08-24T01:03:53.192875+00:00`, mode `READ_ONLY_CANONICAL_PLAN`, superseding plan v1 digest `57f769d0bc9f0a4494dd37685da3cc8657b2dc5845f020858457dbecc35ce9b7` (538625 bytes).
+- Source: file at `~/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json`, byte size 540472, `PLAN_SHA256 = 0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606`, frozen roster digest `ROSTER_SHA256 = f046d18f76da838ba94775af7c960d0ee548f2e392c22e6c7b0e3add36cb8e5f`, snapshot `2026-08-24T01:03:53.192875+00:00`, mode `READ_ONLY_CANONICAL_PLAN`, superseding plan v1 digest `57f769d0bc9f0a4494dd37685da3cc8657b2dc5845f020858457dbecc35ce9b7` (538625 bytes).
 - Method: `shasum -a 256` byte verification plus structural count verification of the artifact summary and row arrays.
 - Result: 86 `EXACT_SUCCESSOR_PAIR` rows with 86 `active` NEW Auth Principals, 0 ambiguous, 0 conflict; 760 Domain tuples (8 `DOMAIN_OWNER` + 752 `DOMAIN_MEMBER`); 80 active responsibility tuples; 99 creator-owned draft tuples with 0 migration candidates; 85 missing plus 1 present NEW Workflow projection, the present one being exactly `agt_build-in-public-agent`; and exactly one excluded duplicate identity `efficiency-agent`/`d09f8849-073c-484a-978c-f375113c28b2` (disabled, zero enabled Domain bindings, zero Visits, zero future operator writes). The roster source file verifies at sha256 `32d0b23753370156150babcaf0b108ad1d8c2b28f952e9586cf700142f9ec852` under `docs/evidence/account-recovery-phase-a-20260823/` in dsh-agent-core.
 - Provenance: artifact bytes verified locally; roster evidence file digest verified against the artifact's recorded `frozen_roster_file_sha256`.
@@ -775,7 +775,7 @@ V5 preserves V4's authority for only the exact frozen local evidence artifact an
 
 ```text
 PLAN_SCHEMA = workflow_trusted_fleet_successor_plan_v2
-PLAN_PATH = /Users/yanfenma/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json
+PLAN_PATH = ~/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json
 PLAN_SIZE_BYTES = 540472
 PLAN_SHA256 = 0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606
 ROSTER_SHA256 = f046d18f76da838ba94775af7c960d0ee548f2e392c22e6c7b0e3add36cb8e5f

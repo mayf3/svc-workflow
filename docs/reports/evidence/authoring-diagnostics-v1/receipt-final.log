@@ -1,4 +1,4 @@
-   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/worktrees/svc-authoring-usability-v1)
+   Compiling svc-workflow v0.1.0 (~/workspace/worktrees/svc-authoring-usability-v1)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 5.01s
      Running unittests src/lib.rs (target/debug/deps/svc_workflow-21c73d36ac6763b6)
 
@@ -10,7 +10,7 @@ test application::definition_governance::receipt::tests::historical_error_decode
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.00s
 
-   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/worktrees/svc-authoring-usability-v1)
+   Compiling svc-workflow v0.1.0 (~/workspace/worktrees/svc-authoring-usability-v1)
 warning: unused import: `tokio::net::TcpListener`
   --> tests/common/mod.rs:30:5
    |

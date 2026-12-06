@@ -17,13 +17,13 @@ current coordinate triple and the exact body digest.
   tests, bound candidate binary and draft PR. Production deployment, production
   database operations and merge are outside this writer's task.
 - Single write surface: branch `codex/workflow-current-input-impl-20261027`,
-  worktree `/Users/yanfenma/workspace/worktrees/codex-workflow-current-input-impl-20261027`.
+  worktree `~/workspace/worktrees/codex-workflow-current-input-impl-20261027`.
 - Accepted Spec, migrations, existing authorization and command behavior remain
   unchanged. The existing query surfaces are retained supported interfaces;
   this projection adds no ledger, workflow engine, dispatcher or semantic verdict.
 
 Persistent preflight, plan, exact command receipts and raw HTTP evidence are in:
-`/Users/yanfenma/workspace/artifacts/workflow-unattended-mechanisms-20261027/svc-current-input-implementation`.
+`~/workspace/artifacts/workflow-unattended-mechanisms-20261027/svc-current-input-implementation`.
 The final handoff receipt in that directory binds the actual commit and copied
 binary; this report does not embed a self-referential commit hash.
 
