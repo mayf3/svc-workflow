@@ -139,6 +139,7 @@ pub(crate) async fn request(
             expected_workflow_state_version: payload.expected_workflow_state_version,
             request: payload.request,
         },
+        state.execution_control.max_assistance_per_node,
     )
     .await
     .map_err(ApiError::from_assistance)?;

@@ -7,6 +7,7 @@ pub(crate) async fn request_assistance(
     pool: &PgPool,
     command: RequestAssistanceCommand,
     request_hash: &str,
+    max_per_node: u32,
 ) -> Result<AssistanceCommandResult, AssistanceError> {
     let actor = command.principal_id.into_uuid();
     let instance_id = command.workflow_instance_id.into_uuid();
@@ -69,6 +70,28 @@ pub(crate) async fn request_assistance(
     let open_exists = has_open_assistance(&mut tx, requested_visit).await?;
     if let Err(error) = super::checks::request_open_case(open_exists) {
         return deterministic_failure(tx, command_id, error).await;
+    }
+    // CTR-T12b: cumulative per-(instance, node) assistance cap — every prior
+    // request on this node (any visit generation) counts toward aMax; the
+    // (aMax)-th attempt is refused fail-closed with a deterministic 409.
+    let node_id = instance.node_id.ok_or(AssistanceError::CurrentVisitNotFound)?;
+    let prior_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_assistance_cases c
+         JOIN workflow_node_visits nv ON nv.node_visit_id = c.node_visit_id
+         WHERE c.workflow_instance_id = $1 AND nv.node_id = $2",
+    )
+    .bind(instance_id)
+    .bind(node_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage)?;
+    if prior_count >= max_per_node as i64 {
+        return deterministic_failure(
+            tx,
+            command_id,
+            AssistanceError::AssistanceLimitExceeded { limit: max_per_node },
+        )
+        .await;
     }
 
     let case_id = Uuid::new_v4();

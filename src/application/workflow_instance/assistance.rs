@@ -54,6 +54,7 @@ pub(crate) fn command_hash(
 pub async fn request_assistance(
     pool: &PgPool,
     command: RequestAssistanceCommand,
+    max_per_node: u32,
 ) -> Result<AssistanceCommandResult, AssistanceError> {
     let actor = command.principal_id.into_uuid();
     principal_exists(pool, actor).await?;
@@ -68,7 +69,7 @@ pub async fn request_assistance(
             "request": command.request,
         }),
     )?;
-    assistance_transaction::request_assistance(pool, command, &hash).await
+    assistance_transaction::request_assistance(pool, command, &hash, max_per_node).await
 }
 
 pub async fn escalate_assistance_to_human(

@@ -205,6 +205,7 @@ mod tests {
             },
             execution_control: crate::http::ExecutionControlConfig {
                 max_returns_per_edge: 3,
+                max_assistance_per_node: 5,
             },
         };
         (principal, AppState::new(pool, &config))

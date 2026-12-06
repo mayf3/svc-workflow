@@ -35,6 +35,7 @@ async fn app_with_write(
         provisioning_config: ProvisioningConfig::new(vec![]),
         execution_control: http::ExecutionControlConfig {
             max_returns_per_edge: 3,
+            max_assistance_per_node: 5,
         },
         auth_v1_canary_config: AuthV1CanaryConfig {
             enabled: true,

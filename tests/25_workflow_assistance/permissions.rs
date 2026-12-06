@@ -87,7 +87,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     let mut non_assignee = request_command(&fixture, Uuid::new_v4().to_string());
     non_assignee.principal_id = PrincipalId::from_uuid(fixture.outsider);
     assert!(matches!(
-        request_assistance(&pool, non_assignee).await.unwrap_err(),
+        request_assistance(&pool, non_assignee, 5).await.unwrap_err(),
         AssistanceError::PrincipalNotAssignee
     ));
 
@@ -101,7 +101,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     .unwrap();
     let ownerless_command = request_command(&fixture, Uuid::new_v4().to_string());
     assert!(matches!(
-        request_assistance(&pool, ownerless_command.clone())
+        request_assistance(&pool, ownerless_command.clone(), 5)
             .await
             .unwrap_err(),
         AssistanceError::DomainOwnerMissing
@@ -116,7 +116,7 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     .await
     .unwrap();
     assert!(matches!(
-        request_assistance(&pool, ownerless_command)
+        request_assistance(&pool, ownerless_command, 5)
             .await
             .unwrap_err(),
         AssistanceError::DomainOwnerMissing
@@ -125,26 +125,26 @@ async fn permission_negatives_missing_owner_and_idempotent_replay(pool: PgPool) 
     let mut invalid = request_command(&fixture, Uuid::new_v4().to_string());
     invalid.request.message = " untrimmed ".to_string();
     assert!(matches!(
-        request_assistance(&pool, invalid.clone())
+        request_assistance(&pool, invalid.clone(), 5)
             .await
             .unwrap_err(),
         AssistanceError::InvalidPayload(_)
     ));
     assert!(matches!(
-        request_assistance(&pool, invalid).await.unwrap_err(),
+        request_assistance(&pool, invalid, 5).await.unwrap_err(),
         AssistanceError::InvalidPayload(_)
     ));
 
     let command = request_command(&fixture, Uuid::new_v4().to_string());
-    let first = request_assistance(&pool, command.clone()).await.unwrap();
-    let replay = request_assistance(&pool, command.clone()).await.unwrap();
+    let first = request_assistance(&pool, command.clone(), 5).await.unwrap();
+    let replay = request_assistance(&pool, command.clone(), 5).await.unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.assistance_case_id, first.assistance_case_id);
     assert_eq!(replay.workflow_state_version, first.workflow_state_version);
     let mut conflict = command;
     conflict.request.message = "different request under same key".to_string();
     assert!(matches!(
-        request_assistance(&pool, conflict).await.unwrap_err(),
+        request_assistance(&pool, conflict, 5).await.unwrap_err(),
         AssistanceError::IdempotencyConflict
     ));
 
@@ -302,7 +302,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
         let facts = "SELECT workflow_state_version, (SELECT count(*) FROM workflow_assistance_cases WHERE workflow_instance_id=$1), (SELECT count(*) FROM workflow_events WHERE workflow_instance_id=$1) FROM workflow_instances WHERE workflow_instance_id=$1";
         let before: (i32, i64, i64) = sqlx::query_as(facts)
             .bind(f.instance).fetch_one(pool).await.unwrap();
-        let error = request_assistance(pool, command).await.unwrap_err();
+        let error = request_assistance(pool, command, 5).await.unwrap_err();
         assert_eq!(error, AssistanceError::PrincipalNotAssignee);
         assert_eq!(error.status_code(), 403);
         let after: (i32, i64, i64) = sqlx::query_as(facts)
@@ -318,7 +318,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
         let mut command = request_command(&f, Uuid::new_v4().to_string());
         command.principal_id = PrincipalId::from_uuid(actor);
         assert_eq!(
-            request_assistance(&pool, command).await.unwrap_err(),
+            request_assistance(&pool, command, 5).await.unwrap_err(),
             AssistanceError::PrincipalNotAssignee
         );
     }
@@ -328,9 +328,9 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
     assert_successor_refused(&pool, &f, command).await;
     // CTR-AA-005: enabled stored P remains the legitimate opener despite P -> Q.
     let command = request_command(&f, Uuid::new_v4().to_string());
-    let opened = request_assistance(&pool, command.clone()).await.unwrap();
+    let opened = request_assistance(&pool, command.clone(), 5).await.unwrap();
     assert_eq!(opened.workflow_state_version, 2);
-    let replay = request_assistance(&pool, command).await.unwrap();
+    let replay = request_assistance(&pool, command, 5).await.unwrap();
     assert_eq!(replay.assistance_case_id, opened.assistance_case_id);
     assert!(replay.replayed);
     let (requester,stored): (Uuid,Uuid) = sqlx::query_as("SELECT a.requested_by_principal_id,v.assignee_principal_id FROM workflow_assistance_cases a JOIN workflow_node_visits v USING(node_visit_id) WHERE assistance_case_id=$1").bind(opened.assistance_case_id).fetch_one(&pool).await.unwrap();
@@ -349,7 +349,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
     let mut raw_duplicate = duplicate.clone();
     raw_duplicate.principal_id = PrincipalId::from_uuid(f.agent);
     assert_eq!(
-        request_assistance(&pool, raw_duplicate.clone())
+        request_assistance(&pool, raw_duplicate.clone(), 5)
             .await
             .unwrap_err(),
         AssistanceError::AssistanceAlreadyOpen
@@ -357,7 +357,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
     raw_duplicate.idempotency_key = Uuid::new_v4().to_string();
     raw_duplicate.expected_workflow_state_version = 1;
     assert_eq!(
-        request_assistance(&pool, raw_duplicate).await.unwrap_err(),
+        request_assistance(&pool, raw_duplicate, 5).await.unwrap_err(),
         AssistanceError::WorkflowStateVersionConflict { expected: 1, actual: 2 }
     );
     sqlx::query("UPDATE principals SET enabled=false WHERE principal_id=$1")
@@ -367,7 +367,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
         .unwrap();
     duplicate.idempotency_key = Uuid::new_v4().to_string();
     assert_eq!(
-        request_assistance(&pool, duplicate).await.unwrap_err(),
+        request_assistance(&pool, duplicate, 5).await.unwrap_err(),
         AssistanceError::PrincipalDisabled
     );
     sqlx::query("UPDATE principals SET enabled=true WHERE principal_id=$1")
@@ -396,7 +396,7 @@ async fn canonical_successor_assistance_keeps_request_and_owner_roles_separate(p
     next.expected_workflow_state_version = 3;
     assert_successor_refused(&pool, &f, next.clone()).await;
     next.principal_id = PrincipalId::from_uuid(f.agent);
-    let reopened = request_assistance(&pool, next).await.unwrap();
+    let reopened = request_assistance(&pool, next, 5).await.unwrap();
     assert_ne!(reopened.assistance_case_id, opened.assistance_case_id);
     assert_eq!(reopened.workflow_state_version, 4);
     assert_eq!(
