@@ -6018,7 +6018,7 @@
   "commands": [
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-DwarningAsError=true",
         "-o",
         "WakeReceipt.olean",
@@ -6030,7 +6030,7 @@
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-DwarningAsError=true",
         "-o",
         "WakeDurability.olean",
@@ -6042,7 +6042,7 @@
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-DwarningAsError=true",
         "AxiomAudit.lean"
       ],

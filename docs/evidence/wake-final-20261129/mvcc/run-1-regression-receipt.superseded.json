@@ -1,7 +1,7 @@
 {
   "status": "PASS_LOCAL_PG_REGRESSIONS",
   "suite": "mvcc-commit-boundary",
-  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-final-20261129.NDfQsD/mvcc/candidate-tree",
+  "repository": "~/Documents/Codex/reports/svc-wake-pr142-final-20261129.NDfQsD/mvcc/candidate-tree",
   "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
   "source_manifest_sha256": "c07377e0765450d9361644d336d7e27fc67276cfa1579ec422f99ab627b07eed",
   "runner_sha256": "67496727650a2af01c76edc4ac2ef197a9fe184ace2e9ec10f34e0fc7e01aae4",

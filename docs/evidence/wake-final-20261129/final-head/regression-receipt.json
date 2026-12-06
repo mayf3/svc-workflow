@@ -1,7 +1,7 @@
 {
   "status": "PASS_LOCAL_PG_REGRESSIONS",
   "suite": "wake",
-  "repository": "/Users/yanfenma/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129",
+  "repository": "~/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129",
   "source_head": "56bbd1bba4bc26beea966dce37e75744b7ef8a04",
   "source_manifest_sha256": "8d9b091703e4157dcc6c408e5e2e1588bb2e2cbcdd7146bfc618cab6cd329452",
   "runner_sha256": "c82cc437e6f5ca38caece0579eafebadbc7603531967bdae1316c7f658f54821",

@@ -790,7 +790,7 @@ index 0000000..e76a760
 --- /dev/null
 +++ b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control-result.json
 @@ -0,0 +1 @@
-+{"command": ["/Users/yanfenma/.cargo/bin/cargo", "test", "--offline", "--locked", "--test", "36_execution_control_v1", "--", "--test-threads=1", "--nocapture"], "returncode": 0}
++{"command": ["~/.cargo/bin/cargo", "test", "--offline", "--locked", "--test", "36_execution_control_v1", "--", "--test-threads=1", "--nocapture"], "returncode": 0}
 \ No newline at end of file
 diff --git a/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log
 new file mode 100644
@@ -798,7 +798,7 @@ index 0000000..580c4e2
 --- /dev/null
 +++ b/docs/reports/evidence/G5_G6_RUNTIME_RETIREMENT_20261201/execution-control.log
 @@ -0,0 +1,15 @@
-+   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/project/svc-workflow-g6-safety-20261201)
++   Compiling svc-workflow v0.1.0 (~/workspace/project/svc-workflow-g6-safety-20261201)
 +    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.31s
 +     Running tests/36_execution_control_v1.rs (/private/tmp/svc-rel-20261201-tzm7h1wy/target/debug/deps/36_execution_control_v1-4a2c6832495437a1)
 +
@@ -827,7 +827,7 @@ index 0000000..f3bf996
 +  "baseCommit": "330be4efe430a37536fd3dc89b2de877bc589125",
 +  "branch": "codex/workflow-g6-safety-20261201",
 +  "evidenceCommitScope": "This later commit adds evidence only; code and test source remain exactly the verified source commit.",
-+  "worktree": "/Users/yanfenma/workspace/project/svc-workflow-g6-safety-20261201",
++  "worktree": "~/workspace/project/svc-workflow-g6-safety-20261201",
 +  "platform": {
 +    "system": "Darwin",
 +    "release": "25.6.0",
@@ -839,7 +839,7 @@ index 0000000..f3bf996
 +    "postgresql": "psql (PostgreSQL) 16.16 (Homebrew)"
 +  },
 +  "command": [
-+    "/Users/yanfenma/.cargo/bin/cargo",
++    "~/.cargo/bin/cargo",
 +    "test",
 +    "--offline",
 +    "--locked",

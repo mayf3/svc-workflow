@@ -7,7 +7,7 @@
 - Repository: `mayf3/svc-workflow`
 - 本轮隔离集成父提交: `d7f76817f7f5248a3da4907d841fc1efcc3f1f34`
 - 观察到的 main: `ad24b568503c03266abdca9383be2a81b4661281`
-- 隔离工作树: `/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201`
+- 隔离工作树: `~/workspace/worktrees/svc-workflow-formal-integration-20261201`
 - PRIMARY_AUTHORITY: SVC_WORKFLOW_EXECUTION_CONTROL_V3、SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3；既有 Wake 证明仍按 SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3 与 POSTGRES_STORAGE_CONTRACT_V0_3 的原边界复核。
 - AUTHORITY_ACTION = REUSE
 - PLAN_LEVEL = EXEC_PLAN（独立证明切片、集成复核、同一 PR 交付）
@@ -50,7 +50,7 @@ The initial MERGE_READY entry above records the preflight state. This proof slic
 - Author source: dca74f25ea5d477b5c78eb84bae8a157b4c1bff3.
 - Author evidence: b3a12eedc1fd487a0fef26aa5d0cb24ea5abe819.
 - Independently executed integration head: 221fb76ae46a02fac6bc21a7a93f89675f2e3728 (clean).
-- Command: python3 formal/reliability/verify.py --lean /Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean --out /private/tmp/svc-reliability-root-review-20261201-t3e8n9sl.
+- Command: python3 formal/reliability/verify.py --lean ~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean --out /private/tmp/svc-reliability-root-review-20261201-t3e8n9sl.
 - Result: exit 0; all seven recorded commands exit 0; 37 authored theorems (retry 17; Owner 20), 9 source-generated binding theorems; 148 safe compiled declarations including 120 compiled theorems; 36 rejected source controls. Compiled helper theorems are not 120 independent product claims. The 86 generated unsafe helpers are separately inventoried, with no theorem excluded. Allowed axioms are propext, Quot.sound and Classical.choice.
 - All 16 proof, implementation, authority and schema files match the author's successful receipt. Generated source and audit digests also match. Runtime src, migrations and Cargo files are unchanged from d7f76817f7f5248a3da4907d841fc1efcc3f1f34.
 

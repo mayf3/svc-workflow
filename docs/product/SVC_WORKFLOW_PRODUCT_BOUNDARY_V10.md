@@ -1435,7 +1435,7 @@ V6 preserves V5's authority for only the exact frozen local evidence artifact an
 
 ```text
 PLAN_SCHEMA = workflow_trusted_fleet_successor_plan_v2
-PLAN_PATH = /Users/yanfenma/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json
+PLAN_PATH = ~/workspace/project/svc-workflow/workflow_trusted_fleet_successor_plan_v2.json
 PLAN_SIZE_BYTES = 540472
 PLAN_SHA256 = 0a05ed2d6099601a567d0ebf652e9adc737e8dd7c4c9dfc1260a6037c49f3606
 ROSTER_SHA256 = f046d18f76da838ba94775af7c960d0ee548f2e392c22e6c7b0e3add36cb8e5f

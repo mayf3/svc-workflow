@@ -17,7 +17,7 @@ A clean run of superseded local source commit
 failed while executing this final audit command without a thread limit:
 
 ```text
-/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean -DwarningAsError=true AxiomAudit.lean
+~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean -DwarningAsError=true AxiomAudit.lean
 subprocess.TimeoutExpired: ... timed out after 180 seconds
 outer command exit code: 1
 ```

@@ -23,12 +23,12 @@ a different version:
 
 ```bash
 python3 formal/wake/verify.py \
-  --lean /Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean \
-  --out /Users/yanfenma/workspace/worktrees/svc-workflow-authority-closure-20261201/docs/evidence/wake-lean-recheck-20261201
+  --lean ~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean \
+  --out ~/workspace/worktrees/svc-workflow-authority-closure-20261201/docs/evidence/wake-lean-recheck-20261201
 ```
 
 The command ran in the isolated snapshot
-`/Users/yanfenma/workspace/worktrees/svc-workflow-lean-recheck-20261201`.
+`~/workspace/worktrees/svc-workflow-lean-recheck-20261201`.
 The existing verifier copies only the registered Lean sources into a fresh
 temporary build directory, clears ambient Lean paths, builds both modules,
 then runs its generated compiled-environment and axiom audit. It does not

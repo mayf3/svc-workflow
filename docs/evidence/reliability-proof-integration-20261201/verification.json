@@ -1463,36 +1463,36 @@
     {
       "command": [
         "/opt/homebrew/opt/python@3.15/bin/python3.15",
-        "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201/formal/reliability/tests/test_source_binding.py"
+        "~/workspace/worktrees/svc-workflow-formal-integration-20261201/formal/reliability/tests/test_source_binding.py"
       ],
-      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "cwd": "~/workspace/worktrees/svc-workflow-formal-integration-20261201",
       "exit_code": 0,
       "stdout": "{\n  \"schema\": \"svc-reliability-source-binding-controls/v1\",\n  \"status\": \"PASS\",\n  \"positive_controls\": [\n    \"actual_source_passes\",\n    \"SQL_whitespace_does_not_change_semantics\"\n  ],\n  \"negative_control_count\": 36,\n  \"negative_controls\": [\n    {\n      \"name\": \"counter_without_widening\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"counter_wrong_saturation\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"exponent_clamped_only_after_POWER\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"negative_exponent_guard_removed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"exponent_upper_bound_changed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"delay_cap_changed\",\n      \"rejected\": true,\n      \"reason\": \"SQL delay AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"no_cap_retention_changed\",\n      \"rejected\": true,\n      \"reason\": \"retry cap or no-cap retention branch changed\"\n    },\n    {\n      \"name\": \"delivered_row_guard_removed\",\n      \"rejected\": true,\n      \"reason\": \"failure settlement predicate changed\"\n    },\n    {\n      \"name\": \"permanent_dead_letter_counter_overflow\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"actor_mismatches:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"actor_mismatches:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"actor_mismatches:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retirements:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"retirements: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"retired_children:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:non_strict_keyset\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:wrong_order\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"pending:wrong_limit\",\n      \"rejected\": true,\n      \"reason\": \"pending: comparison/order/limit/parameter mismatch\"\n    },\n    {\n      \"name\": \"child_cursor_uses_workflow_id\",\n      \"rejected\": true,\n      \"reason\": \"retired_children: wrong last-row cursor tuple/key\"\n    },\n    {\n      \"name\": \"retirement_reuses_pending_cursor\",\n      \"rejected\": true,\n      \"reason\": \"retirements: cursor does not bind one active page call\"\n    },\n    {\n      \"name\": \"active_cursor_binding_swapped\",\n      \"rejected\": true,\n      \"reason\": \"actor_mismatches: query/bind/fetch closure changed\"\n    },\n    {\n      \"name\": \"wrap_becomes_unbounded_loop\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"cursor_never_advances\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"wrap_reads_old_cursor_again\",\n      \"rejected\": true,\n      \"reason\": \"complete page helper differs from the two-read transition\"\n    },\n    {\n      \"name\": \"active_phase_is_hidden_in_false_branch\",\n      \"rejected\": true,\n      \"reason\": \"complete active Rust function/control-flow skeleton changed\"\n    },\n    {\n      \"name\": \"production_cursor_reset_each_tick\",\n      \"rejected\": true,\n      \"reason\": \"active producer block/cursor lifetime differs from the model adapter\"\n    },\n    {\n      \"name\": \"production_uses_fresh_cursor_API\",\n      \"rejected\": true,\n      \"reason\": \"active producer block/cursor lifetime differs from the model adapter\"\n    },\n    {\n      \"name\": \"conditional_compilation_disables_mark_attempt_failed\",\n      \"rejected\": true,\n      \"reason\": \"conditional compilation before mark_attempt_failed is outside the adapter\"\n    },\n    {\n      \"name\": \"conditional_compilation_disables_reconcile_pending_inner\",\n      \"rejected\": true,\n      \"reason\": \"conditional compilation before cleanup_retired is outside the adapter\"\n    },\n    {\n      \"name\": \"producer_hidden_after_return\",\n      \"rejected\": true,\n      \"reason\": \"complete active Rust function/control-flow skeleton changed\"\n    },\n    {\n      \"name\": \"producer_hidden_in_false_branch\",\n      \"rejected\": true,\n      \"reason\": \"producer must be directly after AppState creation\"\n    },\n    {\n      \"name\": \"comment_does_not_certify_bad_active_SQL\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    },\n    {\n      \"name\": \"unused_constant_does_not_certify_bad_active_SQL\",\n      \"rejected\": true,\n      \"reason\": \"SQL counter AST differs from the proved arithmetic\"\n    }\n  ]\n}\n",
       "stderr": ""
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "--version"
       ],
-      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "cwd": "~/workspace/worktrees/svc-workflow-formal-integration-20261201",
       "exit_code": 0,
       "stdout": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)\n",
       "stderr": ""
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "--short-version"
       ],
-      "cwd": "/Users/yanfenma/workspace/worktrees/svc-workflow-formal-integration-20261201",
+      "cwd": "~/workspace/worktrees/svc-workflow-formal-integration-20261201",
       "exit_code": 0,
       "stdout": "4.19.0\n",
       "stderr": ""
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-j1",
         "-DwarningAsError=true",
         "-o",
@@ -1506,7 +1506,7 @@
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-j1",
         "-DwarningAsError=true",
         "-o",
@@ -1520,7 +1520,7 @@
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-j1",
         "-DwarningAsError=true",
         "-o",
@@ -1534,7 +1534,7 @@
     },
     {
       "command": [
-        "/Users/yanfenma/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
+        "~/.elan/toolchains/leanprover--lean4---v4.19.0/bin/lean",
         "-j1",
         "-DwarningAsError=true",
         "AxiomAudit.lean"
