@@ -134,6 +134,7 @@ fn build_app(pool: sqlx::PgPool, jwks_url: String) -> axum::Router {
         provisioning_config: ProvisioningConfig::new(Vec::new()),
         execution_control: ExecutionControlConfig {
             max_returns_per_edge: 3,
+            max_assistance_per_node: 5,
         },
         auth_v1_canary_config: AuthV1CanaryConfig {
             enabled: true,

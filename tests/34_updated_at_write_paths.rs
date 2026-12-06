@@ -31,7 +31,7 @@ fn build_app(pool: sqlx::PgPool, jwks_url: &str) -> axum::Router {
         request_timeout_seconds: 30,
         jwks_config: JwksConfig { jwks_url: jwks_url.to_string(), issuer: "auth-service".into(), audience: "svc-workflow".into(), cache_ttl_secs: 300, http_timeout_secs: 5, max_stale_secs: 600, clock_skew_seconds: 60 },
         provisioning_config: ProvisioningConfig::new(vec![]),
-        execution_control: svc_workflow::http::ExecutionControlConfig { max_returns_per_edge: 3 },
+        execution_control: svc_workflow::http::ExecutionControlConfig { max_returns_per_edge: 3, max_assistance_per_node: 5 },
         auth_v1_canary_config: AuthV1CanaryConfig { enabled: true, write_enabled: true, allowed_client_id: "test-client".into(), allowed_sub: String::new(), allowed_delegating_sub: String::new(), jwks_url: jwks_url.to_string(), issuer: "auth-service".into(), audience: "svc-workflow".into(), cache_ttl_secs: 300, http_timeout_secs: 5, max_stale_secs: 600, clock_skew_seconds: 60 },
     };
     http::router(AppState::new(pool, &config), &config)

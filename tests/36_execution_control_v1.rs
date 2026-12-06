@@ -62,6 +62,7 @@ fn build_app_with_policy(
         provisioning_config: ProvisioningConfig::new(vec![]),
         execution_control: ExecutionControlConfig {
             max_returns_per_edge,
+            max_assistance_per_node: 5,
         },
         auth_v1_canary_config: AuthV1CanaryConfig {
             enabled: true,
