@@ -1,7 +1,7 @@
 {
   "status": "PASS_LOCAL_PG_REGRESSIONS",
   "suite": "wake",
-  "repository": "/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/exact-tree",
+  "repository": "~/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/binding/exact-tree",
   "source_head": "a22a0180ebf0775d42f9e54f09eed33a2de9ed25",
   "source_manifest_sha256": "8d9b091703e4157dcc6c408e5e2e1588bb2e2cbcdd7146bfc618cab6cd329452",
   "runner_sha256": "71782d1aba301612f6499eece70dfff156188a57c58c1f92c78224832d8902d2",

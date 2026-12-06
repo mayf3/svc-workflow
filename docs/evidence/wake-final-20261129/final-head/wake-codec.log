@@ -1,4 +1,4 @@
-   Compiling svc-workflow v0.1.0 (/Users/yanfenma/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129)
+   Compiling svc-workflow v0.1.0 (~/workspace/project/svc-workflow/.worktrees/wake-pr142-finalize-20261129)
 warning: unnecessary parentheses around pattern
    --> src/domain/definition/acceptance_binding.rs:746:13
     |
@@ -14,7 +14,7 @@ help: remove these parentheses
 
 warning: `svc-workflow` (lib test) generated 1 warning (run `cargo fix --lib -p svc-workflow --tests` to apply 1 suggestion)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 29.59s
-     Running unittests src/lib.rs (/Users/yanfenma/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/cargo-target/debug/deps/svc_workflow-17a6152183dee447)
+     Running unittests src/lib.rs (~/Documents/Codex/reports/svc-wake-pr142-20261128.we8KZl/lock/cargo-target/debug/deps/svc_workflow-17a6152183dee447)
 
 running 2 tests
 test store::postgres::workflow_instance_repository::wake_transaction::tests::replay_rejection_preserves_status_code_and_hash_bound_detail ... ok

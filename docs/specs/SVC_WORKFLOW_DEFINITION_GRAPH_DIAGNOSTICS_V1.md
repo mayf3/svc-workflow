@@ -83,7 +83,7 @@ deployed source identity. Production source/artifact/readback is required later.
 ## 5. Observations
 
 All observations use the repository/base above, isolated worktree
-`/Users/yanfenma/workspace/worktrees/svc-authoring-usability-v1`, local source,
+`~/workspace/worktrees/svc-authoring-usability-v1`, local source,
 2026-09-06, read-only `sed`, `rg`, and `git rev-parse HEAD:<path>`.
 
 - OBS-GD-001: `src/domain/definition/error.rs` declares GraphValidationError
