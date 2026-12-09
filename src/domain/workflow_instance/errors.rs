@@ -37,6 +37,11 @@ pub enum CreateWorkflowInstanceError {
     /// admission window was exhausted, or a directory read failed. The whole
     /// transaction rolls back — zero business delta.
     AdmissionFailed(AdmissionError),
+    /// An active (non-cancelled, non-archived) instance with the same
+    /// (domain_id, external_reference) already exists — enforced by the
+    /// partial unique index `uq_active_external_reference_per_domain`
+    /// (migration 0036). Deterministic 409 at the HTTP edge.
+    DuplicateActiveExternalReference,
     /// T69 (WF-GS-02, owner-frozen semantics): COMMIT exceeded the remaining
     /// admission-through-commit budget — the server-side outcome is
     /// UNCERTAIN. Fails closed as outcome-unknown; never claimed as success,
@@ -73,6 +78,9 @@ impl fmt::Display for CreateWorkflowInstanceError {
                 "commit exceeded the remaining admission-through-commit budget ({budget_ms} ms); server-side outcome uncertain"
             ),
             Self::DefinitionVersionNotFound => write!(f, "definition version not found"),
+            Self::DuplicateActiveExternalReference => {
+                write!(f, "duplicate active external_reference in domain")
+            }
             Self::VersionNotPublished => write!(f, "definition version is not PUBLISHED"),
             Self::CrossDomainViolation => {
                 write!(

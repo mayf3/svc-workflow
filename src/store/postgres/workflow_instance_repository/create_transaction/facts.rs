@@ -272,7 +272,17 @@ pub(crate) async fn create_on_tx(
     .bind(cmd.execution_class.as_str())
     .execute(&mut **tx)
     .await
-    .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
+    .map_err(|e| {
+        if let Some(db) = e.as_database_error() {
+            if is_active_external_reference_unique_violation(
+                db.code().map(|c| c.to_string()).unwrap_or_default().as_str(),
+                db.constraint().map(|c| c.to_string()).unwrap_or_default().as_str(),
+            ) {
+                return CreateWorkflowInstanceError::DuplicateActiveExternalReference;
+            }
+        }
+        CreateWorkflowInstanceError::StorageError(e.to_string())
+    })?;
 
     // ---------------------------------------------------------------
     // Step 10: Insert WorkflowContextRevision #1
@@ -463,4 +473,35 @@ pub(crate) async fn create_on_tx(
         current_node_visit_id: node_visit_id,
         event_sequence,
     })
+}
+
+/// Recognize the active-external-reference uniqueness violation raised by
+/// migration 0036's partial unique index (CTR-WEC dedup backstop).
+pub(crate) fn is_active_external_reference_unique_violation(
+    code: &str,
+    constraint: &str,
+) -> bool {
+    code == "23505"
+        && constraint.contains("uq_active_external_reference_per_domain")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_active_external_reference_unique_violation;
+
+    #[test]
+    fn matches_only_the_active_external_reference_index() {
+        assert!(is_active_external_reference_unique_violation(
+            "23505",
+            "uq_active_external_reference_per_domain"
+        ));
+        assert!(!is_active_external_reference_unique_violation(
+            "42501",
+            "uq_active_external_reference_per_domain"
+        ));
+        assert!(!is_active_external_reference_unique_violation(
+            "23505",
+            "workflow_command_receipts_principal_id_key"
+        ));
+    }
 }
