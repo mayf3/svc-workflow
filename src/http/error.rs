@@ -141,6 +141,10 @@ impl ApiError {
                 "definition_version_not_found",
                 "definition version not found",
             ),
+            E::DuplicateActiveExternalReference => conflict(
+                "active_external_reference_conflict",
+                "an active instance with the same domain and external_reference already exists",
+            ),
             E::VersionNotPublished => conflict(
                 "version_not_published",
                 "definition version is not published",
