@@ -30,9 +30,9 @@ use super::transition_receipt::{
 use super::transition_validation;
 use super::transition_validation::{
     lock_instance, read_current_visit, read_semantic_model_version, read_source_node,
-    read_target_node, read_transition, resolve_assignee, validate_definition_version_status,
-    validate_principal_enabled, validate_return_references, validate_submission_schema,
-    validate_submission_size,
+    read_target_node, read_transition, resolve_assignee, validate_control_plane_policy,
+    validate_definition_version_status, validate_principal_enabled, validate_return_references,
+    validate_submission_schema, validate_submission_size,
 };
 
 /// Execute the full atomic transition workflow inside a single transaction.
@@ -407,6 +407,17 @@ pub(crate) async fn execute_workflow_transition_atomically(
 
             // Size check
             validation_result!(validate_submission_size(payload));
+
+            // Control-plane thinning guard (CTR-TCP-001): evaluated before
+            // schema validation so the structured `inline_body_forbidden` /
+            // `control_plane_payload_too_large` codes are deterministic even
+            // when the schema itself would reject the unknown keys generically.
+            // Only active when the edge schema declares the reference-only
+            // `x-control-plane` policy.
+            validation_result!(validate_control_plane_policy(
+                &transition.submission_schema,
+                payload,
+            ));
 
             // Schema validation
             validation_result!(validate_submission_schema(

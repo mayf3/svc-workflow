@@ -235,6 +235,16 @@ impl ApiError {
                 "submission_validation_failed",
                 "submission payload failed validation",
             ),
+            E::ControlPlaneInlineBodyForbidden { field } => unprocessable(
+                "inline_body_forbidden",
+                "control-plane policy forbids inline body carrier keys",
+            )
+            .with_details(serde_json::json!({ "field": field })),
+            E::ControlPlanePayloadTooLarge { size, limit } => unprocessable(
+                "control_plane_payload_too_large",
+                "control-plane payload exceeds the declared bound",
+            )
+            .with_details(serde_json::json!({ "size": size, "limit": limit })),
             E::SizeLimitExceeded(detail) => size_limit(size_field(&detail)),
             E::InvalidReturnReferences(detail) => unprocessable(
                 "invalid_return_references",

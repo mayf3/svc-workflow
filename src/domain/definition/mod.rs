@@ -5,6 +5,7 @@
 //! and their version lifecycle.
 
 pub mod acceptance_binding;
+pub mod control_plane;
 pub mod digest;
 pub mod error;
 pub mod graph;

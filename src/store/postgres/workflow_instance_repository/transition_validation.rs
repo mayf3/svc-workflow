@@ -365,6 +365,28 @@ pub(super) fn validate_submission_size(
     Ok(())
 }
 
+/// Validate the submission payload against the edge's control-plane policy
+/// (CTR-TCP-001). No-op unless the schema declares the `x-control-plane`
+/// reference-only keyword; deterministic rejections otherwise.
+pub(super) fn validate_control_plane_policy(
+    schema: &Option<serde_json::Value>,
+    payload: &serde_json::Value,
+) -> Result<(), ExecuteWorkflowTransitionError> {
+    crate::domain::definition::control_plane::enforce_submission_policy(schema, payload).map_err(
+        |violation| {
+            match violation {
+            crate::domain::definition::control_plane::ControlPlaneViolation::InlineBodyForbidden {
+                field,
+            } => ExecuteWorkflowTransitionError::ControlPlaneInlineBodyForbidden { field },
+            crate::domain::definition::control_plane::ControlPlaneViolation::PayloadTooLarge {
+                size,
+                limit,
+            } => ExecuteWorkflowTransitionError::ControlPlanePayloadTooLarge { size, limit },
+        }
+        },
+    )
+}
+
 /// Validate submission payload against a JSON schema.
 pub(super) fn validate_submission_schema(
     schema: &Option<serde_json::Value>,
