@@ -213,6 +213,16 @@ impl From<ExecuteWorkflowTransitionError> for ReviseContextAndTransitionError {
             ExecuteWorkflowTransitionError::SubmissionValidationFailed(detail) => {
                 Self::SubmissionValidationFailed(detail)
             }
+            ExecuteWorkflowTransitionError::ControlPlaneInlineBodyForbidden { field } => {
+                Self::SubmissionValidationFailed(format!(
+                    "inline_body_forbidden: inline body carrier key '{field}' is forbidden"
+                ))
+            }
+            ExecuteWorkflowTransitionError::ControlPlanePayloadTooLarge { size, limit } => {
+                Self::SubmissionValidationFailed(format!(
+                    "control_plane_payload_too_large: payload is {size} bytes, over the {limit} byte bound"
+                ))
+            }
             ExecuteWorkflowTransitionError::SizeLimitExceeded(detail) => {
                 Self::SizeLimitExceeded(detail)
             }

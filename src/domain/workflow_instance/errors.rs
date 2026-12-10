@@ -431,6 +431,17 @@ pub enum ExecuteWorkflowTransitionError {
     SubmissionRequired,
     /// Submission payload failed schema validation.
     SubmissionValidationFailed(String),
+    /// Control-plane guard (CTR-TCP-001): the transition schema declares
+    /// reference-only mode and the payload carries an inline body carrier key.
+    ControlPlaneInlineBodyForbidden {
+        field: String,
+    },
+    /// Control-plane guard (CTR-TCP-001): the transition schema declares
+    /// reference-only mode and the payload serialization exceeds the bound.
+    ControlPlanePayloadTooLarge {
+        size: usize,
+        limit: u32,
+    },
     InvalidInput(String),
     ContextValidationFailed(String),
     /// Submission payload exceeds size limits.
@@ -498,6 +509,20 @@ impl fmt::Display for ExecuteWorkflowTransitionError {
             Self::SubmissionValidationFailed(detail) => {
                 write!(f, "submission validation failed: {}", detail)
             }
+            Self::ControlPlaneInlineBodyForbidden { field } => {
+                write!(
+                    f,
+                    "control-plane policy forbids inline body carrier key '{}'",
+                    field
+                )
+            }
+            Self::ControlPlanePayloadTooLarge { size, limit } => {
+                write!(
+                    f,
+                    "control-plane payload is {} bytes, over the {} byte bound",
+                    size, limit
+                )
+            }
             Self::SizeLimitExceeded(detail) => write!(f, "size limit exceeded: {}", detail),
             Self::InvalidReturnReferences(detail) => {
                 write!(f, "invalid RETURN references: {}", detail)
@@ -550,6 +575,8 @@ pub fn transition_error_code(err: &ExecuteWorkflowTransitionError) -> i32 {
         | ExecuteWorkflowTransitionError::ContextValidationFailed(_) => 422,
         ExecuteWorkflowTransitionError::SubmissionRequired => 422,
         ExecuteWorkflowTransitionError::SubmissionValidationFailed(_) => 422,
+        ExecuteWorkflowTransitionError::ControlPlaneInlineBodyForbidden { .. } => 422,
+        ExecuteWorkflowTransitionError::ControlPlanePayloadTooLarge { .. } => 422,
         ExecuteWorkflowTransitionError::SizeLimitExceeded(_) => 413,
         ExecuteWorkflowTransitionError::InvalidReturnReferences(_) => 422,
         ExecuteWorkflowTransitionError::ReturnPolicyExhausted { .. } => 409,
@@ -586,6 +613,12 @@ pub fn transition_error_label(err: &ExecuteWorkflowTransitionError) -> &'static 
         ExecuteWorkflowTransitionError::SubmissionRequired => "submission_required",
         ExecuteWorkflowTransitionError::SubmissionValidationFailed(_) => {
             "submission_validation_failed"
+        }
+        ExecuteWorkflowTransitionError::ControlPlaneInlineBodyForbidden { .. } => {
+            "inline_body_forbidden"
+        }
+        ExecuteWorkflowTransitionError::ControlPlanePayloadTooLarge { .. } => {
+            "control_plane_payload_too_large"
         }
         ExecuteWorkflowTransitionError::SizeLimitExceeded(_) => "size_limit_exceeded",
         ExecuteWorkflowTransitionError::InvalidReturnReferences(_) => "invalid_return_references",

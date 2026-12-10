@@ -329,6 +329,25 @@ pub(crate) async fn revise_context_and_transition_atomically(
     if let Err(error) = validate_schema(&context_schema, &command.context_payload, "context") {
         deterministic_failure!(error);
     }
+    // Control-plane thinning guard (CTR-TCP-001): evaluated before schema
+    // validation so the structured rejection is deterministic; only active
+    // when the edge schema declares the reference-only `x-control-plane`
+    // policy.
+    if let Err(violation) = crate::domain::definition::control_plane::enforce_submission_policy(
+        &transition.submission_schema,
+        &command.submission_payload,
+    ) {
+        deterministic_failure!(ReviseContextAndTransitionError::SubmissionValidationFailed(
+            format!("{}: {}", violation.code(), match &violation {
+                crate::domain::definition::control_plane::ControlPlaneViolation::InlineBodyForbidden { field } => {
+                    format!("inline body carrier key '{}' is forbidden", field)
+                }
+                crate::domain::definition::control_plane::ControlPlaneViolation::PayloadTooLarge { size, limit } => {
+                    format!("payload is {size} bytes, over the {limit} byte bound")
+                }
+            })
+        ));
+    }
     if let Err(error) = validate_schema(
         &transition.submission_schema,
         &command.submission_payload,
