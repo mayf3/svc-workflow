@@ -1,7 +1,12 @@
 ---
 spec_id: SVC_WORKFLOW_DELEGATION_AND_ESCALATION_AUTHORITY_V1
 title: 委派披露、拒绝互证与受管升级判定
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 7e2fc2477c58b8896554b8db757175cbcea87caa
+accepted_proposal_spec_sha256: a0d1e4b8d374c78b4db76ae6ff5d44ff381d81e8e46e04b8fd9d837963daf615
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -42,7 +47,7 @@ Svc 拥有原生可见性、受信请求坐标、现行授权、epoch、有限�
 
 ## 3. Authority and dependencies
 
-本次以头部的 `candidate_base` 为固定基线。Product V13 的 CTR-V6-006..010、024..028 和 Architecture v0.4.7 的 CTR-ARCH-032..040 限制了普通权限、审计对外面和跨仓信任。新增的同域披露与互证信任需先由本次 [Product V14](../product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V14.md) 和 [Architecture v0.4.8](../architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_8.md) 的完整后继独立审定。两者当前均为提案。
+本次以头部的 `candidate_base` 为固定基线。Product V13 的 CTR-V6-006..010、024..028 和 Architecture v0.4.7 的 CTR-ARCH-032..040 限制了普通权限、审计对外面和跨仓信任。新增的同域披露与互证信任需先由本次 [Product V14](../product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V14.md) 和 [Architecture v0.4.8](../architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_8.md) 的完整后继独立审定。两份后继及本规格同步接受，合入 main 后生效。
 
 | 既有权威或参考（本仓均固定到上述基线） | 关系 |
 |---|---|
@@ -50,6 +55,8 @@ Svc 拥有原生可见性、受信请求坐标、现行授权、epoch、有限�
 | [ADH V1](SVC_WORKFLOW_ASSISTANCE_DECISION_HANDOFF_V1.md) CTR-ADH-001/005/006/007 和第 13 节、[Execution Control V3](SVC_WORKFLOW_EXECUTION_CONTROL_V3.md)、[Owner Obligation V3](SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3.md)、[存储 V0.3](../contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md) | REUSE 原 Case、原 Owner 命令和 managed effect、既有 T7 分流、命令哈希、业务事件与权限边界。新见证为服务在写点证明这些前提的内部结果，不给既有调用者增加必填输入。 |
 | [Core #722 协议坐标](https://github.com/mayf3/dsh-agent-core/blob/ca84dec36f31d67191f9c79411279dd7712f3a08/docs/specs/AGENT_CORE_WORKFLOW_DELEGATION_PROJECTION_POLARITY_V1.md) | 外部提案，M5B-DEP-001..004 的互操作目标。该 SHA 仅作接口对齐坐标，未获接受，不是 Svc 规范生效或实施的前置依赖。Svc 以本仓授权为准，双方实际联用前须验证各自已接受规格和实现的兼容性。 |
 | [primitives 固定模型](https://github.com/mayf3/primitives/tree/5a389dc9aa233e8014522565d68321c200d87240/domains/agent-workflow/lean/AgentWorkflow) | `M5Boundary`、`M5CoreCases`、`M5GateCases` 只作可执行比较依据，不授予运行权限。 |
+
+以下保留起草阶段路由，当前状态以头部及第 13 节为准。
 
 ~~~text
 SPEC_GOVERNANCE_MODE = AUTHOR
@@ -89,9 +96,9 @@ NEXT_ACTION = REVIEW
 
 ## 8. Decisions
 
-- **DEC-M5B-001**（mayf3 待审）。使用单域、单目标、单次发布裁决。拒绝沿用全局列表或委托人凭据，避免把读取权传播为执行权。
-- **DEC-M5B-002**（mayf3 待审）。在 Svc 内关联两类证据，防止凭响应猜测存在性或向普通调用者开放审计。
-- **DEC-M5B-003**（mayf3 待审）。用出生事实和写点短期见证落实 ADH，消除开关竞争及静态引用永久有效的假设。
+- **DEC-M5B-001**（Root 受权接受）。使用单域、单目标、单次发布裁决。拒绝沿用全局列表或委托人凭据，避免把读取权传播为执行权。
+- **DEC-M5B-002**（Root 受权接受）。在 Svc 内关联两类证据，防止凭响应猜测存在性或向普通调用者开放审计。
+- **DEC-M5B-003**（Root 受权接受）。用出生事实和写点短期见证落实 ADH，消除开关竞争及静态引用永久有效的假设。
 
 ## 9. Contracts
 
@@ -221,4 +228,4 @@ Svc 只在内部对照以下两个来源。它们与原拒绝关联在同一个�
 
 ## 13. Open questions
 
-规范性待定义项为零。本提案待独立语义审查和有权接受。不存在生产启用、业务验收或真实 Grant 变更结论。
+规范性待定义项为零。独立语义审查通过后，用户明确授权的本轮 M5 非生产规格维护者 Root 于 2026-12-12 接受本规格和两份上位后继。最终接受头由 PR #153 的接受记录绑定，仍须独立终审。不存在生产启用、业务验收或真实 Grant 变更结论。

@@ -1,6 +1,11 @@
 ---
 authority_id: SVC_WORKFLOW_ARCHITECTURE_V0_4_8
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 7e2fc2477c58b8896554b8db757175cbcea87caa
+accepted_proposal_spec_sha256: 6e03d772e57ec1aaaf57527bd3b0d3aba457dbc283dda55549f5aabeb7e81c0e
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
 authority_kind: architecture
 owning_repository: mayf3/svc-workflow
 implementation_authority: none
@@ -19,9 +24,9 @@ candidate_base: 77a75e5fa2d1ed6660e22b5153c1e13ca1641c3c
 
 # Architecture v0.4.8 — authorization at publication
 
-This proposed whole successor carries the complete normative v0.4.7 body below. Its only new trust boundary implements the bounded Product V14 decisions CTR-P14-001..003. Under CTR-ARCH-040, no further reach can be inferred. CTR-ARCH-032..039 remain in force, including the closed legacy interfaces and the absence of any audit-read or export surface.
+This accepted whole successor carries the complete normative v0.4.7 body below. Its only new trust boundary implements the bounded Product V14 decisions CTR-P14-001..003. Under CTR-ARCH-040, no further reach can be inferred. CTR-ARCH-032..039 remain in force, including the closed legacy interfaces and the absence of any audit-read or export surface.
 
-**Decision DEC-A48-001 (mayf3, proposed).** Keep native access and disclosure separate. Serialize publication with the authority changes that could invalidate it. Cached approvals and generic audit access would break revocation or the masked-read boundary.
+**Decision DEC-A48-001 (accepted by Root under delegated M5 authority).** Keep native access and disclosure separate. Serialize publication with the authority changes that could invalidate it. Cached approvals and generic audit access would break revocation or the masked-read boundary.
 
 ## Contracts
 

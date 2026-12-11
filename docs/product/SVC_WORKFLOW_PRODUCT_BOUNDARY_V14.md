@@ -1,6 +1,11 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V14
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 7e2fc2477c58b8896554b8db757175cbcea87caa
+accepted_proposal_spec_sha256: fb778f2dfa0bcbee23fe656f607efac93da08a32741b9c7b793652c2bad6f68d
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
 authority_kind: product_direction
 owning_repository: mayf3/svc-workflow
 implementation_authority: none
@@ -19,9 +24,9 @@ candidate_base: 77a75e5fa2d1ed6660e22b5153c1e13ca1641c3c
 
 ## Scope and precedence
 
-This proposed whole successor carries the complete normative V13 body below. The following bounded delta governs only a versioned, explicitly enabled, single-Domain exchange. Every other V13 obligation and acceptance condition continues. In particular CTR-V6-006..010 and CTR-V6-024..028 retain Domain isolation, exactly two global permissions, the publication barrier, replay and the audit export ban. No new global role, automatic binding or production activation follows from this proposal.
+This accepted whole successor carries the complete normative V13 body below. The following bounded delta governs only a versioned, explicitly enabled, single-Domain exchange. Every other V13 obligation and acceptance condition continues. In particular CTR-V6-006..010 and CTR-V6-024..028 retain Domain isolation, exactly two global permissions, the publication barrier, replay and the audit export ban. No new global role, automatic binding or production activation follows from this proposal.
 
-**Decision DEC-P14-001 (mayf3, proposed).** A current assignee may arrange narrowly disclosed collaboration with a second Principal even when the latter lacks native Instance access. A pre-existing same-Domain policy decision independent of both agents must authorize that exact disclosure. Sharing credentials, broadening native detail visibility or treating an error as evidence of existence would invalidate the separation of actors.
+**Decision DEC-P14-001 (accepted by Root under delegated M5 authority).** A current assignee may arrange narrowly disclosed collaboration with a second Principal even when the latter lacks native Instance access. A pre-existing same-Domain policy decision independent of both agents must authorize that exact disclosure. Sharing credentials, broadening native detail visibility or treating an error as evidence of existence would invalidate the separation of actors.
 
 ## Contracts and acceptance
 
