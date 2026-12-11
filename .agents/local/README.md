@@ -108,11 +108,32 @@ SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V3
   paired_authority: AGENT_CORE_WORKFLOW_PREREQUISITE_ORCHESTRATION_V3
   superseded_by: SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V4
 
+SVC_WORKFLOW_PRODUCT_BOUNDARY_V14
+  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V14.md
+  kind: product_direction
+  status: accepted by Root under delegated M5 authority, effective after #153 merges to main
+  acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
+  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V13
+
+SVC_WORKFLOW_ARCHITECTURE_V0_4_8
+  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_8.md
+  kind: architecture
+  status: accepted by Root under delegated M5 authority, effective after #153 merges to main
+  acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
+  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_7
+
+SVC_WORKFLOW_DELEGATION_AND_ESCALATION_AUTHORITY_V1
+  path: docs/specs/SVC_WORKFLOW_DELEGATION_AND_ESCALATION_AUTHORITY_V1.md
+  kind: implementation_spec
+  status: accepted by Root under delegated M5 authority, effective after #153 merges to main
+  acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
+
 SVC_WORKFLOW_PRODUCT_BOUNDARY_V13
   path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md
   kind: product_direction
-  status: accepted under ROOT_OWNER_ACCEPTANCE.json; effective after paired lifecycle commit pair is merged to main
+  status: superseded
   supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V12
+  superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V14
 
 SVC_WORKFLOW_PRODUCT_BOUNDARY_V12
   path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V12.md
@@ -124,8 +145,9 @@ SVC_WORKFLOW_PRODUCT_BOUNDARY_V12
 SVC_WORKFLOW_ARCHITECTURE_V0_4_7
   path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md
   kind: architecture
-  status: accepted under ROOT_OWNER_ACCEPTANCE.json; effective after paired lifecycle commit pair is merged to main
+  status: superseded
   supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_6
+  superseded_by: SVC_WORKFLOW_ARCHITECTURE_V0_4_8
 
 SVC_WORKFLOW_ARCHITECTURE_V0_4_6
   path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_6.md
@@ -335,10 +357,10 @@ Authoring, independent semantic review, and acceptance are distinct acts. A revi
 ## Governing and persistence locations
 
 ```text
-PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md (accepted; effective after paired lifecycle commit pair merges to main)
-PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md (accepted; effective after paired lifecycle commit pair merges to main)
-ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V13.md (effective after paired lifecycle commit pair merges to main)
-ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_7.md (effective after paired lifecycle commit pair merges to main)
+PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V14.md (accepted, effective after #153 merges to main)
+PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_8.md (accepted, effective after #153 merges to main)
+ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V14.md (accepted, effective after #153 merges to main)
+ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_8.md (accepted, effective after #153 merges to main)
 ARCHITECTURE_REFINEMENTS = docs/architecture/
 LEGACY_IMPLEMENTATION_CONTRACTS = docs/contracts/
 EXTERNAL_HTTP_CONTRACT_BUNDLE = contracts/workflow-http/
