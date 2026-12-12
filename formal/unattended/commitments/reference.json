@@ -1,0 +1,10 @@
+{
+  "artifactId": "blog-outline",
+  "mediaType": "text/markdown",
+  "rootInstanceId": "example",
+  "rootVisitId": "example-visit",
+  "sha256": "236921f9d44e9f8ef51aff320938328dbabe4a7dfcbafb2051c343f96e30adc8",
+  "sizeBytes": 12,
+  "version": "local-v1",
+  "workbenchId": "local"
+}

@@ -1,0 +1,251 @@
+{
+  "approval10": {
+    "properties": {
+      "approvalNotes": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "artifactTransport": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "text",
+              "base64"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "sourcePath": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "sourcePath",
+          "sha256"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "approvalNotes",
+      "artifactTransport"
+    ],
+    "type": "object"
+  },
+  "approval9": {
+    "properties": {
+      "approvalNotes": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "approvalNotes"
+    ],
+    "type": "object"
+  },
+  "consent7": {
+    "properties": {
+      "authorizationEvidence": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "authorizationSource": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "authorizedAt": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "platform": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "authorizationEvidence",
+      "platform",
+      "authorizationSource",
+      "authorizedAt"
+    ],
+    "type": "object"
+  },
+  "outline10": {
+    "properties": {
+      "artifactTransport": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "text",
+              "base64"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "sourcePath": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "sourcePath",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "outlineRef": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "outlineSha256": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "outlineRef",
+      "outlineSha256",
+      "artifactTransport"
+    ],
+    "type": "object"
+  },
+  "outline9": {
+    "properties": {
+      "outlineRef": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "outlineSha256": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "outlineRef",
+      "outlineSha256"
+    ],
+    "type": "object"
+  },
+  "readback7": {
+    "properties": {
+      "contentVersion": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "platformReadback": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "postId": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "url": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "verificationResult": {
+        "const": "passed"
+      }
+    },
+    "required": [
+      "url",
+      "postId",
+      "contentVersion",
+      "platformReadback",
+      "verificationResult"
+    ],
+    "type": "object"
+  },
+  "verdict10": {
+    "properties": {
+      "artifactTransport": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "text",
+              "base64"
+            ],
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "sourcePath": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "sourcePath",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "summary": {
+        "type": "string"
+      },
+      "verificationResult": {
+        "enum": [
+          "passed"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "summary",
+      "verificationResult",
+      "artifactTransport"
+    ],
+    "type": "object"
+  },
+  "verdict9": {
+    "properties": {
+      "summary": {
+        "type": "string"
+      },
+      "verificationResult": {
+        "enum": [
+          "passed",
+          "failed"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "summary",
+      "verificationResult"
+    ],
+    "type": "object"
+  }
+}
