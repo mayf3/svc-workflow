@@ -114,6 +114,40 @@ async fn publish_upgrade(pool: &PgPool, graphs: &Value) -> Value {
     )
     .await
     .unwrap();
+    if split_domains() {
+        let repair = Origin::load(pool, 0).await;
+        assert_ne!(repair.owner_id, owner);
+        // Identical draft and expected revision. Only the actor and its
+        // command key differ. On replay, both existing receipts are read.
+        let state =
+            "SELECT to_jsonb(v) FROM workflow_definition_versions v WHERE definition_version_id=$1";
+        let before: Value = sqlx::query_scalar(state)
+            .bind(dv)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let denied = governance_publish_version(
+            pool,
+            repair.owner_id,
+            &format!("oc-foreign-publish:{dv}"),
+            "isolated",
+            dv,
+            Some(revision.clone()),
+            common::admitting_gate(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (denied.status_code(), denied.label()),
+            (404, "definition_not_found")
+        );
+        let after: Value = sqlx::query_scalar(state)
+            .bind(dv)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+    }
     let published = governance_publish_version(
         pool,
         owner,

@@ -12,7 +12,12 @@ WITH article AS (
               JOIN workflow_instances i ON i.workflow_instance_id=b.root AND i.domain_id=b.domain_id
                 AND i.definition_version_id=b.definition_version AND i.execution_class='BUSINESS'
               JOIN workflow_assistance_cases c ON c.workflow_instance_id=b.root AND c.node_visit_id=b.visit
-              WHERE b.domain_id=o.domain_id AND b.owner_id=o.owner_id) AS enrolled,
+              JOIN domain_role_bindings ob ON ob.domain_id=b.domain_id AND ob.principal_id=b.owner_id
+                AND ob.role_key='DOMAIN_OWNER' AND ob.enabled) AS enrolled,
+           (SELECT count(*) FROM oc_lab.origins b WHERE b.domain_id=o.domain_id AND b.owner_id=o.owner_id)
+               AS article_enrolled,
+           (SELECT owner_id FROM oc_lab.origins WHERE slot=0) AS repair_owner,
+           (SELECT domain_id FROM oc_lab.origins WHERE slot=0) AS repair_domain,
            (SELECT count(*)=3 FROM pg_trigger
               WHERE tgenabled IN ('O','A') AND (tgrelid,tgname) IN (
                 ('workflow_definition_versions'::regclass,'trg_definition_version_immutable'),

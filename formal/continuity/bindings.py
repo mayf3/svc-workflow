@@ -20,7 +20,9 @@ def principal(name):
 
 def context(rows):
     require(
-        len({(r["domain"], r["owner"]) for r in rows}) == 1 and len({root_key(r) for r in rows}) == 4,
+        tuple(r["slot"] for r in rows) in {(0,), (1, 2, 3), (0, 1, 2, 3)}
+        and len({(r["domain"], r["owner"]) for r in rows}) == 1
+        and len({root_key(r) for r in rows}) == len(rows),
         "not one known population",
     )
     first = rows[0]

@@ -275,6 +275,58 @@ def upgrade_control():
                     resolved=resolved, advanced=advanced, provenance=lab.provenance)
 
 
+def split_control(positive_run):
+    # The outer test supervisor can compare all four. Each authority only
+    # sees its own deliveries, registrations and current-row checks.
+    authorities = {}
+
+    def deliver(row):
+        key = row["domain"], row["owner"]
+        return authorities.setdefault(key, TestAuthority()).deliver(row)
+
+    def verify(index, phase, row):
+        return authorities[row["domain"], row["owner"]](index, phase, row)
+
+    with laboratory(verify, split=True) as lab:
+        binding = lab.bind_source(BASE, "https://github.com/mayf3/svc-workflow/pull/160", _hash(positive_run))
+        original = lab.open(deliver=deliver)
+        authority = [authorities[r["domain"], r["owner"]] for r in original]
+        _require(len(authorities) == 2 and authority[0] is not authority[1] and
+                 authority[1] is authority[2] is authority[3] and
+                 [len(a.delivered) for a in authorities.values()] == [1, 3], "wrong Owner partition")
+        cross = lab.provenance["cross_domain"]
+        _require(cross["before"] == cross["after"] and cross["added_receipts"] == 4
+                 and all(d["actor"] != d["owner"] and d["actor_domain"] != d["domain"]
+                         and d["response"] == 403 and d["case_response"] == 404 for d in cross["denials"]),
+                 "unverified foreign Owner check")
+        _require(lab.upgrade_read() is None, "premature split publication")
+        lost = _interrupt(lab, "upgrade", lab.publish_upgrade)
+        observed = lab.upgrade_read()
+        published = lab.publish_upgrade()
+        _require(published == observed and published["article_enrolled"] == 3 and published["enrolled"] == 4
+                 and published["owner"] == original[1]["owner"] and published["domain"] == original[1]["domain"]
+                 and published["foreign_publish_response"] == 404
+                 and published["foreign_publish_command"] != published["publish_command"]
+                 and lab.read() == original, "foreign publication succeeded or article cohort changed")
+        # Keep one group blocked while the other completes, then issue an
+        # independent grant for each of the three remaining original cases.
+        for i, row in enumerate(original):
+            authority[i].register("resolve", row)
+            resolution = lab.resolve(i)
+            _require(resolution["resolution"]["actor"] == row["owner"], "wrong Owner resolved case")
+            authority[i].register("advance", resolution)
+            result = lab.advance(i)
+            _require(result["node"] == row["goal"] and result["origin_submissions"] == 1
+                     and result["definition_version"] == row["definition_version"], "wrong split endpoint")
+            if i == 0:
+                _require(result["source_binding"] == binding and lab.read()[1:] == original[1:]
+                         and not authority[1].expected, "repair admission crossed into article domain")
+        final = lab.read()
+        _require(lab.upgrade_read() == observed, "second domain version changed")
+        return dict(original=original, final=final, published=published, lost_reply_exit=lost,
+                    provenance=lab.provenance)
+
+
 def run():
     started = datetime.now(UTC).isoformat()
     positive_run = positive()
@@ -282,6 +334,7 @@ def run():
                   python=sys.version.split()[0], check_sha256=digest(HERE / "check.py"),
                   build_sha256=digest(HERE / "build.py"), positive=positive_run,
                   source_control=source_control(positive_run), upgrade_control=upgrade_control(),
+                  split_control=split_control(positive_run),
                   held=held(), remedy_without_predecessor=remedy_without_predecessor(),
                   missing_delivery=missing_delivery(), duplicates=controls(),
                   finished=datetime.now(UTC).isoformat())

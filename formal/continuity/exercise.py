@@ -63,7 +63,7 @@ def controls(facts, inventory, diff):
         None,
     ):
         reject(lambda invalid=invalid: native_run({**call, "payloadHash": invalid}))
-    if facts["scenario"] == "held":
+    if facts["scenario"] in ("held", "split-held"):
         return
     changed = deepcopy(facts)
     changed["release"]["definition_sha256"] = changed["release"]["graph_sha256"]

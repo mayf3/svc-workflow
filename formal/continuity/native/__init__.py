@@ -17,7 +17,7 @@ import subprocess as sp
 import sys
 
 from .build import BASE, HERE, INPUT, ISOLATE, METHOD, digest
-from .upgrade import verify_upgrade
+from .upgrade import _sign, verify_upgrade
 
 ROOT = HERE.parents[2]
 WORK = ROOT / "target"
@@ -194,11 +194,12 @@ def _correlate(slot, row, native):
 
 
 class _Lab:
-    def __init__(self, temp, binary, info, sock, env, version, verify):
+    def __init__(self, temp, binary, info, sock, env, version, verify, split):
         self._root, self._binary, self._sock = temp, binary, sock
         self._home = temp / "test"
         self._home.mkdir(mode=0o700)
-        self._env = dict(env, HOME=str(self._home), TMPDIR=str(self._home))
+        self._split = split
+        self._env = dict(env, HOME=str(self._home), TMPDIR=str(self._home), OC_SPLIT="1" if split else "0")
         self._verify = verify
         self._session = (sock.stat().st_dev, sock.stat().st_ino)
         self._queries = {"sql": (HERE / "read.sql").read_bytes(), "upgrade-sql": (HERE / "upgrade.sql").read_bytes()}
@@ -211,9 +212,13 @@ class _Lab:
                           upgrade_verifier_sha256=digest(HERE / "upgrade.py"),
                           module_sha256=digest(HERE / "__init__.py"), isolated=True)
 
+        if split:
+            self._queries["split-sql"] = (HERE / "split.sql").read_bytes()
+            self._info["split_sql_sha256"] = sha256(self._queries["split-sql"]).hexdigest()
+
     @property
     def provenance(self):
-        return dict(self._info, processes=deepcopy(self._trace))
+        return dict(deepcopy(self._info), processes=deepcopy(self._trace))
 
     def _run(self, phase, extra=None):
         _private(self._root)
@@ -270,6 +275,42 @@ class _Lab:
         _require(result == self._plan, "pre-delivery fact changed")
         return result
 
+    def _groups(self, rows):
+        return all(len({r[k] for r in rows[1:]}) == 1 and (rows[0][k] != rows[1][k]) == self._split
+                   for k in ("domain", "owner"))
+
+    def _cross_domain(self, rows):
+        before = self._run("split-sql")
+        _require(not before["denials"] and len(before["scope"]) == 4, "invalid initial split")
+        for i, row in enumerate(rows):
+            foreign = rows[0 if i else 1]
+            expected = dict(slot=i, owner=row["owner"], domain=row["domain"], root=row["root"], case=row["case"],
+                            actor=foreign["owner"], actor_domain=foreign["domain"])
+            _require(before["scope"][i] == expected, "unexpected cross-domain grant")
+        native = self._run("split-check")
+        after = self._run("split-sql")
+        _require(after["scope"] == before["scope"] and before["facts_sha256"] == after["facts_sha256"]
+                 and after["receipts"] == before["receipts"] + 4 and len(native) == len(after["denials"]) == 4
+                 and len({d["command"] for d in after["denials"]}) == 4 and self.read() == rows,
+                 "foreign Owner changed a business fact or escaped audit")
+        for row, scope, denial, actual in zip(rows, before["scope"], after["denials"], native, strict=True):
+            request = dict(commandSchemaVersion="v1", commandType="RESOLVE_WORKFLOW_ASSISTANCE",
+                           routeParameters=dict(assistanceCaseId=row["case"]),
+                           requestBody=dict(principalId=scope["actor"], body=dict(
+                               expectedWorkflowStateVersion=row["version"],
+                               resolution=dict(message="Isolated foreign Owner refusal control."))))
+            _require(all(denial[k] == v for k, v in scope.items())
+                     and denial["request_sha256"] == _sign(request)
+                     and denial["response_sha256"] == _sign(dict(error="not_domain_owner"))
+                     and all(actual[k] == denial[k] for k in ("slot", "actor", "case", "root", "error", "response"))
+                     and actual["detail_visible"] is False and actual["case_response"] == 404
+                     and actual["case_error"] == "assistance_case_not_found_or_not_visible"
+                     and actual["response"] == 403 and actual["error"] == "not_domain_owner",
+                     "missing foreign Owner denial")
+            denial.update(actual)
+        self._info["cross_domain"] = dict(before=before["facts_sha256"], after=after["facts_sha256"],
+                                          denials=after["denials"], added_receipts=4)
+
     def open(self, deliver=None):
         """Create the four Assistance cases, optionally after four real isolated deliveries."""
         _require(self._plan is None and (deliver is None or callable(deliver)) and
@@ -277,7 +318,7 @@ class _Lab:
         self._run("prepare")
         self._plan = self._run("plan")
         _require(len(self._plan) == 4 and [r["source_binding"] for r in self._plan] == [self._source, None, None, None]
-                 and len({r["domain"] for r in self._plan}) == 1 and
+                 and self._groups(self._plan) and
                  all(len({r[k] for r in self._plan}) == 4 for k in
                      ("root", "visit", "intent", "attempt", "slot")), "ambiguous pre-delivery facts")
         receipts = []
@@ -298,13 +339,15 @@ class _Lab:
                              "attempt", "baseline", "definition", "definition_version", "graph_version",
                              "platform", "creator", "context_sha256")),
                      "opened a different original")
+        if self._split:
+            self._cross_domain(rows)
         self._initial = deepcopy(rows)
         return rows
 
     def read(self):
         sql = self._run("sql")
         _require(len(sql) == 4 and [x["source_binding"] for x in sql] == [self._source, None, None, None]
-                 and len({x["domain"] for x in sql}) == 1 and
+                 and self._groups(sql) and
                  all(len({x[k] for x in sql}) == 4 for k in ("root", "visit", "intent", "case", "creator"))
                  and sql[2]["definition_version"] == sql[3]["definition_version"]
                  and sql[2]["definition"] == sql[3]["definition"],
@@ -325,7 +368,8 @@ class _Lab:
     def upgrade_read(self):
         """Observe the original article family without changing either version."""
         _require(self._initial is not None, "open the original cohort first")
-        result = verify_upgrade(self._run("upgrade-sql"), self._initial[1])
+        result = verify_upgrade(self._run("upgrade-sql"), self._initial[1],
+                                self._initial[0] if self._split else None)
         _require(self._published is None or result == self._published, "published article changed")
         return result
 
@@ -386,9 +430,9 @@ class _Lab:
 
 
 @contextmanager
-def laboratory(verify):
+def laboratory(verify, *, split=False):
     """One fresh cluster per batch. Test-only Owner and graph controls are closed by default."""
-    _require(callable(verify), "trusted host verifier required")
+    _require(callable(verify) and type(split) is bool, "trusted verifier and explicit fixture mode required")
     _private(WORK)
     # macOS UDS paths must fit in 103 bytes in the designated worktree.
     temp = WORK / ("n" + secrets.token_hex(2))
@@ -396,7 +440,7 @@ def laboratory(verify):
     try:
         binary, info = _binary(temp)
         with _isolate().database(temp) as (sock, env, version):
-            yield _Lab(temp, binary, info, sock, env, version, verify)
+            yield _Lab(temp, binary, info, sock, env, version, verify, split)
     finally:
         _require(not (temp / "pg/postmaster.pid").exists(), "private PG not stopped")
         _private(temp)

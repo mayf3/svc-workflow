@@ -192,8 +192,14 @@ async fn prepare(pool: &PgPool, graphs: &Value) {
     .await
     .unwrap();
     let q = WorkflowQueryService::new(pool.clone());
+    let split = split_domains();
     let mut scope = None;
     for (i, (_, v, cut, _)) in PLANS.iter().copied().enumerate() {
+        // Start a second isolated Domain with its own Owner. Both
+        // distribution roots subsequently use this same article scope.
+        if split && i == 1 {
+            scope = None;
+        }
         let graph = graph_for(graphs, i);
         let t = if i == 3 {
             second_distribution(pool, graph).await
@@ -658,6 +664,77 @@ async fn act(pool: &PgPool, graphs: &Value, phase: &str) {
     panic!("goal outside frozen graph bound")
 }
 
+fn split_domains() -> bool {
+    match env::var("OC_SPLIT").unwrap().as_str() {
+        "1" => true,
+        "0" => false,
+        _ => panic!("invalid fixture scope"),
+    }
+}
+
+// Fixed two-way control. No caller-supplied actor, case, role or payload.
+async fn split_denials(pool: &PgPool) -> Vec<Value> {
+    use svc_workflow::application::workflow_instance::assistance::get_assistance_case;
+    assert!(split_domains());
+    let q = WorkflowQueryService::new(pool.clone());
+    let mut checks = Vec::new();
+    for slot in 0..4 {
+        let o = Origin::load(pool, slot).await;
+        let actor = Origin::load(pool, usize::from(slot == 0)).await.owner_id;
+        assert!(o.pending && o.owner_id != actor && o.actor != actor);
+        let detail = q
+            .get_workflow_instance_detail_with_authorized_actions(
+                GetWorkflowInstanceDetail {
+                    actor_principal_id: actor,
+                    workflow_instance_id: o.root,
+                },
+                ActionCredential {
+                    execute_scope: true,
+                    write_gate_open: true,
+                    max_returns_per_edge: 5,
+                },
+            )
+            .await;
+        assert!(matches!(
+            detail,
+            Err(WorkflowQueryError::WorkflowInstanceNotFoundOrNotVisible)
+        ));
+        get_assistance_case(pool, o.owner_id, o.case_id)
+            .await
+            .unwrap();
+        let hidden = get_assistance_case(pool, actor, o.case_id)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            hidden,
+            AssistanceError::AssistanceCaseNotFoundOrNotVisible
+        ));
+        let command = ResolveAssistanceCommand {
+            principal_id: PrincipalId::from_uuid(actor),
+            idempotency_key: format!("oc-foreign:{}", o.case_id),
+            command_schema_version: "v1".into(),
+            assistance_case_id: AssistanceCaseId::from_uuid(o.case_id),
+            expected_workflow_state_version: o.baseline + 1,
+            resolution: AssistancePayload {
+                message: "Isolated foreign Owner refusal control.".into(),
+                supporting_payload: None,
+            },
+        };
+        let denied = resolve_assistance(pool, command.clone()).await.unwrap_err();
+        assert!(matches!(denied, AssistanceError::NotDomainOwner));
+        assert!(matches!(
+            resolve_assistance(pool, command).await,
+            Err(AssistanceError::NotDomainOwner)
+        ));
+        checks.push(
+            json!({"slot":slot, "actor":actor, "case":o.case_id, "root":o.root,
+            "detail_visible":false, "case_response":hidden.status_code(),"case_error":hidden.code(),
+            "response":denied.status_code(),"error":denied.code()}),
+        );
+    }
+    checks
+}
+
 #[tokio::test]
 async fn native_session() {
     let phase = env::var("OC_PHASE").unwrap();
@@ -670,6 +747,7 @@ async fn native_session() {
         "open" => open_cases(&pool, &graphs).await,
         "human" => rows.push(census(&pool, &graphs).await),
         "upgrade" => rows.push(publish_upgrade(&pool, &graphs).await),
+        "split-check" => rows = split_denials(&pool).await,
         "read" => {
             let q = WorkflowQueryService::new(pool.clone());
             for i in 0..PLANS.len() {

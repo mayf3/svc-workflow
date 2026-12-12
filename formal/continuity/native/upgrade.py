@@ -86,7 +86,7 @@ def _commands(receipts, scope, current):
     return result
 
 
-def verify_upgrade(raw, original):
+def verify_upgrade(raw, original, repair=None):
     scope, versions, receipts = raw["article"], raw["versions"], raw["receipts"]
     _require(scope and original["slot"] == scope["slot"] == 1 and original["family"] == "article9"
              and scope["instances"] == scope["enrolled"] == scope["cases"] == 4 and scope["immutable"]
@@ -94,6 +94,13 @@ def verify_upgrade(raw, original):
              and scope["original_definition_version"] == original["definition_version"]
              and scope["original_graph_version"] == original["graph_version"] == 9
              and [v["number"] for v in versions] in ([9], [9, 10]), "article or denominator changed")
+    scope = scope.copy()
+    other = repair if repair is not None else original
+    local = scope.pop("article_enrolled")
+    _require(local == (3 if repair else 4) and scope.pop("repair_domain") == other["domain"]
+             and scope.pop("repair_owner") == other["owner"] and
+             (not repair or (other["slot"] == 0 and other["owner"] != original["owner"]
+                             and other["domain"] != original["domain"])), "article scope changed")
     definitions, graphs = _fixtures("definitions.json"), _fixtures("graphs.json")
     old = versions[0]
     _require(old["id"] == original["definition_version"] and old["roots"] == 1
@@ -115,6 +122,23 @@ def verify_upgrade(raw, original):
              and _sign(new["doc"]) == new["native_digest"], "unverified publication")
     after, graph = _project(new, definitions["article10"], actors)
     _require(before != after and graph == graphs["article10"], "wrong article10 graph")
+    if repair:
+        # Same draft and CAS input, opposite Owner. The 404 is a distinct
+        # failed publication receipt and cannot substitute for a success.
+        denied = [r for r in receipts if r["principal_id"] == repair["owner"]]
+        receipts = [r for r in receipts if r["principal_id"] != repair["owner"]]
+        _require(len(denied) == 1, "missing foreign publication refusal")
+        row = denied[0]
+        expected = dict(commandType="DEFINITION_PUBLISH", command=dict(
+            definitionVersionId=new["id"], expectedRevision=new["native_digest"]))
+        _require(row["command_type"] == expected["commandType"] and row["request_hash"] == _sign(expected)
+                 and row["receipt_status"] == "COMPLETED" and row["response_status"] == 404
+                 and row["response_body"] == {"error": "definition_not_found"}
+                 and row["response_digest"] == _sign(row["response_body"]) and row["completed_at"]
+                 and row["purpose"] == "oc-foreign-publish" and row["target"] == new["id"]
+                 and row["separators"] == 1, "wrong foreign publication refusal")
+        scope.update(article_enrolled=local, foreign_publish_command=row["command_id"],
+                     foreign_publish_response=row["response_status"], foreign_publish_error=row["response_body"]["error"])
     return dict(**scope, family="article10", definition_version=new["id"], graph_version=new["number"],
                 status=new["status"], published_at=new["published_at"], new_instances=new["roots"],
                 native_digest=new["native_digest"], original_definition_sha256=before, definition_sha256=after,

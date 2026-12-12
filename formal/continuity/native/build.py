@@ -34,7 +34,7 @@ def digest(path):
 
 def crate():
     # Include the original graph creation and runner methods, omitting the
-    # former suite's drivers. Reuse one Domain/Owner binding for all roots.
+    # former suite's drivers. Reuse a Domain/Owner binding within each group.
     seed = (OLD / "paths.rs").read_text().split("async fn demonstrate(", 1)[0]
     seed = seed.replace("g: Value, version: i32) -> Task",
                         "g: Value, version: i32, scope: Option<(Uuid, Uuid)>) -> Task")

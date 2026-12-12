@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from itertools import product
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,16 @@ from sources import HERE, HOME, encode, require, scratch, sha
 
 LEAN = Path(os.environ.get("LEAN_BIN", HOME / ".elan/toolchains/leanprover--lean4---v4.19.0/bin/lean"))
 BASIS = {"propext", "Quot.sound", "Classical.choice"}
-SECTIONS = {"Assurance", "Custody", "Limits", "Lineage", "Durability"}
+SECTIONS = {
+    "Assurance",
+    "Custody",
+    "Limits",
+    "Lineage",
+    "Durability",
+    "Progress",
+    "Coherence",
+    "CommitBoundary",
+}
 
 
 def lean(tmp, *argv):
@@ -158,6 +168,7 @@ def local_vectors():
             map(flag, (l == e.Lifecycle.ACTIVE, s == e.Status.ACTIVE, a == e.Executor.AGENT))
         )
         yield "agent-pool", "Assurance.hr " + args, d.hr_agent(l, s, a)
+    yield from reviewed_vectors()
     yield from account_vectors()
     yield from authority_vectors()
     for raw in ("a" * 64, "f" * 63, "A" * 64, "1" * 65, "0" * 64, "x" * 64, "0" * 63 + "1"):
@@ -182,10 +193,112 @@ def local_vectors():
             yield "wire", f'(Lineage.parse "{arg}".toList).isSome', ok
 
 
+def reviewed_vectors():
+    from continuity.test_decisions import AccountTests, CaseTests
+    from continuity.test_engine import Fixture, ROOT, OTHER, install
+    from continuity.engine import Engine
+
+    c = CaseTests()
+    c.setUp()
+    modes = list(product((False, True), repeat=4))
+    for managed, review, binding, accepted in modes:
+        for linked in (False, True, None):
+            for closed, present, actions in (
+                (False, False, True),
+                (True, True, False),
+                (True, True, True),
+                (False, True, True),
+            ):
+                current = replace(
+                    c.case if closed else c.open,
+                    managed=managed,
+                    review_effect=review,
+                    policy_digest=ref("policy", 1) if managed else None,
+                    linked=linked,
+                    binding=ref("bind", 1) if binding else None,
+                    linked_acceptance=accepted,
+                    actions=c.open.actions if actions else (),
+                    resolution=c.marker if present else None,
+                    birth=e.Birth.MANAGED if managed else e.Birth.LEGACY,
+                    escalation_guard=True,
+                )
+                result = c.decide(current)
+                l = "none" if linked is None else "some " + flag(linked)
+                bits = ",".join(map(flag, (binding, accepted, closed, present, actions)))
+                row = f"⟨{flag(managed)},{flag(review)},{l},{bits}⟩"
+                yield "owner-path", f"Coherence.ownerGate {row}", bool(result.owner_actions)
+                yield "consumed", f"Coherence.resumeGate {row}", result.resume
+    for flags in product((True, False), repeat=6):
+        cfg, stored, triggered, executed, business, source = flags
+        actual = d.Versions(cfg, cfg, cfg, cfg, stored, triggered, executed, business, source, True)
+        yield "runtime", "CommitBoundary.ready " + " ".join(map(flag, flags)), actual.ok
+    a = AccountTests()
+    a.setUp()
+    for t in (8, 9, 10):
+        for name in ("effects", "receipts", "reads"):
+            (proof,) = getattr(a.item, name)
+            new = a.proof(proof.source, proof.fact, observed=t)
+            result = a.report(replace(a.item, **{name: (new,)}), a.other)
+            yield "cutoff", f"CommitBoundary.spans [9,{t}] 9", result.unattended is True
+    for state in (e.Outcome.ABSENT, e.Outcome.UNKNOWN, e.Outcome.DENIED):
+        second = a.proof(S.PLATFORM, replace(a.effect, outcome=state))
+        answer = a.report(a.item, replace(a.other, effects=(second,)))
+        yield (
+            "misplaced",
+            f"Coherence.uniqueApplied 1 1 [⟨1,1,1,.applied⟩,⟨2,1,1,.{state.name.lower()}⟩]",
+            answer.clear,
+        )
+    for phase, now in product(("RESERVE", "STAGE", "SWITCH", "ACCEPT"), (10, 11, 12)):
+        with scratch() as tmp:
+            plan = install(tmp)
+            host = Fixture(plan)
+            require(Engine(plan, host).enroll().status == "ENROLLED", "not enrolled")
+            host.grant = replace(host.grant, first=False)
+            host.facts[ROOT.key] = replace(host.facts[ROOT.key], expires=11)
+
+            def delay(point, host=host, phase=phase, now=now):
+                if point == phase + ":before":
+                    host.grant = replace(host.grant, now=now)
+
+            report = Engine(plan, host, checkpoint=delay).step()
+            yield (
+                "last-window",
+                f"CommitBoundary.usable [⟨10,11⟩,⟨10,80⟩] 1 1 {now}",
+                report.status == "REPAIRED",
+            )
+    with scratch() as tmp:
+        plan = install(tmp, roots=(ROOT, OTHER))
+        host = Fixture(plan)
+        require(Engine(plan, host).enroll().status == "ENROLLED", "not enrolled")
+        host.grant = replace(host.grant, first=False)
+
+        def changing(root):
+            fact = host.facts[root.key]
+            if root == ROOT:
+                host.facts[root.key] = replace(fact, version=fact.version + 1)
+            return fact
+
+        host.observe = changing
+        a1 = Engine(plan, host).step()
+        a2 = Engine(plan, host).step()
+        yield (
+            "fairness",
+            "(Progress.tryReserve 2 ⟨0,0,none⟩ true false).cursor == 1",
+            (
+                a1.status == "BLOCKED"
+                and a1.remaining == ROOT.budget
+                and a2.status == "REPAIRED"
+                and a2.root == OTHER.key
+            ),
+        )
+
+
 def native_vectors(folder):
     report = json.loads((folder / "run.json").read_bytes())
     require(
-        report["full"] and set(report["runs"]) == {"installed", "upstream", "held", "partial"},
+        report["full"]
+        and set(report["runs"])
+        == {"installed", "upstream", "held", "partial", "split", "split-no-read", "split-held"},
         "a complete run is required",
     )
     for name, entry in report["runs"].items():
@@ -214,7 +327,7 @@ def native_vectors(folder):
                 f"Assurance.rejoin {flag(closed)} {flag(ended)} true true",
                 observed["resume"],
             )
-        for check in (run["recovery"] or {}).get("audit", ()):
+        for check in [c for r in (run["recovery"], run["secondary"]) if r for c in r["audit"]]:
             if "high" in check:
                 yield (
                     "readers",

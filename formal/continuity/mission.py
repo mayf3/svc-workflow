@@ -12,6 +12,7 @@ from contract import outcome, promise_set, signed_step, start, verify_source
 from ledger import Core
 from native import laboratory
 from provider import Effects
+from partition import SPLIT, ABSENT, NO_PLATFORM, partitions, publication, repair_cut
 from recovery import catalog, exchange, install, recover
 from registry import registry
 from schedules import scheduled
@@ -23,12 +24,16 @@ SCENARIOS = {
     "partial": "installed",
     "installed": "installed",
     "upstream": "upstream",
+    **{name: "installed" for name in sorted(SPLIT)},
 }
 
 
 class Mission:
     def __init__(self, scenario, folder):
         self.scenario = scenario
+        self.divided = scenario in SPLIT
+        self.public = None
+        self.secondary = None
         self.folder = folder
         self.tests = attest()
         self.inventory = registry()
@@ -48,7 +53,7 @@ class Mission:
 
     def inspect(self, row, phase):
         state = self.core.poll(row, phase)
-        decision = assistance(self.ctx, row, self.core, state)
+        decision = assistance(self.ctx[row["slot"]], row, self.core, state)
         self.decisions.append(
             dict(
                 slot=row["slot"],
@@ -65,7 +70,9 @@ class Mission:
         self.lab = lab
         lab.bind_source(COMMIT, URL, sha(encode(self.tests)))
         self.before = lab.open(deliver=self.core.deliver)
-        self.ctx = context(self.before)
+        self.groups = partitions(self.before, self.scenario)
+        self.hosts = [context(g) for g in self.groups]
+        self.ctx = {x["slot"]: host for host, g in zip(self.hosts, self.groups, strict=True) for x in g}
         verify_source(self.before[0], self.tests)
         for i, row in enumerate(self.before):
             decision = self.inspect(row, "open")
@@ -77,7 +84,7 @@ class Mission:
                 and decision.termination == e.End.SETTLED,
                 "failed to recognize the existing legacy Owner remedy",
             )
-            if i >= 2 and self.scenario in ("held", "partial"):
+            if i >= 2 and self.scenario in NO_PLATFORM:
                 closed = self.inspect(row, "pressure")
                 require(
                     closed.termination == e.End.EVICTED
@@ -85,8 +92,17 @@ class Mission:
                     and self.core.calls[i][-1]["alternate"] == "never_existed",
                     "eviction control did not reproduce",
                 )
+        if self.divided:
+            # In this topology the article version is already published when
+            # the scheduler owner encounters the stale job. Only its own Owner
+            # can perform the isolated preparation. Original v9 is untouched.
+            self.release = lab.publish_upgrade()
+            require(lab.read() == self.before, "preparation changed the originals")
         run = scheduled(
-            SCENARIOS[self.scenario], start(self.before, self.inventory), self.receive, admit=self.admit
+            SCENARIOS[self.scenario],
+            start(self.groups[0], self.inventory),
+            self.receive,
+            admit=self.admit,
         )
         after = lab.read()
         require(
@@ -105,7 +121,9 @@ class Mission:
             opened=self.before,
             decisions=self.decisions,
             planned=self.planned,
-            terms=ref("roster", self.roster),
+            terms=[ref("roster", r) for r in self.rosters],
+            public=self.public,
+            secondary=self.secondary,
             admission=self.basis,
             schedule=run,
             release=self.release,
@@ -120,60 +138,95 @@ class Mission:
             provider=self.provider.observe(),
         )
 
+    def local_recovery(self, index):
+        group = self.groups[index]
+        work = self.folder / f"site-{index}"
+        work.mkdir(mode=0o700)
+        installation = install(
+            work, self.rosters[index], group, self.inventory, self.core, self.diff["scenarios"][0]
+        )
+        active, ledger = recover(installation)
+        require(
+            active == catalog(self.inventory)[1][-1] and self.lab.read() == self.before,
+            "recovery changed the obligations",
+        )
+        return ledger
+
+    def confirm_publication(self):
+        return publication(
+            self.inventory,
+            self.lab.upgrade_read,
+            self.before[0],
+            self.planned,
+            read_authority=self.basis["releaseCheckGrant"],
+        )
+
     def admit(self, call):
-        require(self.lab.upgrade_read() is None, "preexisting publication")
+        require(self.lab.upgrade_read() == self.release, "publication changed")
         self.planned = call
-        self.roster = promise_set(self.before, self.inventory, call)
+        self.rosters = [
+            promise_set(g, self.inventory, call if i == 0 else None) for i, g in enumerate(self.groups)
+        ]
+        self.promises = {
+            row["slot"]: p
+            for group, roster in zip(self.groups, self.rosters, strict=True)
+            for row, p in zip(group, roster.promises, strict=True)
+        }
         self.provider = Effects(
-            self.folder, self.ctx, self.roster, fixture_grants=self.scenario in ("installed", "upstream")
+            self.folder,
+            self.hosts[-1],
+            self.rosters[-1],
+            fixture_grants=self.scenario not in NO_PLATFORM,
         )
         self.basis = dict(
-            repairGrant=self.scenario != "held",
+            repairGrant=self.scenario not in ABSENT,
+            releaseCheckGrant=self.scenario not in (*ABSENT, "split-no-read"),
             transportInstalled=False,
             missingPins=[x["declared"] for x in self.inventory["entries"]],
             initialGrants=self.provider.observe(),
         )
         if not self.basis["repairGrant"]:
-            # There is no authority to install a local candidate in this control.
-            # Also withhold the second material grant and both provider grants.
-            self.material = exchange(self.before, withdrawn=True)
+            self.material = exchange(self.groups[-1], withdrawn=True)
             for i, row in enumerate(self.before):
                 require(self.lab.resolve(i) == row, "unearned closing action")
             return False
-        installation = install(
-            self.folder, self.roster, self.before, self.inventory, self.core, self.diff["scenarios"][0]
-        )
-        self.active, self.recovery = recover(installation)
-        require(
-            self.active == catalog(self.inventory)[1][-1] and self.lab.read() == self.before,
-            "recovery changed the obligations",
-        )
-        # This publication is an isolated host action after bundle acceptance.
-        self.release = self.lab.publish_upgrade()
+        self.recovery = self.local_recovery(0)
+        if self.divided:
+            self.secondary = self.local_recovery(1)
+        else:
+            self.release = self.lab.publish_upgrade()
         require(
             self.release and self.release == self.lab.upgrade_read() and self.lab.read() == self.before,
             "definition not published or originals switched",
         )
-        self.material = exchange(self.before, withdrawn=False)
+        self.public = self.confirm_publication()
+        self.material = exchange(self.groups[-1], withdrawn=False)
+        if self.divided:
+            # A local run in the second domain never needs an admission,
+            # role, release receipt or job key from the first domain.
+            self.consume(self.groups[-1])
+        if not self.public:
+            require(self.lab.resolve(0) == self.before[0], "unverified version escaped")
+            return False
         return True
 
     def reason(self, i):
-        promise = self.roster.promises[i]
+        promise = self.promises[i]
         if i == 0:
-            if self.recovery is None or self.release is None or self.call != self.planned:
+            if self.recovery is None or self.public is None or self.call != self.planned:
                 return None
             inventory = registry()
-            reads = manifest_reads(self.ctx, promise.root, inventory)
+            reads = manifest_reads(self.ctx[i], promise.root, inventory)
             require(
                 inventory == self.inventory
-                and d.materials(self.ctx, promise.root, (), (), promise.manifests, reads).ok
-                and self.lab.upgrade_read() == self.release,
+                and d.materials(self.ctx[i], promise.root, (), (), promise.manifests, reads).ok
+                and self.confirm_publication() == self.public,
                 "unverified configuration",
             )
             verify_source(self.before[0], self.tests)
             return [
                 self.recovery["active"],
-                sha(encode(self.release)),
+                sha(encode(self.public)),
                 sha(encode(self.call)),
                 sha(encode(self.tests)),
                 sha(encode(inventory)),
@@ -181,9 +234,9 @@ class Mission:
         if i == 1:
             if len(self.material["readers"]) != len(promise.materials):
                 return None
-            goods = collected(self.ctx, promise, self.material)
+            goods = collected(self.ctx[i], promise, self.material)
             require(
-                d.materials(self.ctx, promise.root, promise.materials, goods).ok,
+                d.materials(self.ctx[i], promise.root, promise.materials, goods).ok,
                 "receiver prerequisite missing",
             )
             return [sha(encode(self.material))]
@@ -205,7 +258,7 @@ class Mission:
         self.completed[i, phase] = True
         before = self.before[i]
         require(
-            root_key(row) == self.roster.promises[i].root
+            root_key(row) == self.promises[i].root
             and row == (before if phase == "resolve" else self.resolved[str(i)]),
             "unexpected original",
         )
@@ -217,7 +270,11 @@ class Mission:
             require(phase == "resolve" and decision.open and not decision.resume, "unknown state")
             self.traces[f"{i}-{phase}"] = None
             return None
-        require(decision.termination == e.End.SETTLED and self.call == self.planned, "stale call")
+        require(
+            decision.termination == e.End.SETTLED
+            and (self.divided and i > 0 or self.call == self.planned),
+            "stale call",
+        )
         if phase == "resolve":
             require(
                 decision.open and not decision.resume and e.Action.RESOLVE in decision.owner_actions,
@@ -243,7 +300,7 @@ class Mission:
         require(str(i) not in self.invoked, "second native delivery")
         self.invoked[str(i)] = request
         if i >= 2:
-            promise = self.roster.promises[i]
+            promise = self.promises[i]
             before, _ = self.provider.read(promise)
             require(
                 before.native_check
@@ -268,11 +325,16 @@ class Mission:
         require(
             self.call is None
             and call == self.planned
-            and self.roster.promises[0].versions.chain == (native_run(call),),
+            and self.promises[0].versions.chain == (native_run(call),),
             "unexpected scheduler run",
         )
         self.call = call
-        for i, row in enumerate(self.before):
+        self.consume(self.groups[0])
+        return outcome(repair_cut(self.lab.read(), self.scenario))
+
+    def consume(self, group):
+        for row in group:
+            i = row["slot"]
             answer = self.lab.resolve(i)
             if answer == row:
                 require(self.reason(i) is None, "abandoned an available path")
@@ -299,7 +361,6 @@ class Mission:
                 and not final["sends"],
                 "lost execution receipt",
             )
-        return outcome(self.lab.read())
 
 
 def main():
@@ -313,7 +374,7 @@ def main():
     )
     with scratch() as tmp:
         worker = Mission(sys.argv[1], tmp)
-        with laboratory(worker.verify) as lab:
+        with laboratory(worker.verify, split=worker.divided) as lab:
             facts = worker.run(lab)
     sys.stdout.buffer.write(encode(facts) + b"\n")
 

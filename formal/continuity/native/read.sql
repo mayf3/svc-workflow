@@ -124,6 +124,8 @@ WITH successes AS (
        AND (o.slot<2 OR ctx.payload->>'publisher_principal'=o.owner_id::text)
     JOIN workflow_definition_versions dv ON dv.definition_version_id=o.definition_version
        AND dv.version_status='PUBLISHED' AND dv.semantic_model_version=3
+    JOIN workflow_definitions wd ON wd.workflow_definition_id=dv.workflow_definition_id
+       AND wd.domain_id=o.domain_id AND NOT wd.archived
     JOIN workflow_node_visits v ON v.node_visit_id=w.current_node_visit_id AND v.workflow_instance_id=o.root
     JOIN workflow_node_definitions n ON n.node_id=v.node_id AND n.definition_version_id=o.definition_version
     JOIN workflow_node_visits v0 ON v0.node_visit_id=o.visit AND v0.workflow_instance_id=o.root AND v0.assignee_principal_id=o.actor
@@ -146,6 +148,9 @@ WITH successes AS (
     WHERE current_user='unattended_fixture' AND current_database()='svc_prereq_20261029_impl_unattended'
       AND inet_server_addr() IS NULL AND current_setting('listen_addresses')=''
       AND current_setting('port')='55439' AND current_setting('transaction_read_only')='on'
+      AND NOT EXISTS (SELECT 1 FROM domain_role_bindings f WHERE f.principal_id=o.owner_id AND f.enabled
+                       AND (f.domain_id<>o.domain_id OR f.role_key<>'DOMAIN_OWNER'))
+      AND NOT EXISTS (SELECT 1 FROM global_role_bindings g WHERE g.principal_id=o.owner_id AND g.enabled)
       AND (SELECT count(*) FROM workflow_instances)=4 AND (SELECT count(*) FROM workflow_assistance_cases)=4
 )
 SELECT coalesce(jsonb_agg(to_jsonb(observed) ORDER BY slot),'[]'::jsonb) FROM observed;

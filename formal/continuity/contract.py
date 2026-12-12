@@ -33,12 +33,15 @@ def promise_set(rows, inventory, call):
     # Freeze the expected future identity, never treat it as a receipt.
     roots = tuple(root_key(r) for r in rows)
     require(
-        len(set(roots)) == len(rows) == 4 and all(row["slot"] == i for i, row in enumerate(rows)),
+        len(set(roots)) == len(rows)
+        and tuple(row["slot"] for row in rows) in ((0,), (1, 2, 3), (0, 1, 2, 3))
+        and len({(r["domain"], r["owner"]) for r in rows}) == 1,
         "missing original at enrollment",
     )
     bindings = manifests(inventory)
     promises = []
-    for i, row in enumerate(rows):
+    for root, row in zip(roots, rows, strict=True):
+        i = row["slot"]
         goal = ref("goal", GOALS[i], row["family"], row["goal"])
         subject = ref("subject", row["definition"], row["context_sha256"])
         version = ref("revision", row["definition_version"], row["visit"])
@@ -48,7 +51,7 @@ def promise_set(rows, inventory, call):
         sources = ()
         if i == 0:
             plan = e.VersionPlan(
-                revision(inventory), (native_run(call),), ref("purpose", roots[i], goal), (SOURCE,)
+                revision(inventory), (native_run(call),), ref("purpose", root, goal), (SOURCE,)
             )
             sources = bindings
         elif i == 1:
@@ -66,10 +69,10 @@ def promise_set(rows, inventory, call):
                     ref("intent", row["intent"]),
                 ),
             )
-        outputs = (ref("expected", roots[i], subject, goal, version),)
+        outputs = (ref("expected", root, subject, goal, version),)
         promises.append(
             e.Promise(
-                roots[i],
+                root,
                 goal,
                 subject,
                 version,

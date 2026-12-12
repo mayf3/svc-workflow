@@ -16,6 +16,7 @@ from bindings import (
     d,
     e,
     manifest_reads,
+    materials_for,
     manifests,
     ref,
     root_key,
@@ -133,11 +134,13 @@ def install(folder, roster, rows, inventory, core, diff):
         ctx.now + 300,
         enabled=True,
     )
-    return Record(plan, roster, tuple(rows), inventory, tuple(core.originals[i] for i in range(4)), diff)
+    return Record(
+        plan, roster, tuple(rows), inventory, tuple(core.originals[row["slot"]] for row in rows), diff
+    )
 
 
 def exchange(rows, *, withdrawn):
-    row = rows[1]
+    row = next((r for r in rows if r["slot"] == 1), rows[0])
     edge = row["submissions"][row["before_submissions"] - 1]
     return transport(
         b"fixture note",
@@ -257,7 +260,16 @@ class PrivateHost:
             # launch. The native exchange must reject the second consumer.
             lost = probe.phase == "POST" and config["exchange"] == "single-grant"
             raw = exchange(r.rows, withdrawn=lost)
-            promise = r.roster.promises[1]
+            # A one-root repair runs a local receiver capability control.
+            # This does not import the article or evidence from another domain.
+            local = next((p for p in r.roster.promises if p.materials), None)
+            if local is None:
+                require(len(r.rows) == 1 and r.rows[0]["slot"] == 0, "wrong transport fixture")
+                local = replace(
+                    r.roster.promises[0],
+                    materials=materials_for(r.rows[0], manifests(inventory)[1].workbench),
+                )
+            promise = local
             received = collected(
                 self.ctx, replace(promise, materials=promise.materials[: len(raw["readers"])]), raw
             )

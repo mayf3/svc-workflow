@@ -21,6 +21,7 @@ from bindings import (
 )
 from contract import SOURCE, outcome, promise_set, signed_step, verify_source
 from mission import SCENARIOS
+from partition import ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
 from native import PLANS
 from recovery import catalog, optimize
 from sources import HEAD_SVC, PINS, encode, require, scratch, sha
@@ -79,19 +80,57 @@ def check_configuration(batch, rows, inventory, diff):
     schedule = batch["schedule"]
     version = batch["release"]
     require(batch["compatibility"] == diff, "unrepeatable native reader comparison")
-    if not report:
+    name = batch["scenario"]
+    check_isolation(batch)
+    require(
+        batch["admission"]["repairGrant"] == (name not in ABSENT)
+        and batch["admission"]["releaseCheckGrant"] == (name not in (*ABSENT, "split-no-read")),
+        "test authority mismatch",
+    )
+    if name in ABSENT:
         require(
-            version is None
-            and not batch["admission"]["repairGrant"]
+            (version is not None) == (name in SPLIT)
+            and report is None
+            and batch["secondary"] is None
+            and batch["public"] is None
             and schedule == dict(phase="withheld", oldRevision=1, count=0),
             "work without admission",
         )
         return
+    check_recovery(report, inventory, diff)
+    if name in SPLIT:
+        check_recovery(batch["secondary"], inventory, diff)
+        require(
+            set(x["intent"] for x in report["audit"]).isdisjoint(
+                x["intent"] for x in batch["secondary"]["audit"]
+            ),
+            "shared intent",
+        )
+    else:
+        require(batch["secondary"] is None, "unexpected enrollment")
+    check_publication(version, rows, inventory)
+    public = publication(
+        inventory,
+        lambda: version,
+        rows[0],
+        batch["planned"],
+        read_authority=batch["admission"]["releaseCheckGrant"],
+    )
+    require(public == batch["public"], "unsupported release attestation")
+    if not public:
+        require(
+            name == "split-no-read" and schedule == dict(phase="withheld", oldRevision=1, count=0),
+            "unexpected scheduler activity",
+        )
+        return
+    check_schedule(batch, schedule)
+
+
+def check_recovery(report, inventory, diff):
     before, choices = catalog(inventory)
     active = choices[-1]
     require(
-        batch["admission"]["repairGrant"]
-        and list(active.hashes) == report["post"]
+        list(active.hashes) == report["post"]
         and list(before.hashes) == report["pre"]
         and active.key == report["active"]
         and (report["generation"], report["spent"], report["initialOptions"], report["nextOptions"])
@@ -120,6 +159,10 @@ def check_configuration(batch, rows, inventory, diff):
         == [choices[0].key, choices[1].key, before.key, before.key, active.key],
         "no full restoration",
     )
+
+
+def check_publication(version, rows, inventory):
+    active = catalog(inventory)[1][-1]
     original = rows[1]
     import json
 
@@ -137,13 +180,16 @@ def check_configuration(batch, rows, inventory, diff):
         and version["publish_command"],
         "failed version and population check",
     )
+
+
+def check_schedule(batch, schedule):
     require(
         schedule["phase"] == "complete"
         and schedule["state"] == "succeeded"
         and schedule["revisions"] == [1, 2, 3, 4]
         and schedule["call"] == batch["planned"]
         and schedule["call"]["revision"] == 4
-        and schedule["accepted"] == outcome(batch["after"])
+        and schedule["accepted"] == outcome(repair_cut(batch["after"], batch["scenario"]))
         and schedule["deliveries"] == 0
         and schedule["staleRejected"]
         and schedule["foreignRejected"]
@@ -165,7 +211,7 @@ def check_native(batch, ctx, i):
     records = [x for x in batch["decisions"] if x["slot"] == i]
     closed = final["status"] == "RESOLVED"
     phases = ["planned", "open"]
-    if i >= 2 and batch["scenario"] in ("held", "partial"):
+    if i >= 2 and batch["scenario"] in NO_PLATFORM:
         phases.append("pressure")
     phases.append("inspect")
     if closed:
@@ -266,7 +312,7 @@ def inspect_edges(batch, i, p):
     if i == 0:
         basis = [
             batch["recovery"]["active"],
-            sha(encode(batch["release"])),
+            sha(encode(batch["public"])),
             sha(encode(batch["planned"])),
             sha(encode(batch["source"])),
             sha(encode(batch["inventory"])),
@@ -312,7 +358,7 @@ def version_proofs(ctx, p, batch, inventory):
     job = batch["schedule"]
     actual = native_run(job["call"])
     source = batch["source"]
-    published = batch["release"]
+    published = batch["public"]
     execution = sha(encode(job))
     target = e.Target(manifests(inventory)[1], *batch["recovery"]["post"][1:])
     readings = manifest_reads(ctx, root, inventory)
@@ -349,8 +395,8 @@ def version_proofs(ctx, p, batch, inventory):
                 target,
                 plan.task,
                 execution,
-                outcome(batch["after"]),
-                job["accepted"] == outcome(batch["after"]),
+                outcome(repair_cut(batch["after"], batch["scenario"])),
+                job["accepted"] == outcome(repair_cut(batch["after"], batch["scenario"])),
             ),
         ),
         (
@@ -380,10 +426,10 @@ def version_proofs(ctx, p, batch, inventory):
 
 
 def check_provider(batch, ctx, roster):
-    granted = batch["scenario"] in ("installed", "upstream")
+    granted = batch["scenario"] not in NO_PLATFORM
     expected = {}
     grants = {}
-    for i, p in enumerate(roster.promises[2:], 2):
+    for i, p in enumerate(roster.promises[-2:], 2):
         (k,) = p.operations
         handle = ref("operation", p.root, k)
         if granted:
@@ -408,7 +454,7 @@ def check_provider(batch, ctx, roster):
     return expected
 
 
-def account_items(ctx, roster, batch, inventory):
+def account_items(ctx, roster, batch, inventory, group):
     goods = batch["material"]
     require(
         not goods["bodyOnControl"]
@@ -420,9 +466,10 @@ def account_items(ctx, roster, batch, inventory):
         and goods["commit"] == PINS["upstream"][1],
         "not isolated receiver evidence",
     )
-    effects = check_provider(batch, ctx, roster)
+    effects = check_provider(batch, ctx, roster) if group[-1]["slot"] == 3 else {}
     items = []
-    for i, p in enumerate(roster.promises):
+    for member, p in zip(group, roster.promises, strict=True):
+        i = member["slot"]
         if not check_native(batch, ctx, i):
             items.append(d.Item(p.root))
             continue
@@ -504,12 +551,11 @@ def counterchecks(ctx, roster, items, member, trace):
 def audit(batch, inventory, diff, observation):
     rows = check_start(batch, inventory)
     check_configuration(batch, rows, inventory, diff)
-    roster = promise_set(rows, inventory, batch["planned"])
-    key = ref("roster", roster)
-    require(batch["terms"] == key, "altered denominator")
-    ctx = context(rows)
-    items = account_items(ctx, roster, batch, inventory)
-    membership = bind(ctx, S.MEMBERSHIP, key, e.Membership(roster))
+    groups = partitions(rows, batch["scenario"])
+    accounts = []
+    keys = []
+    mints = []
+    negatives = {}
     require(
         observation["closedInput"]
         and observation["sameInputs"]
@@ -517,24 +563,52 @@ def audit(batch, inventory, diff, observation):
         and observation["sha256"] == sha(encode(batch)),
         "not observed as a single fixed run",
     )
-    trace = bind(ctx, S.INTERVENTION, key, e.Intervention(roster, True, ()))
-    account = d.account(ctx, roster, membership, items, trace)
-    count = {"held": 0, "partial": 2, "installed": 4, "upstream": 4}[batch["scenario"]]
-    require(
-        account.total == 4
-        and account.accepted == count
-        and account.remaining == 4 - count
-        and account.unattended == (count == 4)
-        and account.clear == (count == 4)
-        and not account.personal
-        and not account.new
-        and not account.terminated
-        and [x.accepted for x in account.rows] == [i < count for i in range(4)],
-        "wrong original results",
-    )
-    negatives = counterchecks(ctx, roster, items, membership, trace) if count == 4 else {}
+    for index, group in enumerate(groups):
+        roster = promise_set(group, inventory, batch["planned"] if index == 0 else None)
+        key = ref("roster", roster)
+        keys.append(key)
+        ctx = context(group)
+        items = account_items(ctx, roster, batch, inventory, group)
+        membership = bind(ctx, S.MEMBERSHIP, key, e.Membership(roster))
+        trace = bind(ctx, S.INTERVENTION, key, e.Intervention(roster, True, ()))
+        account = d.account(ctx, roster, membership, items, trace)
+        if mints:
+            foreign = mints[0]
+            require(
+                d.account(ctx, roster, foreign, items, trace).total is None, "accepted a foreign roster"
+            )
+        mints.append(membership)
+        require(
+            account.total == len(group)
+            and not account.personal
+            and not account.new
+            and not account.terminated
+            and account.unattended == account.clear,
+            "unknown local results",
+        )
+        if len(group) == 4 and account.clear:
+            negatives = counterchecks(ctx, roster, items, membership, trace)
+        accounts.append(account)
+    require(batch["terms"] == keys, "altered denominator")
+    accepted = [r.accepted for acc in accounts for r in acc.rows]
+    expected = {
+        "held": [False] * 4,
+        "split-held": [False] * 4,
+        "partial": [True, True, False, False],
+        "split-no-read": [False, True, True, True],
+    }.get(batch["scenario"], [True] * 4)
+    require(accepted == expected, "wrong original results")
+    # This is an isolated observer's arithmetic only. No cross-domain account,
+    # data projection, action, authority or transfer is returned to any host.
     return dict(
-        account=asdict(account),
+        account=dict(
+            accepted=sum(a.accepted for a in accounts),
+            total=sum(a.total for a in accounts),
+            remaining=sum(a.remaining for a in accounts),
+            clear=all(a.clear for a in accounts),
+            unattended=all(a.unattended for a in accounts),
+        ),
+        domains=[asdict(a) for a in accounts],
         controls=negatives,
         nodes=[x["node"] for x in batch["after"]],
         transitions=sum(len(x["submissions"]) - x["before_submissions"] for x in batch["after"]),
@@ -545,6 +619,6 @@ def audit(batch, inventory, diff, observation):
         predicates=[
             dict(gap=g.value, source=[s.value for s in g.producers], recheck=g.recheck)
             for g in d.Gap
-            if any(g in row.gaps for row in account.rows)
+            if any(g in row.gaps for acc in accounts for row in acc.rows)
         ],
     )
