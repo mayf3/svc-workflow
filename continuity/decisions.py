@@ -175,10 +175,48 @@ def _released(attempt: e.Attempt, records: tuple[e.Release | None, ...]) -> bool
                 and len(record.receipts) == len(record.released) and _unique(record.receipts))
 
 
+def _preserved(ctx: Context, root: str, after: e.Reader, required: set[e.Attempt],
+               transferred: tuple[Proof, ...], expected: e.Restart | None, risk: bool) -> bool:
+    dependencies = set(after.recovered.dependencies)
+    prior = {}
+    for item in after.pre_restart:
+        if item.attempt not in dependencies:
+            return False
+        if item.attempt in required:
+            if (item.attempt in prior or item.receipt is None
+                    or item.state not in (e.End.PENDING, e.End.SETTLED)):
+                return False
+            prior[item.attempt] = item
+
+    # An independent no-loss finding removes the need for a transfer, but
+    # cannot overrule contrary original-authority evidence for a live key.
+    seen = set()
+    for proof in transferred:
+        read = ctx.read(proof, Source.TERMINATION, root, e.RestartRead)
+        if read is None:
+            return False
+        key = read.result.attempt
+        if key not in dependencies:
+            return False
+        if key not in required:
+            continue
+        if (expected is None or read.restart != expected or proof.observed < expected.at
+                or key in seen or prior.get(key) != read.result):
+            return False
+        seen.add(key)
+    # Custody of an unchanged pending result cannot authorize a resume.
+    return not risk or (after.independent_transfer and seen == required)
+
+
 # OC-005. The durable writer owns pointer publication and roll-forward.
 def compatible(ctx: Context, root: str, candidate: str, before: e.Continuity,
                reader: Proof | None, transferred: tuple[Proof, ...] = (),
-               deletes_evidence: bool = False, releases: tuple[Proof, ...] = ()) -> bool:
+               deletes_evidence: bool = False, releases: tuple[Proof, ...] = (), *,
+               expected_restart: e.Restart | None = None) -> bool:
+    # The host may report additional risk. Its default cannot certify safety.
+    if (type(deletes_evidence) is not bool or type(transferred) is not tuple
+            or type(releases) is not tuple):
+        return False
     after = ctx.read(reader, Source.CHECKER, root, e.Reader)
     if not (after and after.candidate == candidate and after.restarted and after.compatible
             and after.recovered == before and _unique(before.dependencies)
@@ -186,23 +224,21 @@ def compatible(ctx: Context, root: str, candidate: str, before: e.Continuity,
             and before.issued and max(before.issued) == before.high_water
             and set(before.archived) <= set(before.issued)):
         return False
-    if not ((deletes_evidence or after.would_discard) and before.dependencies):
+    # The trusted host obtains this expectation independently of both reports.
+    # Either observation may come first, but neither may predate the restart.
+    if after.restart is not None or expected_restart is not None:
+        if (type(expected_restart) is not e.Restart or expected_restart.candidate != candidate
+                or after.restart != expected_restart or reader.observed < expected_restart.at):
+            return False
+    if not before.dependencies:
         return True
     # A release changes the need for transfer, never the retained history.
     records = _facts(ctx, root, Source.SETTLEMENT, e.Release, releases)
     required = {a for a in before.dependencies if not _released(a, records)}
     if not required:
         return True
-    recovered = _facts(ctx, root, Source.TERMINATION, e.Termination, transferred)
-    if not (after.independent_transfer and len(recovered) == len(required)
-            and len(after.pre_restart) == len(recovered) and None not in recovered
-            and set(after.pre_restart) == set(recovered)):
-        return False
-    # Custody and settlement are distinct. A known pending receipt may
-    # survive an upgrade but cannot qualify the original Visit for resume.
-    return (all(t.receipt is not None and t.state in (e.End.PENDING, e.End.SETTLED)
-                for t in recovered)
-            and {t.attempt for t in recovered} == required)
+    risk = after.would_discard is not False or deletes_evidence
+    return _preserved(ctx, root, after, required, transferred, expected_restart, risk)
 
 
 @dataclass(frozen=True)

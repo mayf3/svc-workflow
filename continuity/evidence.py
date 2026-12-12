@@ -437,14 +437,34 @@ class Continuity(Fact):
 
 
 @record
+class Restart(Fact):
+    """Host-pinned candidate, unique intent/generation token and restart completion time."""
+
+    candidate: Ref
+    token: Ref
+    at: int
+
+
+@record
+class RestartRead(Fact):
+    """Original authority's answer obtained for this particular restart."""
+
+    restart: Restart
+    result: Termination
+
+
+@record
 class Reader(Fact):
     candidate: Ref
     recovered: Continuity
     restarted: bool
     compatible: bool
     independent_transfer: bool
-    would_discard: bool = False
+    # Only an independent finding of no loss is False. An unchanged
+    # generation or a retained archive alone leaves the risk unclassified.
+    would_discard: bool | None = None
     pre_restart: tuple[Termination, ...] = ()
+    restart: Restart | None = None
 
 
 @record

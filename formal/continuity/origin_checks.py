@@ -143,6 +143,19 @@ def probe(facts, inventory, diff, witness):
                 key + "-" + field,
                 lambda other=other, group=group: check_trace(other, inventory, diff, facts, group),
             )
+        for field in ("nonce", "token", "image", "result", "version"):
+            other = deepcopy(report)
+            other["audit"][-1]["turn"][field] = sha(encode(["foreign", field]))
+            denied(
+                key + "-turn-" + field,
+                lambda other=other, group=group: check_trace(other, inventory, diff, facts, group),
+            )
+        repeated = deepcopy(report)
+        repeated["audit"][-1]["turn"] = deepcopy(repeated["audit"][-2]["turn"])
+        denied(
+            key + "-turn-reuse",
+            lambda repeated=repeated, group=group: check_trace(repeated, inventory, diff, facts, group),
+        )
         for n in range(7):
             other = deepcopy(report)
             other["audit"][n]["allowed"] = not other["audit"][n]["allowed"]

@@ -4,7 +4,7 @@ This is the isolated host fixture for ACC-OC-003, ACC-OC-007 and the Svc part of
 
 ## Reproduce
 
-From a short, private macOS checkout with Python 3.15, Rust, Homebrew PostgreSQL 16 and a populated offline Cargo registry in a private `target/cargo` directory, run the following command. The local Git store must contain the accepted Svc base `0f3ce273fc6e19f3d78058087e1f79652d1eb0be`. The Unix socket path, including the generated directory under `target`, must fit in 103 bytes.
+From a short, private macOS checkout with Python 3.15, Rust, Homebrew PostgreSQL 16 and a populated offline Cargo registry in a private `target/cargo` directory, run the following command. The local Git store must contain the accepted Svc base `bac87deb34f6a3c2ba800cdf750134c46d5fa3d0`. The Unix socket path, including the generated directory under `target`, must fit in 103 bytes.
 
 ```sh
 umask 077

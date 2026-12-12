@@ -25,6 +25,7 @@ from origin_checks import probe
 from registry import registry
 from sources import GIT_ENV, HERE, HOME, ROOT, encode, git, require, sha
 import archive
+import pressure
 
 
 def stamp():
@@ -180,7 +181,7 @@ def main():
     diff = archive.run()
     # Fixed boundary controls have separate stores. No mission is running
     # when these private fault injections take place.
-    controls_file = encode(dict(clock=check_clock(), guard=check_guard())) + b"\n"
+    controls_file = encode(dict(clock=check_clock(), guard=check_guard(), pressure=pressure.run())) + b"\n"
     (folder / "boundary.json").write_bytes(controls_file)
     rows = {name: observe(name, folder, pins, inv, diff) for name in names}
     summary = dict(

@@ -29,6 +29,7 @@ SECTIONS = {
     "Dispatch",
     "Observation",
     "Timing",
+    "Disposition",
 }
 
 
@@ -169,6 +170,9 @@ def authority_vectors():
 
 
 def local_vectors():
+    from pressure import local_vectors as reader_vectors
+
+    yield from reader_vectors()
     for l, s, a in product(list(e.Lifecycle), list(e.Status), [None, *e.Executor]):
         args = " ".join(
             map(flag, (l == e.Lifecycle.ACTIVE, s == e.Status.ACTIVE, a == e.Executor.AGENT))
@@ -508,11 +512,13 @@ def layout_vectors():
 
 
 def boundary_vectors(raw):
+    from pressure import native_vectors as reader_vectors
     from schedules import TEST_CREATED_MS, TEST_SLOT_MS
     from sources import PINS
 
     observed = json.loads(raw)
     require(encode(observed) + b"\n" == raw and set(observed["clock"]) == set(PINS), "missing controls")
+    yield from reader_vectors(observed["pressure"])
     for key, rec in observed["clock"].items():
         edits = rec["clock"]
         late = rec["late"]

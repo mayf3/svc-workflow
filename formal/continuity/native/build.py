@@ -10,7 +10,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 METHOD = HERE.parents[1] / "unattended"
 OLD = METHOD / "commitments"
-BASE = "0f3ce273fc6e19f3d78058087e1f79652d1eb0be"
+BASE = "bac87deb34f6a3c2ba800cdf750134c46d5fa3d0"
 INPUT = "f849d42d59f2975f1563db28da28da7399fc86115392c20b9620beb018cdfae8"
 PINS = {
     "graphs.json": "c13a381ef26321b8156fc23209268acd84700cd971f405cd1867c9fef8ab6349",

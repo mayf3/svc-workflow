@@ -251,6 +251,7 @@ class VersionTests(Fixture):
         self.before = e.Continuity(k(31), k(32), 3, (1, 2, 3), (1,), (self.attempt,),
                                    k(33), k(34), 2, 200, k(35), k(36))
         self.reader = e.Reader(k(37), self.before, True, True, False)
+        self.restart = e.Restart(k(37), e.ref("restart", k(71), 4), 8)
         self.target = e.Target(self.manifest, k(33), k(34), k(35))
         self.original = e.Run(k(40), 3, k(41), k(42), k(43), k(43), k(44), 1015)
         self.retry = e.Run(k(40), 3, k(45), k(46), k(47), k(47), k(44), None, k(41))
@@ -277,33 +278,225 @@ class VersionTests(Fixture):
         return d.compatible(self.ctx, self.root, k(37), self.before,
                             self.proof(S.CHECKER, reader), **params)
 
+    def post(self, result, *, restart=None, source=S.TERMINATION, **params):
+        return self.proof(source, e.RestartRead(restart or self.restart, result), **params)
+
+    def custody(self, reader, **params):
+        return self.compatible(replace(reader, restart=self.restart),
+                               expected_restart=self.restart, **params)
+
     def test_no_downgrade_that_loses_history_or_protected_state(self):
-        self.assertTrue(self.compatible(self.reader))
+        safe = replace(self.reader, would_discard=False)
+        self.assertTrue(self.compatible(safe))
         for delta in (dict(checkpoint=k(79)), dict(ledger=k(79)), dict(high_water=2),
                       dict(issued=(2, 3)), dict(archived=()), dict(dependencies=()),
                       dict(progress=k(79)), dict(unresolved=k(79)), dict(spent=1),
                       dict(deadline=201), dict(registration=k(79)), dict(checker=k(79))):
             self.assertFalse(self.compatible(replace(
-                self.reader, recovered=replace(self.before, **delta))))
+                safe, recovered=replace(self.before, **delta))))
         for delta in (dict(candidate=k(78)), dict(restarted=False), dict(compatible=False)):
-            self.assertFalse(self.compatible(replace(self.reader, **delta)))
+            self.assertFalse(self.compatible(replace(safe, **delta)))
+
+    def test_omitted_loss_classification_preserves_unreleased_dependency(self):
+        # Equal issuance, retained archive and a successful restart do not
+        # establish that the original termination query still works.
+        self.assertFalse(self.compatible(self.reader))
+        self.assertIsNone(self.reader.would_discard)
+        for risk in (None, True, False):
+            reader = replace(self.reader, would_discard=risk)
+            self.assertEqual(self.compatible(reader), risk is False)
+            self.assertEqual(self.compatible(reader, deletes_evidence=False), risk is False)
+            self.assertFalse(self.compatible(reader, deletes_evidence=True))
+        safe = replace(self.reader, would_discard=False)
+        for invalid in (self.proof(S.ALTERNATE, safe), self.proof(S.CHECKER, safe, expires=10),
+                        self.proof(S.CHECKER, safe, root=k(99))):
+            self.assertFalse(d.compatible(self.ctx, self.root, k(37), self.before, invalid))
+
+    def test_invalid_host_risk_cannot_establish_safety_by_truthiness(self):
+        safe = replace(self.reader, would_discard=False)
+        for invalid in (0, 1, "", "false", (), None):
+            self.assertFalse(self.compatible(safe, deletes_evidence=invalid))
+            if invalid is not None:
+                with self.assertRaises(ValueError):
+                    replace(self.reader, would_discard=invalid)
+
+    def test_empty_dependency_set_still_needs_an_intact_restart(self):
+        self.before = replace(self.before, dependencies=())
+        reader = replace(self.reader, recovered=self.before)
+        self.assertTrue(self.compatible(reader))
+        self.assertTrue(self.compatible(reader, deletes_evidence=True))
+        self.assertTrue(self.compatible(replace(reader, would_discard=True)))
+        self.assertFalse(self.compatible(replace(reader, restarted=False)))
+        self.assertFalse(self.compatible(replace(reader, recovered=replace(self.before, archived=()))))
+
+    def test_explicit_no_loss_cannot_override_a_failed_original_query(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        reader = replace(self.reader, would_discard=False, independent_transfer=True,
+                         pre_restart=(end,))
+        self.assertTrue(self.compatible(reader))
+        for invalid in (replace(end, state=e.End.EVICTED, receipt=None),
+                        replace(end, state=e.End.NEVER, receipt=None),
+                        replace(end, state=e.End.MISSING, receipt=None),
+                        replace(end, state=e.End.PENDING), replace(end, receipt=k(39))):
+            with self.subTest(state=invalid.state):
+                post = self.proof(S.TERMINATION, invalid, observed=10)
+                self.assertFalse(self.compatible(reader, transferred=(post,)))
+
+    def test_ordinary_end_proof_cannot_prove_any_restart(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        for observed in (7, 9, 10):
+            old = self.proof(S.TERMINATION, end, observed=observed)
+            for candidate in (k(37), k(38)):
+                reader = replace(self.reader, candidate=candidate, would_discard=True,
+                                 independent_transfer=True, pre_restart=(end,))
+                with self.subTest(observed=observed, candidate=candidate):
+                    self.assertFalse(d.compatible(self.ctx, self.root, candidate, self.before,
+                                                  self.proof(S.CHECKER, reader), (old,)))
+
+    def test_releasing_one_dependency_cannot_mask_another_loss(self):
+        other = replace(self.attempt, process=k(87), sequence=2)
+        self.before = replace(self.before, dependencies=(self.attempt, other))
+        first = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        last = e.Termination(other, e.End.SETTLED, k(39))
+        reader = replace(self.reader, recovered=self.before, would_discard=False,
+                         independent_transfer=True, pre_restart=(first, last))
+        release = e.Release(self.attempt, (k(61),), (k(61),), (k(62),), True)
+        lost = replace(last, state=e.End.EVICTED, receipt=None)
+        self.assertFalse(self.compatible(reader, releases=(self.proof(S.SETTLEMENT, release),),
+                                         transferred=(self.proof(S.TERMINATION, first),
+                                                      self.proof(S.TERMINATION, lost))))
+
+    def test_restart_observation_window_and_unique_host_expectation(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        reader = replace(self.reader, independent_transfer=True, pre_restart=(end,),
+                         restart=self.restart)
+
+        def check(report, post, expected):
+            return d.compatible(self.ctx, self.root, k(37), self.before, report, (post,),
+                                expected_restart=expected)
+
+        report = self.proof(S.CHECKER, reader)
+        good = self.post(end)
+        # The report at 9 and lookup need not arrive in that order. Both
+        # must follow the original restart at 8 and be current at 10.
+        for observed in (7, 8, 9, 10):
+            self.assertEqual(check(report, self.post(end, observed=observed), self.restart),
+                             observed >= 8)
+            self.assertEqual(check(self.proof(S.CHECKER, reader, observed=observed),
+                                   good, self.restart), observed >= 8)
+        self.assertFalse(check(report, good, None))
+        self.assertFalse(check(report, good, k(99)))
+        safe = replace(reader, would_discard=False)
+        self.assertTrue(self.compatible(safe, expected_restart=self.restart))
+        self.assertFalse(self.compatible(safe))
+        self.assertFalse(self.compatible(replace(safe, restart=None), expected_restart=self.restart))
+        for other in (replace(self.restart, token=k(99)), replace(self.restart, at=7),
+                      replace(self.restart, candidate=k(98))):
+            old = self.proof(S.CHECKER, replace(reader, restart=other))
+            wrong = self.post(end, restart=other)
+            for current, post in ((old, good), (report, wrong), (old, wrong)):
+                self.assertFalse(check(current, post, self.restart))
+            # Even a matching pair cannot supply its own expectation.
+            self.assertFalse(check(report, good, other))
+        foreign = replace(self.restart, candidate=k(98))
+        self.assertFalse(check(self.proof(S.CHECKER, replace(reader, restart=foreign)),
+                               self.post(end, restart=foreign), foreign))
+
+    def test_safe_reader_still_checks_each_supplied_original_answer(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        reader = replace(self.reader, would_discard=False, pre_restart=(end,))
+        extra = replace(end, attempt=replace(self.attempt, sequence=9))
+        good = self.post(end)
+        self.assertTrue(self.custody(reader, transferred=(good,)))
+        for state in e.End:
+            if state is not e.End.SETTLED:
+                changed = replace(end, state=state)
+                self.assertFalse(self.custody(reader, transferred=(self.post(changed),)))
+        for reads in (None, [], (self.post(replace(end, receipt=k(39))),),
+                      (self.post(replace(end, receipt=None)),), (good, good),
+                      (self.post(end, observed=7),), (self.post(end, expires=10),),
+                      (self.post(end, source=S.ALTERNATE),), (good, self.post(extra))):
+            self.assertFalse(self.custody(reader, transferred=reads))
+        for prior in ((end, end), (end, extra), (extra,)):
+            self.assertFalse(self.custody(replace(reader, pre_restart=prior), transferred=(good,)))
+
+    def test_partial_release_filters_only_the_matching_attempt(self):
+        other = replace(self.attempt, process=k(87), sequence=2)
+        self.before = replace(self.before, dependencies=(self.attempt, other))
+        first = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        last = e.Termination(other, e.End.PENDING, k(39))
+        release = e.Release(self.attempt, (k(61),), (k(61),), (k(62),), True)
+        released = self.proof(S.SETTLEMENT, release)
+        lost_a = self.post(replace(first, state=e.End.EVICTED, receipt=None))
+        lost_b = self.post(replace(last, state=e.End.MISSING, receipt=None))
+        for risk in (None, False, True):
+            reader = replace(self.reader, recovered=self.before, would_discard=risk,
+                             independent_transfer=True, pre_restart=(first, last))
+            for reads in ((self.post(last),), (lost_a, self.post(last))):
+                self.assertTrue(self.custody(reader, releases=(released,), transferred=reads))
+            self.assertFalse(self.custody(reader, releases=(released,),
+                                          transferred=(self.post(first), lost_b)))
+            self.assertFalse(self.custody(reader, transferred=(lost_a, self.post(last))))
+            other_release = self.proof(S.SETTLEMENT, replace(release, attempt=other, receipts=(k(63),)))
+            self.assertTrue(self.compatible(reader, releases=(released, other_release)))
+
+    def test_unclassified_reader_requires_the_same_positive_native_result(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        reader = replace(self.reader, independent_transfer=True, pre_restart=(end,))
+        good = self.post(end)
+        self.assertTrue(self.custody(reader, transferred=(good,)))
+        explicit = replace(reader, would_discard=False)
+        self.assertTrue(self.custody(explicit, deletes_evidence=True, transferred=(good,)))
+        self.assertFalse(self.custody(replace(reader, independent_transfer=False),
+                                      transferred=(good,)))
+        evicted = self.post(replace(end, state=e.End.EVICTED, receipt=None))
+        never = self.post(replace(end, state=e.End.NEVER, receipt=None), source=S.ALTERNATE)
+        for reads in ((), (evicted,), (never,), (evicted, never), (self.post(end, source=S.ALTERNATE),),
+                      (self.post(end, expires=10),),
+                      (self.post(end, root=k(99)),),
+                      (self.post(replace(end, receipt=k(39))),)):
+            self.assertFalse(self.custody(reader, transferred=reads))
+        wrong = replace(end, attempt=replace(self.attempt, locator=k(39)))
+        for invalid in (wrong, replace(end, state=e.End.MISSING), replace(end, receipt=None)):
+            # Matching both sides cannot substitute another key or an empty result.
+            self.assertFalse(self.custody(replace(reader, pre_restart=(invalid,)),
+                                          transferred=(self.post(invalid),)))
+
+    def test_only_the_unreleased_original_keys_need_transfer(self):
+        other = replace(self.attempt, process=k(88), sequence=2)
+        self.before = replace(self.before, dependencies=(self.attempt, other))
+        reader = replace(self.reader, recovered=self.before)
+        first = e.Release(self.attempt, (k(61),), (k(61),), (k(62),), True)
+        released = self.proof(S.SETTLEMENT, first)
+        last = self.proof(S.SETTLEMENT, replace(first, attempt=other, receipts=(k(63),)))
+        self.assertFalse(self.compatible(reader, releases=(released,)))
+        self.assertTrue(self.compatible(reader, releases=(released, last)))
+        end = e.Termination(other, e.End.PENDING, k(38))
+        moved = replace(reader, independent_transfer=True, pre_restart=(end,))
+        good = self.post(end)
+        self.assertTrue(self.custody(moved, releases=(released,), transferred=(good,)))
+        self.assertFalse(self.custody(moved, releases=(last,), transferred=(good,)))
+        self.assertFalse(self.custody(moved, transferred=(good, good)))
+        for bad in (self.proof(S.SETTLEMENT, first, expires=10),
+                    self.proof(S.SETTLEMENT, replace(first, complete=False))):
+            self.assertFalse(self.custody(moved, releases=(bad,), transferred=(good,)))
 
     def test_deletion_needs_original_authority_recheck_after_transfer(self):
         end = e.Termination(self.attempt, e.End.SETTLED, k(38))
         reader = replace(self.reader, would_discard=True, independent_transfer=True, pre_restart=(end,))
-        good = self.proof(S.TERMINATION, end)
-        self.assertTrue(self.compatible(reader, transferred=(good,)))
+        good = self.post(end)
+        self.assertTrue(self.custody(reader, transferred=(good,)))
         # Preserving an independently readable pending receipt does not turn
         # that receipt into termination evidence for a resume.
         pending = replace(end, state=e.End.PENDING)
-        self.assertTrue(self.compatible(replace(reader, pre_restart=(pending,)),
-                                        transferred=(self.proof(S.TERMINATION, pending),)))
+        self.assertTrue(self.custody(replace(reader, pre_restart=(pending,)),
+                                     transferred=(self.post(pending),)))
         self.assertFalse(self.compatible(self.reader, deletes_evidence=True))
-        self.assertFalse(self.compatible(replace(reader, independent_transfer=False), transferred=(good,)))
-        for transferred in ((), (good, good), (self.proof(S.ALTERNATE, end),),
-                            (self.proof(S.TERMINATION, replace(end, receipt=k(39))),),
-                            (self.proof(S.TERMINATION, replace(end, state=e.End.EVICTED)),)):
-            self.assertFalse(self.compatible(reader, transferred=transferred))
+        self.assertFalse(self.custody(replace(reader, independent_transfer=False), transferred=(good,)))
+        for transferred in ((), (good, good), (self.post(end, source=S.ALTERNATE),),
+                            (self.post(replace(end, receipt=k(39))),),
+                            (self.post(replace(end, state=e.End.EVICTED)),)):
+            self.assertFalse(self.custody(reader, transferred=transferred))
 
     def test_release_requires_every_consumer_and_preserves_dependency_history(self):
         reader = replace(self.reader, would_discard=True)
