@@ -191,7 +191,9 @@ def _correlate(slot, row, native, historical=False):
                     requestEventSequence=request["sequence"], resolutionEventSequence=row["baseline"]+2,
                     requesterPrincipalId=row["requester"], resolverPrincipalId=row["owner"],
                     ingress="assignee", reason=None, lastAttemptId=None)
-    _require(row["resume"] == (expected if active else None), "SWEC-010 mismatch")
+    from .views import check, equal
+    equal(row["resume"], expected if active else None, "SWEC-010 mismatch")
+    check(row, historical)
     return row
 
 
@@ -215,6 +217,8 @@ class _Lab:
         self._info = dict(info, postgres=version, sql_sha256=sha256(self._queries["sql"]).hexdigest(),
                           upgrade_sql_sha256=sha256(self._queries["upgrade-sql"]).hexdigest(),
                           upgrade_verifier_sha256=digest(HERE / "upgrade.py"),
+                          views_sha256=digest(HERE / "views.py"), runs_sha256=digest(HERE / "runs.py"),
+                          history_verifier_sha256=digest(HERE / "history.py"),
                           module_sha256=digest(HERE / "__init__.py"), isolated=True)
 
         if split:
@@ -263,14 +267,26 @@ class _Lab:
             loc = position[0].decode() if position else "unknown"
             raise RuntimeError(f"isolated {phase} exited {proc.returncode} at {loc}")
         if phase in self._queries:
-            return json.loads(proc.stdout)
+            result = json.loads(proc.stdout)
+            if phase != "canary-sql":
+                self._trace[-1].update(sql_sha256=sha256(self._queries[phase]).hexdigest(),
+                                       result_sha256=_sign(result))
+            return result
         tag = b"FORK " if phase == "fork" else b"OC_NATIVE "
         _require(b"1 passed; 0 failed" in proc.stdout and proc.stdout.count(tag) == 1,
                  "missing native test result")
         result = json.loads(proc.stdout.split(tag, 1)[1].splitlines()[0])
-        if old:
-            self._trace[-1].update(svc=record["svc"], binary_sha256=record["binary_sha256"],
-                                   result_sha256=_sign(result))
+        if phase not in ("v10-plan", "v10-apply"):
+            proof = dict(svc=record["svc"], binary_sha256=record["binary_sha256"], result_sha256=_sign(result))
+            if phase == "upgrade":
+                # The separate publication checker consumes an exact three-field
+                # process record. Keep the binary and result bound beside it.
+                self._info["upgrade_process"] = dict(proof, index=len(self._trace)-1)
+            else:
+                self._trace[-1].update(proof)
+        if phase in ("resolve", "advance"):
+            self._trace[-1].update(slot=int(extra["OC_SLOT"]), expected=json.loads(extra["OC_EXPECTED"]),
+                                   test_receipt=extra["OC_TEST_RECEIPT"])
         return result
 
     def bind_source(self, sha, url, test_receipt):
@@ -321,7 +337,8 @@ class _Lab:
                      "missing foreign Owner denial")
             denial.update(actual)
         self._info["cross_domain"] = dict(before=before["facts_sha256"], after=after["facts_sha256"],
-                                          denials=after["denials"], added_receipts=4)
+                                          denials=after["denials"], added_receipts=4,
+                                          before_receipts=before["receipts"])
 
     def open(self, deliver=None):
         """Create the four Assistance cases, optionally after four real isolated deliveries."""
@@ -347,6 +364,8 @@ class _Lab:
             from .history import migrate
             migrate(self)
         rows = self.read()
+        from .views import equal, planning
+        equal(self._plan, [planning(row) for row in rows], "different pre-request dispatch or scope")
         for i, (row, plan) in enumerate(zip(rows, self._plan, strict=True)):
             _require(row["status"] == "OWNER_PENDING" and
                      row["delivery_sha256"] == (receipts[i]["sha256"] if receipts else None)
@@ -357,8 +376,8 @@ class _Lab:
         if self._split:
             self._cross_domain(rows)
         if self._historical:
-            from .history import verify_history
-            verify_history(dict(opened=rows, after=rows, build=self.provenance))
+            from .history import _verify
+            _verify(dict(opened=rows, after=rows, build=self.provenance), at_open=True)
         self._initial = deepcopy(rows)
         return rows
 
@@ -378,7 +397,8 @@ class _Lab:
                 _require(all(before[k] == after[k] for k in
                              ("domain", "root", "case", "request", "visit", "assignee", "owner", "intent",
                               "baseline", "attempt", "definition", "definition_version", "blocked_command",
-                              "delivery_sha256", "creator", "platform", "context_sha256"))
+                              "delivery_sha256", "creator", "platform", "context_sha256", "edge_ids", "node_actors"))
+                         and (after["visit"] != after["current_visit"] or before["dispatch"] == after["dispatch"])
                          and after["submissions"][:before["before_submissions"]] == before["submissions"],
                          "enrollment or prior submissions changed")
         return rows
@@ -388,6 +408,9 @@ class _Lab:
         _require(self._initial is not None, "open the original cohort first")
         raw = self._run("upgrade-sql")
         result = verify_upgrade(raw, self._initial[1], self._initial[0] if self._split else None)
+        side = "before" if result is None else "after"
+        seen = self._info.setdefault("publication_inputs", {})
+        _require(seen.setdefault(side, _sign(raw)) == _sign(raw), "publication SQL evidence changed")
         _require(self._published is None or result == self._published, "published article changed")
         return result, raw
 

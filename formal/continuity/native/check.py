@@ -83,6 +83,35 @@ def _lose_reply(lab, phase, index):
     return actual, {"phase": phase, "slot": index, "exit": result, "post_state": _hash(actual)}
 
 
+def _loss_control(lab, original, resolved, final, interruptions, publication=None):
+    from .history import verify_history
+
+    # A killed test client cannot add a successful process record to its
+    # parent's journal. Preserve the wait status and subsequent original-key
+    # readback specifically for this standalone negative control.
+    proof = lab.provenance
+    proof["loss_control"] = dict(interruptions=interruptions, bridges=resolved, publication=publication)
+    batch = dict(opened=original, after=final, build=proof)
+    _require(verify_history(batch) is False, "wrong control profile")
+    forged = deepcopy(batch)
+    forged["build"]["loss_control"]["interruptions"][0]["exit"] = 0
+    _reject(lambda: verify_history(forged))
+    forged = deepcopy(batch)
+    records = forged["build"]["loss_control"]["bridges"]
+    records[0]["due"] = records[0]["current_due"] = records[1]["current_due"]
+    _reject(lambda: verify_history(forged))
+    forged = deepcopy(batch)
+    records = forged["build"]["loss_control"]["bridges"]
+    for field in ("detail", "current_detail", "owner_actions"):
+        records[2][field] = records[3][field]
+    _reject(lambda: verify_history(forged))
+    forged = deepcopy(batch)
+    steps = forged["build"]["processes"]
+    steps.remove(next(s for s in steps if s["phase"] == "advance"))
+    _reject(lambda: verify_history(forged))
+    return proof
+
+
 def positive():
     auth = TestAuthority()
     with laboratory(auth) as lab:
@@ -122,7 +151,7 @@ def positive():
         _require([r["version"] for r in final] == [6, 9, 7, 7] and
                  [r["terminal"] for r in final] == [True, False, True, True], "wrong graph endpoints")
         return dict(original=original, resolved=resolved, final=final, lost_replies=lost,
-                    provenance=lab.provenance)
+                    provenance=_loss_control(lab, original, resolved, final, lost))
 
 
 def held():
@@ -310,9 +339,11 @@ def split_control(positive_run):
                  and lab.read() == original, "foreign publication succeeded or article cohort changed")
         # Keep one group blocked while the other completes, then issue an
         # independent grant for each of the three remaining original cases.
+        resolved = []
         for i, row in enumerate(original):
             authority[i].register("resolve", row)
             resolution = lab.resolve(i)
+            resolved.append(resolution)
             _require(resolution["resolution"]["actor"] == row["owner"], "wrong Owner resolved case")
             authority[i].register("advance", resolution)
             result = lab.advance(i)
@@ -323,8 +354,9 @@ def split_control(positive_run):
                          and not authority[1].expected, "repair admission crossed into article domain")
         final = lab.read()
         _require(lab.upgrade_read() == observed, "second domain version changed")
+        interrupted = [dict(phase="upgrade", exit=lost, post_state=_hash(observed))]
         return dict(original=original, final=final, published=published, lost_reply_exit=lost,
-                    provenance=lab.provenance)
+                    provenance=_loss_control(lab, original, resolved, final, interrupted, published))
 
 
 def run():

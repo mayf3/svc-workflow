@@ -7,6 +7,7 @@ import json
 from . import ROOT, _binary, _correlate, _require, _sha
 from .build import BASE, PRIOR, HERE, INPUT, PINS, PRODUCT, crate, digest
 from .upgrade import _sign
+from .views import NATIVE, equal as _equal, owner as _owner, planning
 
 
 # Each SQL inspection runs in its own read-only repeatable-read process.
@@ -84,12 +85,7 @@ def _prefix(snap, tip, first, name):
              and snap["instances"] == snap["cases"] == 4, "unexpected authority change")
 
 
-def _equal(actual, expected, message):
-    # Canonical bytes distinguish booleans from counts and preserve array order.
-    _require(_sign(actual) == _sign(expected), message)
-
-
-def _build(record, prior):
+def _build(record, prior, *, embedded=False):
     rev = PRIOR if prior else BASE
     files = ("driver", "upgrade", "canary", "prior") if prior else (
         "driver", "upgrade", "canary", "controls", "history")
@@ -104,7 +100,8 @@ def _build(record, prior):
                     build_sha256=digest(HERE / "build.py"), support=helpers,
                     migration_set_sha256=sha256(json.dumps(migrations, sort_keys=True).encode()).hexdigest())
     expected.update({name + "_sha256": digest(HERE / (name + ".rs")) for name in files})
-    _equal(record, expected, "different archived reader or test adapter")
+    _equal({k: record[k] for k in expected} if embedded else record, expected,
+           "different archived reader or test adapter")
 
 
 def _sequence(build, h):
@@ -146,38 +143,6 @@ def _sequence(build, h):
         trace.append(dict(name=name, phase=phase, input=fingerprint, result=_sign(result)))
     _equal(h["trace"], trace, "substituted migration process or output")
     _equal(h["queries"], queries, "different SQL reader")
-    processes = build["processes"]
-    phases = [step["phase"] for step in processes]
-    start = phases.index("open")
-    expected = ["prepare"] + ["plan"] * (start - 1) + ["open"] + [s["phase"] for s in trace]
-    expected += ["sql", "read", "split-sql", "split-check", "split-sql", "sql", "read"]
-    openings = ["prepare", "plan", "open", "read", "old-check", "old-check"]
-    old = [step for step in processes if "svc" in step]
-    old_phases = openings[:1] + ["plan"] * (start - 1) + openings[2:]
-    reports = [[], *([h["plan"]] * (start - 1)), [], h["before"], [h["old41"]], [h["old44"]]]
-    _equal(old, [dict(phase=phase, exit=0, svc=PRIOR, binary_sha256=h["prior"]["binary_sha256"],
-                      result_sha256=_sign(report)) for phase, report in zip(old_phases, reports, strict=True)],
-           "unverified old command or substituted reader")
-    _require(start >= 2 and phases[:len(expected)] == expected and
-             not any(p in set(expected) - {"sql", "read"} for p in phases[len(expected):])
-             and all(type(p["exit"]) is int and p["exit"] == 0 for p in processes),
-             "missing process, repeated migration or early remedy")
-
-
-def _action(op, case=None):
-    item = dict(operation=op, request_validation="REQUIRED_AT_EXECUTION")
-    if case is not None:
-        item["assistance_case_id"] = case
-    return item
-
-
-def _owner(case, escalate):
-    actions = [_action("escalate_assistance", case)] if escalate else []
-    return actions + [_action("resolve_assistance", case), _action("cancel")]
-
-
-NATIVE = ("case", "current_detail", "current_due", "current_visit", "detail", "due", "original_due",
-          "owner_actions", "owner_resolve", "readonly", "readonly_actions", "resume", "root", "version")
 
 
 def _row(i, row, past):
@@ -185,26 +150,6 @@ def _row(i, row, past):
     projection = {k: row[k] for k in NATIVE}
     _equal(_correlate(i, dict(row), projection, past), row, "substituted row")
     _require(past or type(row["rule_version"]) is int, "incorrect rule version")
-    if row["status"] == "OWNER_PENDING":
-        actions = _owner(row["case"], not past)
-        own = row["detail"]["detail"]
-        _equal(row["detail"], row["current_detail"], "changed current actor")
-        _equal(own["authorized_actions"], actions if i >= 2 else [], "crossed actor and Owner")
-        _require(own["authorized_actions_status"] == ("AVAILABLE" if i >= 2 else "NONE_FOR_ACTOR")
-                 and own["current_node_visit_id"] == row["visit"] == own["current_visit"]["node_visit_id"]
-                 and own["current_visit"]["assignee_principal_id"] == row["assignee"]
-                 and own["instance"]["workflow_instance_id"] == row["root"]
-                 and own["instance"]["workflow_state_version"] == row["version"],
-                 "different actor or activation")
-    elif row["terminal"]:
-        actions = [_action("archive")]
-    elif row["current_assignee"] == row["owner"]:
-        actions = row["current_detail"]["detail"]["authorized_actions"]
-        _require([x["operation"] for x in actions] == ["transition", "request_assistance", "cancel"],
-                 "unexpected active Owner operations")
-    else:
-        actions = [_action("cancel")]
-    _equal(row["owner_actions"], actions, "wrong original Owner scope")
     return projection
 
 
@@ -225,22 +170,7 @@ def _origin(row, old, snap):
                 visits=row["baseline"], submissions=row["before_submissions"], adopted=0, managed=0,
                 registered=registered, acknowledged=acknowledged, requested_at=created)
     _equal(actual, root, "different pre-upgrade request or identity")
-    expected = {k: row[k] for k in ("slot", "family", "goal", "domain", "root", "owner", "assignee",
-                "intent", "visit", "attempt", "definition", "definition_version", "graph_version",
-                "baseline", "source_binding", "creator", "context_sha256", "platform", "node",
-                "current_visit", "current_assignee")}
-    due = old["due"]
-    _require(due["dispatchIntentId"] == row["intent"] and due["workflowInstanceId"] == row["root"]
-             and due["nodeVisitId"] == row["visit"] and due["ownerPrincipalId"] == row["assignee"],
-             "different pre-request obligation")
-    detail = old["detail"]
-    instance = detail["detail"]["instance"]
-    _require(instance["workflow_instance_id"] == row["root"]
-             and instance["workflow_state_version"] == row["baseline"]
-             and detail["detail"]["current_node_visit_id"] == row["visit"], "wrong planning baseline")
-    expected.update(version=row["baseline"], delivery_sha256=None, due=due,
-                    current_due=due, detail=detail, current_detail=detail)
-    _equal(old, expected, "different plan or mixed authority")
+    _equal(old, planning(row), "different plan or mixed authority")
 
 
 def _remedies(row, prior, proof, denial):
@@ -264,11 +194,19 @@ def _remedies(row, prior, proof, denial):
     return expected
 
 
-def _verify(batch):
+def _verify(batch, *, at_open=False):
+    from .runs import verify_runs
+
     build = batch["build"]
     history = build.get("historical")
     past = "historical" in build
     opened = batch["opened"]
+    control = build.get("loss_control")
+    if control is not None:
+        _require(not past and set(batch) == {"opened", "after", "build"}
+                 and len(control["bridges"]) == 4, "unexpected lost-reply exception")
+        batch = dict(batch, resolved={str(i): row for i, row in enumerate(control["bridges"])},
+                     release=control["publication"])
     _require(len(opened) == len(batch["after"]) == 4 and
              all(len({r[field] for r in opened}) == 4 for field in
                  ("root", "visit", "case", "intent", "attempt", "blocked_command", "adoption_command")),
@@ -283,8 +221,8 @@ def _verify(batch):
             _row(i, later, past)
             _equal({k: later[k] for k in _IDENTITY}, {k: row[k] for k in _IDENTITY}, "original replaced")
     if not past:
-        _require(not any(step["phase"].startswith("prefix-") or "svc" in step
-                         for step in build["processes"]), "missing historical record")
+        _build(build, False, embedded=True)
+        verify_runs(batch, at_open)
         return False
     h = history
     _sequence(build, h)
@@ -305,17 +243,19 @@ def _verify(batch):
         _origin(row, h["plan"][i], h["old"])
         prior.append(_remedies(row, native[i], h["controls"][i], held["denials"][i]))
     _equal(h["before"], prior, "different pre-upgrade authorization")
+    verify_runs(batch, at_open)
     return True
 
 
 _IDENTITY = ("domain", "root", "case", "owner", "request", "visit", "intent", "baseline", "attempt",
              "assignee", "requester", "definition", "definition_version", "blocked_command",
-             "adoption_command", "creator", "platform", "context_sha256", "source_binding", "delivery_sha256")
+             "adoption_command", "creator", "platform", "context_sha256", "source_binding", "delivery_sha256",
+             "node_actors", "edge_ids")
 
 
 def verify_history(batch):
     """Independently verify private evidence. True iff this is a proved pre-0036 batch."""
     try:
         return _verify(batch)
-    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError) as exc:
+    except (AttributeError, IndexError, KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
         raise RuntimeError("malformed historical evidence") from exc
