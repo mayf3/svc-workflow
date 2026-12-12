@@ -243,42 +243,7 @@ async fn create_once(
         }
         Err(err) => return Err(err),
     };
-    let CreateResult {
-        admission_observation,
-        prerequisite_readiness,
-        workflow_instance_id,
-        workflow_state_version,
-        current_context_revision_id: context_revision_id,
-        current_node_visit_id: node_visit_id,
-        event_sequence,
-    } = result;
-
-    // ---------------------------------------------------------------
-    // Step 13: Complete the command receipt
-    // ---------------------------------------------------------------
-    let mut response_body = serde_json::json!({
-        "workflowInstanceId": workflow_instance_id,
-        "workflowStateVersion": workflow_state_version,
-        "currentContextRevisionId": context_revision_id,
-        "currentNodeVisitId": node_visit_id,
-        "eventSequence": event_sequence,
-    });
-
-    if let Some(value) = &admission_observation {
-        response_body["admissionObservation"] = value.clone();
-    }
-
-    let response_digest = digest::compute_json_digest(&response_body)
-        .map_err(CreateWorkflowInstanceError::StorageError)?;
-
-    complete_receipt(
-        &mut tx,
-        actual_command_id,
-        200,
-        &response_body,
-        &response_digest,
-    )
-    .await?;
+    complete_created(&mut tx, actual_command_id, &result).await?;
 
     // ---------------------------------------------------------------
     // Step 14: Commit
@@ -324,13 +289,51 @@ async fn create_once(
     }
     let _ = commit_started;
 
-    Ok(CreateOutcome::Created(CreateResult {
+    Ok(CreateOutcome::Created(result))
+}
+
+/// Both standalone and composite CREATE retain the same native receipt.
+pub(super) async fn complete_created(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actual_command_id: Uuid,
+    result: &CreateResult,
+) -> Result<(), CreateWorkflowInstanceError> {
+    let response_body = created_body(result);
+    let response_digest = digest::compute_json_digest(&response_body)
+        .map_err(CreateWorkflowInstanceError::StorageError)?;
+
+    complete_receipt(
+        tx,
+        actual_command_id,
+        200,
+        &response_body,
+        &response_digest,
+    )
+    .await
+}
+
+pub(super) fn created_body(result: &CreateResult) -> serde_json::Value {
+    let CreateResult {
         admission_observation,
-        prerequisite_readiness,
         workflow_instance_id,
         workflow_state_version,
         current_context_revision_id: context_revision_id,
         current_node_visit_id: node_visit_id,
         event_sequence,
-    }))
+        ..
+    } = result;
+
+    let mut response_body = serde_json::json!({
+        "workflowInstanceId": workflow_instance_id,
+        "workflowStateVersion": workflow_state_version,
+        "currentContextRevisionId": context_revision_id,
+        "currentNodeVisitId": node_visit_id,
+        "eventSequence": event_sequence,
+    });
+
+    if let Some(value) = admission_observation {
+        response_body["admissionObservation"] = value.clone();
+    }
+
+    response_body
 }

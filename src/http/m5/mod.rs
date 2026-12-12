@@ -3,6 +3,7 @@
 mod decision;
 mod disclosure;
 mod evidence;
+mod repair;
 mod wire;
 
 use axum::{
@@ -38,6 +39,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/internal/v1/m5/repair", post(repair::endpoint))
         .route("/internal/v1/m5/decisions", post(endpoint))
         .route(
             "/internal/v1/m5/denial-verifications/existence",

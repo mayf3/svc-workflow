@@ -1,0 +1,364 @@
+//! CTR-M504B-008..012. A local transaction never spans a host call. A
+//! committed UNKNOWN, not an acknowledgement or an in-memory queue, conveys
+//! the sole permission to attempt that specific conditional submission.
+mod plan;
+mod settle;
+
+use super::{host, Ctx, ErrCode, Grant, Reply, Tx};
+use host::{Adapter, Effect, HostError, Intent, Member, Target};
+use plan::Plan;
+use serde::Serialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+fn digest<T: Serialize>(value: &T) -> Result<String, ErrCode> {
+    jcs_canonicalize::sha256_jcs_hex(value).map_err(|_| ErrCode::Rejected)
+}
+
+#[derive(Clone, PartialEq)]
+struct Leg {
+    intent: Intent,
+    phase: String,
+    oid: Option<String>,
+    proof: Option<String>,
+}
+
+async fn pair(tx: &mut Tx<'_>, plan: &Plan) -> Result<[Leg; 2], ErrCode> {
+    let rows: Vec<(
+        String,
+        Uuid,
+        Value,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+    )> = sqlx::query_as(
+        "SELECT i.slot,i.intent_id,i.target,i.phase,i.oid,i.proof::text,r.plan_digest::text
+         FROM m5r_delivery_runs r JOIN m5r_delivery_intents i USING(plan_id)
+         WHERE r.plan_id=$1 ORDER BY i.slot",
+    )
+    .bind(plan.plan_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut items = Vec::new();
+    for (slot, intent_id, value, phase, oid, proof, plan_digest) in rows {
+        let target: Target = serde_json::from_value(value).map_err(|_| ErrCode::Unavailable)?;
+        if ["A", "B"].get(items.len()).copied() != Some(slot.as_str())
+            || target.member != plan.members[items.len()]
+        {
+            return Err(ErrCode::Unavailable);
+        }
+        items.push(Leg {
+            intent: Intent {
+                intent_id,
+                target,
+                plan_digest,
+            },
+            phase,
+            oid,
+            proof,
+        });
+    }
+    let legs: [Leg; 2] = items.try_into().map_err(|_| ErrCode::Missing)?;
+    let computed = digest(&legs.each_ref().map(|leg| &leg.intent.target))?;
+    if legs.iter().any(|leg| leg.intent.plan_digest != computed) {
+        return Err(ErrCode::Unavailable);
+    }
+    Ok(legs)
+}
+
+async fn previous(ctx: &Ctx, tx: &mut Tx<'_>, id: Uuid) -> Result<Option<Option<Reply>>, ErrCode> {
+    let row: Option<(String, Option<Uuid>, i32, Value)> = sqlx::query_as(
+        "SELECT request_hash::text,ticket,status,body FROM m5r_requests WHERE actor=$1 AND key=$2",
+    )
+    .bind(ctx.actor)
+    .bind(&ctx.key)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((hash, ticket, status, body)) = row else {
+        return Ok(None);
+    };
+    if hash != ctx.hash {
+        return Err(ErrCode::Conflict);
+    }
+    if status == 422 {
+        return Ok(Some(Some(Reply::new(
+            422,
+            "REJECTED",
+            body["reason"].as_str().ok_or(ErrCode::Unavailable)?,
+        ))));
+    }
+    if ticket != Some(id) {
+        return Err(ErrCode::Conflict);
+    }
+    Ok(Some(None))
+}
+
+async fn record(
+    ctx: &Ctx,
+    tx: &mut Tx<'_>,
+    id: Option<Uuid>,
+    status: i32,
+    decision: &str,
+    reason: &str,
+) -> Result<(), ErrCode> {
+    let rows=sqlx::query(
+        "INSERT INTO m5r_requests(actor,key,request_hash,domain_id,source_id,ticket,operation,status,body)
+         VALUES ($1,$2,$3,$4,$5,$6,'closure',$7,$8) ON CONFLICT DO NOTHING",
+    ).bind(ctx.actor).bind(&ctx.key).bind(&ctx.hash).bind(ctx.domain).bind(ctx.source_id)
+        .bind(id).bind(status).bind(json!({"decision":decision,"reason":reason,
+            "_kind":ctx.kind,"_version":ctx.version})).execute(&mut **tx).await?;
+    if rows.rows_affected() != 1 {
+        return Err(ErrCode::Conflict);
+    }
+    Ok(())
+}
+
+async fn prepare(
+    ctx: &Ctx,
+    tx: &mut Tx<'_>,
+    g: &Grant,
+    plan: &Plan,
+    targets: [Target; 2],
+) -> Result<(), ErrCode> {
+    let hash = digest(&targets)?;
+    let id = plan.plan_id;
+    record(ctx, tx, Some(id), 202, "PENDING", "VERIFY_EFFECTS").await?;
+    let inserted=sqlx::query(
+        "INSERT INTO m5r_delivery_runs(plan_id,actor,key,domain_id,root_id,kind,generation,workflow_id,plan_digest)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING",
+    ).bind(id).bind(ctx.actor).bind(&ctx.key).bind(ctx.domain).bind(g.root)
+     .bind(&plan.kind).bind(plan.generation).bind(plan.workflow_id).bind(&hash).execute(&mut **tx).await?;
+    if inserted.rows_affected() != 1 {
+        return Err(ErrCode::Conflict);
+    }
+    for (slot, t) in ["A", "B"].into_iter().zip(targets) {
+        t.live().map_err(|_| ErrCode::Rejected)?;
+        let count = sqlx::query(
+            "INSERT INTO m5r_delivery_intents(plan_id,slot,repo_id,pr,intent_id,target)
+             VALUES ($1,$2,$3,$4,gen_random_uuid(),$5) ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .bind(slot)
+        .bind(t.member.repo_id)
+        .bind(t.member.pr)
+        .bind(json!(t))
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if count != 1 {
+            return Err(ErrCode::Conflict);
+        }
+    }
+    ctx.bump(tx, g).await?;
+    Ok(())
+}
+
+async fn snapshots(adapter: &Adapter, p: &Plan) -> Result<[Target; 2], HostError> {
+    Ok([
+        adapter.snapshot(&p.members[0]).await?,
+        adapter.snapshot(&p.members[1]).await?,
+    ])
+}
+
+// Fail on occupied identities before touching a host. The unique indexes
+// still decide races with a different domain or root during Snapshot.
+async fn occupied(tx:&mut Tx<'_>, p:&Plan)->Result<bool,ErrCode>{
+    let [a,b]=&p.members;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM m5r_delivery_runs r JOIN m5r_delivery_plans p ON p.plan_id=$1
+            WHERE r.plan_id=p.plan_id OR (NOT r.released AND (r.workflow_id=p.workflow_id
+              OR (r.domain_id,r.root_id,r.kind,r.generation)=(p.domain_id,p.root_id,p.kind,p.generation))))
+         OR EXISTS(SELECT FROM m5r_delivery_intents WHERE NOT released
+            AND ((pr=$2 AND (slot='A' OR repo_id=$3)) OR (pr=$4 AND (slot='B' OR repo_id=$5))))"
+    ).bind(p.plan_id).bind(a.pr).bind(a.repo_id).bind(b.pr).bind(b.repo_id)
+     .fetch_one(&mut **tx).await?)
+}
+
+pub(super) async fn run(
+    ctx: &Ctx,
+    id: Uuid,
+    workflow_id: Uuid,
+    state_version: i32,
+) -> Result<Reply, ErrCode> {
+    let adapter = Adapter::configured();
+    let (mut tx, g) = ctx.begin().await?;
+    let previous_record = previous(ctx, &mut tx, id).await?;
+    if let Some(Some(reply)) = previous_record {
+        ctx.commit(tx, &g, "DELIVERY_REPLAY").await?;
+        return Ok(reply);
+    }
+    let plan = Plan::load(ctx, &mut tx, &g, id).await?;
+    if !plan.matches(ctx, workflow_id, state_version) {
+        return Err(ErrCode::Conflict);
+    }
+    let adapter = adapter.map_err(|_| ErrCode::Unavailable)?;
+    if previous_record.is_none() {
+        ctx.check(&g)?;
+        if !plan.mode(&g) || plan.generation != g.generation || occupied(&mut tx,&plan).await? {
+            return Err(ErrCode::Conflict);
+        }
+        if !plan.eligible(ctx, &mut tx, &g).await? {
+            record(
+                ctx,
+                &mut tx,
+                None,
+                422,
+                "REJECTED",
+                "INVALID_DELIVERY_BINDING",
+            )
+            .await?;
+            ctx.commit(tx, &g, "INVALID_DELIVERY_BINDING").await?;
+            return Ok(Reply::new(422, "REJECTED", "INVALID_DELIVERY_BINDING"));
+        }
+        tx.rollback().await?;
+        let evidence = snapshots(&adapter, &plan).await;
+        let (mut tx, mut g) = ctx.begin().await?;
+        ctx.check(&g)?;
+        if Plan::load(ctx, &mut tx, &g, id).await? != plan
+            || !plan.mode(&g)
+            || !plan.eligible(ctx, &mut tx, &g).await?
+        {
+            return Err(ErrCode::Conflict);
+        }
+        match evidence {
+            Ok(targets) => {
+                plan.limit(&mut tx, &mut g).await?;
+                for t in &targets {
+                    limit_target(&mut g, t)?;
+                }
+                prepare(ctx, &mut tx, &g, &plan, targets).await?
+            }
+            Err(e) if e.unavailable() => return Err(ErrCode::Unavailable),
+            Err(e) => {
+                record(ctx, &mut tx, None, 422, "REJECTED", e.code()).await?;
+                ctx.commit(tx, &g, e.code()).await?;
+                return Ok(Reply::new(422, "REJECTED", e.code()));
+            }
+        }
+        ctx.commit(tx, &g, "PREPARED").await?;
+    } else {
+        tx.rollback().await?;
+    }
+    // Only this authenticated closure request can continue its own PREPARED
+    // member. Result/reconciliation operations never enter this loop.
+    for index in 0..2 {
+        if let Some(intent) = claim(ctx, &adapter, &plan, index).await? {
+            let _ = adapter.compare_and_merge(&intent).await;
+        }
+        if index == 0 {
+            // ReadEffect is independent of any ACK. Persist A first, then
+            // require another current proof before allowing the B commitment.
+            settle::check(ctx, &adapter, id, false).await?;
+        }
+    }
+    settle::check(ctx, &adapter, id, false).await
+}
+
+fn limit_target(g: &mut Grant, t: &Target) -> Result<(), ErrCode> {
+    let expiry = chrono::DateTime::from_timestamp(t.expires_at, 0).ok_or(ErrCode::Rejected)?;
+    g.deadline = g.deadline.min(expiry);
+    Ok(())
+}
+
+async fn claim(
+    ctx: &Ctx,
+    adapter: &Adapter,
+    p: &Plan,
+    index: usize,
+) -> Result<Option<Intent>, ErrCode> {
+    let (mut tx, g) = ctx.begin().await?;
+    let legs = pair(&mut tx, p).await?;
+    if legs[index].phase != "PREPARED"
+        || !p.mode(&g)
+        || g.generation != p.generation
+        || !p.eligible(ctx, &mut tx, &g).await?
+    {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    tx.rollback().await?;
+    if index == 0 {
+        if legs[1].phase != "PREPARED"
+            || adapter.preflight(&legs[0].intent.target).await.is_err()
+            || adapter.preflight(&legs[1].intent.target).await.is_err()
+        {
+            return Ok(None);
+        }
+    } else {
+        let a = &legs[0];
+        if !matches!(a.phase.as_str(), "CONFIRMED" | "UNKNOWN")
+            || adapter.preflight(&legs[1].intent.target).await.is_err()
+        {
+            return Ok(None);
+        }
+        match adapter.read_effect(&a.intent).await {
+            Ok(Effect::Queued) if a.phase == "UNKNOWN" => {} // adapter revalidated the full OPEN target
+            Ok(Effect::Confirmed { oid })
+                if a.phase == "CONFIRMED" && a.oid.as_ref() == Some(&oid) => {}
+            _ => return Ok(None),
+        }
+    }
+    let (mut tx, mut current) = ctx.begin().await?;
+    if current.revision != g.revision
+        || !p.mode(&current)
+        || current.generation != p.generation
+        || Plan::load(ctx, &mut tx, &current, p.plan_id).await? != *p
+        || pair(&mut tx, p).await? != legs
+        || !p.eligible(ctx, &mut tx, &current).await?
+    {
+        return Err(ErrCode::Conflict);
+    }
+    p.limit(&mut tx, &mut current).await?;
+    for leg in &legs {
+        if leg.phase != "CONFIRMED" {
+            if leg.intent.target.live().is_err() {
+                return Ok(None);
+            }
+            limit_target(&mut current, &leg.intent.target)?;
+        }
+    }
+    let intent = legs[index].intent.clone();
+    let changed=sqlx::query(
+        "UPDATE m5r_delivery_intents SET phase='UNKNOWN',claim=gen_random_uuid()
+         WHERE plan_id=$1 AND intent_id=$2 AND phase='PREPARED' AND claim IS NULL
+         AND EXISTS (SELECT FROM m5r_delivery_runs WHERE plan_id=$1 AND actor=$3 AND key=$4 AND NOT released)",
+    ).bind(p.plan_id).bind(intent.intent_id).bind(ctx.actor).bind(&ctx.key)
+     .execute(&mut *tx).await?.rows_affected();
+    if changed != 1 {
+        return Err(ErrCode::Conflict);
+    }
+    ctx.bump(&mut tx, &current).await?;
+    ctx.commit(tx, &current, "UNKNOWN").await?;
+    Ok(Some(intent))
+}
+
+pub(super) async fn reconcile(ctx: &Ctx, plan_id: Uuid) -> Result<Reply, ErrCode> {
+    let adapter = Adapter::configured().map_err(|_| ErrCode::Unavailable)?;
+    settle::check(ctx, &adapter, plan_id, ctx.operation == "reconcile").await
+}
+
+// Recheck the local side inside the actual response publication transaction.
+// No HTTP request or Git operation is allowed under this lock.
+pub(super) async fn publish(
+    ctx: &Ctx,
+    tx: &mut Tx<'_>,
+    g: &mut Grant,
+    reply: &Reply,
+) -> Result<(), ErrCode> {
+    let id =
+        serde_json::from_value(reply.body["ticket"].clone()).map_err(|_| ErrCode::Unavailable)?;
+    let p = Plan::load(ctx, tx, g, id).await?;
+    let matches: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM m5r_delivery_receipts WHERE plan_id=$1 AND receipt=$2)",
+    )
+    .bind(id)
+    .bind(&reply.body["receipt"])
+    .fetch_one(&mut **tx)
+    .await?;
+    if !matches || !p.eligible(ctx, tx, g).await? {
+        return Err(ErrCode::Unavailable);
+    }
+    p.limit(tx, g).await?;
+    Ok(())
+}

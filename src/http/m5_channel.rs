@@ -159,6 +159,7 @@ fn request_domain(request: &Request<Body>, bytes: &[u8]) -> Option<Uuid> {
             if matches!(
                 path,
                 "/internal/v1/m5/decisions"
+                    | "/internal/v1/m5/repair"
                     | "/internal/v1/m5/denial-verifications/existence"
                     | "/internal/v1/m5/denial-verifications/denial"
             ) =>
@@ -199,6 +200,23 @@ async fn publish(
     let Some(domain) = request_domain(&req, &bytes) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    // A repair may acquire the exclusive domain fence or perform bounded
+    // external reads. No publication transaction may straddle that work.
+    // Reacquire both fences after the committed, independently audited
+    // release snapshot. Publication::current compares its exact generation.
+    let repair = req.uri().path() == "/internal/v1/m5/repair";
+    req.extensions_mut().insert(Peer {
+        fingerprint,
+        domain,
+        valid_until,
+    });
+    let mut pending = Some((app, req));
+    let ready = if repair {
+        let (app, req) = pending.take().expect("one request");
+        Some(app.oneshot(req).await.expect("infallible router"))
+    } else {
+        None
+    };
     let Ok(mut tx) = pool.begin().await else {
         return unavailable();
     };
@@ -212,24 +230,27 @@ async fn publish(
     if !matches!(fenced, Ok(true)) {
         return unavailable();
     }
-    let domain_fenced = sqlx::query_scalar::<_, bool>(
-        "SELECT pg_try_advisory_xact_lock_shared(51304, hashtext($1::uuid::text))",
-    )
+    // A concurrent command can briefly own the domain during handoff. Wait
+    // within this single-use connection's deadline, then compare the exact
+    // epoch again. A failed lock or a changed epoch never permits release.
+    let domain_fenced = sqlx::query_scalar::<_, bool>(if repair {
+        "SELECT true FROM pg_advisory_xact_lock_shared(51304, hashtext($1::uuid::text))"
+    } else {
+        "SELECT pg_try_advisory_xact_lock_shared(51304, hashtext($1::uuid::text))"
+    })
     .bind(domain)
     .fetch_one(&mut *tx)
     .await;
     if !matches!(domain_fenced, Ok(true)) {
         return unavailable();
     }
-    req.extensions_mut().insert(Peer {
-        fingerprint,
-        domain,
-        valid_until,
-    });
-    let mut response = app.oneshot(req).await.expect("infallible router");
+    let mut response = match pending {
+        Some((app, req)) => app.oneshot(req).await.expect("infallible router"),
+        None => ready.expect("completed repair"),
+    };
     let release = response.extensions_mut().remove::<Release>();
     let required = response.status().is_success()
-        || response.status() == StatusCode::NOT_FOUND
+        || (!repair && response.status() == StatusCode::NOT_FOUND)
         || response
             .headers()
             .keys()

@@ -15,6 +15,7 @@ pub mod create_transaction;
 pub mod current_task_input;
 pub mod definition_lookup;
 pub mod execution_escalation;
+pub(crate) mod native_repair;
 pub mod query_detail;
 pub(crate) mod query_authorized_actions;
 pub mod query_dispatch_intents;

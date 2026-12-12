@@ -135,6 +135,11 @@ fn address(var: &str) -> SocketAddr {
 }
 
 pub async fn start(pool: &PgPool) -> Server {
+    start_mode(pool, false).await
+}
+
+#[allow(dead_code)]
+pub async fn start_mode(pool: &PgPool, repair: bool) -> Server {
     assert_eq!(env::var("M503B_STUB_HOST").unwrap(), "127.0.0.1");
     let addr = address("M503B_STUB_PORT_1");
     let jwks_addr = address("M503B_STUB_PORT_2");
@@ -183,6 +188,7 @@ pub async fn start(pool: &PgPool) -> Server {
     listeners.spawn(async move { axum::serve(keys, key_server).await });
 
     let auth = AuthV1CanaryConfig {
+        write_enabled: repair,
         enabled: true,
         allowed_client_id: CLIENT_ID.into(),
         jwks_url: format!("http://{jwks_addr}{JWKS_PATH}"),
@@ -202,7 +208,11 @@ pub async fn start(pool: &PgPool) -> Server {
             clock_skew_seconds: auth.clock_skew_seconds,
         },
         auth_v1_canary_config: auth,
-        admission: AdmissionConfig::disabled(),
+        admission: if repair {
+            super::common::admitting_config()
+        } else {
+            AdmissionConfig::disabled()
+        },
         provisioning_config: ProvisioningConfig::new(vec![]),
         execution_control: ExecutionControlConfig {
             max_returns_per_edge: 3,

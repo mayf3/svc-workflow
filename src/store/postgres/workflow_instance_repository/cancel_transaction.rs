@@ -50,7 +50,7 @@ fn validate_reason(reason: &str) -> Result<(), CancelWorkflowInstanceError> {
 }
 
 /// Acquire an idempotency receipt for CANCEL.
-async fn acquire_receipt(
+pub(super) async fn acquire_receipt(
     tx: &mut Transaction<'_, Postgres>,
     principal_id: Uuid,
     idempotency_key: &str,
@@ -117,7 +117,7 @@ async fn acquire_receipt(
     })
 }
 
-enum AcquireResult {
+pub(super) enum AcquireResult {
     Owned(Uuid),
     Replay {
         command_id: Uuid,
@@ -169,8 +169,6 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     request_hash: &str,
 ) -> Result<CancelResult, CancelWorkflowInstanceError> {
     let principal_uuid = cmd.principal_id.into_uuid();
-    let instance_uuid = cmd.workflow_instance_id.into_uuid();
-    let event_id = Uuid::new_v4();
 
     let mut tx = pool.begin().await.map_err(storage)?;
 
@@ -224,14 +222,34 @@ pub(crate) async fn cancel_workflow_instance_atomically(
         }
     };
 
+    let result = cancel_on_tx(&mut tx, &cmd, actual_command_id).await;
+    // The existing standalone command persists its audited disabled-actor
+    // rejection. A composite caller instead rolls back the entire pair.
+    if matches!(&result, Ok(_) | Err(CancelWorkflowInstanceError::PrincipalDisabled)) {
+        tx.commit().await.map_err(storage)?;
+    }
+    result
+}
+
+/// Run the native write with a freshly owned receipt. No commit, replay,
+/// connection acquisition, or independent retry inside a composite command.
+pub(super) async fn cancel_on_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    cmd: &CancelWorkflowInstanceCommand,
+    actual_command_id: Uuid,
+) -> Result<CancelResult, CancelWorkflowInstanceError> {
+    let principal_uuid = cmd.principal_id.into_uuid();
+    let instance_uuid = cmd.workflow_instance_id.into_uuid();
+    let event_id = Uuid::new_v4();
+
     // Step 2: Validate reason
     validate_reason(&cmd.reason)?;
 
-    super::owner_obligation::intents::fence(&mut tx, instance_uuid)
+    super::owner_obligation::intents::fence(tx, instance_uuid)
         .await
         .map_err(storage)?;
     // Step 3: Load and lock instance FOR UPDATE
-    let instance_row = identity_state::load_instance(&mut tx, instance_uuid, true).await?;
+    let instance_row = identity_state::load_instance(tx, instance_uuid, true).await?;
 
     let (
         _,
@@ -264,19 +282,19 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     // (SVC_WORKFLOW_COORDINATOR_CONTROL_PLANE_V1 CTR-CP-001 W-widening).
     // Authorization input is only the instance's real domainId (read from
     // the instance row) and the caller credential principal.
-    identity_state::authorize(&mut tx, domain_id, principal_uuid, instance_uuid).await?;
+    identity_state::authorize(tx, domain_id, principal_uuid, instance_uuid).await?;
 
     // CTR-WPE-002: receipt replay and governance authorization precede this
     // fresh actor check; retain the lock through the command transaction.
     if !identity_state::actor_enabled(
-        crate::store::postgres::write_path_enabled::principal_enabled(&mut tx, principal_uuid)
+        crate::store::postgres::write_path_enabled::principal_enabled(tx, principal_uuid)
             .await
             .map_err(storage)?,
     ) {
         let error = CancelWorkflowInstanceError::PrincipalDisabled;
         let body = serde_json::json!({"error": "principal_disabled"});
         crate::store::postgres::write_path_enabled::audit_denial(
-            &mut tx,
+            tx,
             actual_command_id,
             "principal_disabled",
             &serde_json::json!({
@@ -286,10 +304,9 @@ pub(crate) async fn cancel_workflow_instance_atomically(
         )
         .await
         .map_err(storage)?;
-        complete_receipt(&mut tx, actual_command_id, 403, &body)
+        complete_receipt(tx, actual_command_id, 403, &body)
             .await
             .map_err(|e| CancelWorkflowInstanceError::StorageError(e.to_string()))?;
-        tx.commit().await.map_err(storage)?;
         return Err(error);
     }
 
@@ -308,7 +325,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     // a current visit: cancel refuses without touching the instance, its
     // runtime facts, or the state version, and repairs belong to a separately
     // accepted recovery path, never to this branch.
-    identity_state::dangling_has_no_runtime_fact(&mut tx, instance_uuid, current_node_visit_id)
+    identity_state::dangling_has_no_runtime_fact(tx, instance_uuid, current_node_visit_id)
         .await?;
 
     // A dangling instance has no visit to bind and no activation to close;
@@ -319,7 +336,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     let node_key = current_node_key.unwrap_or_default();
 
     super::assistance_transaction::void_open_cases(
-        &mut tx,
+        tx,
         instance_uuid,
         principal_uuid,
         actual_command_id,
@@ -332,13 +349,13 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     // transaction (v0.4.0 §5.9; CTR-VAI-006). The closure's Event FK is
     // deferred, so writing it before the Step 9 Event insert is valid.
     let semantic_model_version =
-        identity_state::semantic_model_version(&mut tx, instance_uuid).await?;
+        identity_state::semantic_model_version(tx, instance_uuid).await?;
 
     if let Some(visit_id) =
         identity_state::activation_visit(semantic_model_version, source_visit_id)
     {
         let closed = super::activation_facts::close_activation_by_visit_required(
-            &mut tx,
+            tx,
             instance_uuid,
             visit_id,
             super::activation_facts::CLOSURE_REASON_CANCELLED,
@@ -376,7 +393,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     .bind(&cmd.reason)
     .bind(new_state_version)
     .bind(old_state_version)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(storage)?
     .rows_affected();
@@ -425,7 +442,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     .bind(principal_uuid)
     .bind(old_state_version)
     .bind(new_state_version)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|e| {
         CancelWorkflowInstanceError::StorageError(format!("event insert failed: {}", e))
@@ -444,7 +461,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     // CTR-SWEC-008: the cancellation is projected to the canonical forum
     // thread via the outbox (delivery never blocks the business command).
     super::super::outbox::queue_forum_event(
-        &mut tx,
+        tx,
         instance_uuid,
         &format!("workflow_cancelled:{instance_uuid}"),
         serde_json::json!({
@@ -456,10 +473,7 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     .await
     .map_err(|e| CancelWorkflowInstanceError::StorageError(e.to_string()))?;
 
-    complete_receipt(&mut tx, actual_command_id, 200, &response_body).await?;
-
-    // Step 11: Commit
-    tx.commit().await.map_err(storage)?;
+    complete_receipt(tx, actual_command_id, 200, &response_body).await?;
 
     Ok(result)
 }
