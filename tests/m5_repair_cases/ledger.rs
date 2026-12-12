@@ -7,6 +7,8 @@ use fixtures::*;
 #[path = "versions.rs"]
 mod versions;
 use versions::*;
+#[path = "guard.rs"]
+mod guard;
 #[path = "oracle.rs"]
 mod oracle;
 #[path = "races.rs"]
@@ -63,15 +65,109 @@ async fn coordinates_authority_stale_alias_and_channel() {
     q["source_id"] = json!(Uuid::new_v4());
     send(s, &q, 403, "REJECTED").await;
 
+    // Two genuine findings have identical authorized bodies but distinct
+    // trigger keys. Both must match the current job, source and actor.
+    let original = order(s, j, None, None).await;
+    let alternate = order(s, j, None, None).await;
+    let read_original = |id: Uuid| async move {
+        let (key, body, digest): (String, Value, String) = sqlx::query_as(
+            "SELECT o.trigger_key,o.approved_body,f.body_digest::text
+             FROM m5r_orders o JOIN m5r_grants g USING(grant_id)
+             JOIN m5r_findings f ON f.actor=g.actor AND f.trigger_key=o.trigger_key
+                AND f.source_id=g.source_id AND f.domain_id=g.domain_id
+             JOIN m5r_sources s ON s.domain_id=f.domain_id AND s.source_id=f.source_id
+                AND s.source_revision=f.source_revision AND s.proof=f.source_proof
+             WHERE o.order_id=$1 AND g.actor=$2 AND g.source_id=$3
+                AND o.source_revision=s.source_revision AND NOT g.revoked",
+        )
+        .bind(id)
+        .bind(s.f.owner)
+        .bind(j.source)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            uuid(&body["contextPayload"]["persistentCursor"]["jobId"]),
+            j.original
+        );
+        assert_eq!(jcs_canonicalize::sha256_jcs_hex(&body).unwrap(), digest);
+        (key, body, digest)
+    };
+    let id = uuid(&original["order_id"]);
+    let other_id = uuid(&alternate["order_id"]);
+    let first = read_original(id).await;
+    let second = read_original(other_id).await;
+    assert_ne!(first.0, second.0);
+    assert_eq!(first.1, second.1);
+    assert_eq!(first.2, second.2);
+    assert_eq!(original["idempotency_key"], first.0);
+    assert_eq!(alternate["idempotency_key"], second.0);
+
+    // The wire key alone changes. It has a real matching finding but is
+    // authorized for the other order.
+    let mut wrong_key = original.clone();
+    wrong_key["idempotency_key"] = alternate["idempotency_key"].clone();
+
+    // Preserve the original finding, approved coordinates and key. Only
+    // the valid nonempty scope in the new immutable order is different.
+    let mut different = first.1.clone();
+    different["contextPayload"]["scope"] = json!("different isolated scope");
+    assert_ne!(
+        jcs_canonicalize::sha256_jcs_hex(&different).unwrap(),
+        first.2
+    );
+    let changed_id:Uuid=sqlx::query_scalar(
+        "INSERT INTO m5r_orders(order_id,grant_id,source_revision,expected_generation,
+              approved_body,trigger_key,approved_by)
+         SELECT gen_random_uuid(),grant_id,source_revision,expected_generation,$2,trigger_key,approved_by
+         FROM m5r_orders WHERE order_id=$1 RETURNING order_id")
+        .bind(id).bind(&different).fetch_one(&s.pool).await.unwrap();
+    let mut wrong_body = original;
+    wrong_body["order_id"] = json!(changed_id);
+    wrong_body["request_id"] = json!(Uuid::new_v4());
+    for attempt in [wrong_key, wrong_body] {
+        let rejected = send(s, &attempt, 422, "REJECTED").await;
+        assert_eq!(rejected["reason"], "NOT_ADMITTED");
+        assert!(rejected.get("ticket").is_none());
+        assert_eq!(balance(s, j).await, (0, 0, 1, 0));
+        assert_eq!(coordinates(s, j).await["root_revision"], 0);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM m5r_tickets")
+                .fetch_one(&s.pool)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(read_original(id).await, first);
+        assert_eq!(read_original(other_id).await, second);
+    }
+
     // Independent approval of a body pointing to another job does not
     // change the source identity. No ticket may be reserved.
     let mut bad = order(s, j, None, None).await;
-    let id:Uuid=sqlx::query_scalar("INSERT INTO m5r_orders(order_id,grant_id,source_revision,expected_generation,
+    let (id,trigger,body):(Uuid,String,Value)=sqlx::query_as("INSERT INTO m5r_orders(order_id,grant_id,source_revision,expected_generation,
             approved_body,trigger_key,approved_by) SELECT gen_random_uuid(),grant_id,source_revision,
             expected_generation,jsonb_set(approved_body,'{contextPayload,persistentCursor,jobId}',to_jsonb(gen_random_uuid())),
-            gen_random_uuid()::text,approved_by FROM m5r_orders WHERE order_id=$1 RETURNING order_id")
+            gen_random_uuid()::text,approved_by FROM m5r_orders WHERE order_id=$1 RETURNING order_id,trigger_key,approved_body")
         .bind(uuid(&bad["order_id"])).fetch_one(&s.pool).await.unwrap();
     bad["order_id"] = json!(id);
+    let inserted = sqlx::query(
+        "INSERT INTO m5r_findings
+        SELECT domain_id,source_id,source_revision,proof,$1,$2,$3 FROM m5r_sources
+         WHERE domain_id=$4 AND source_id=$5",
+    )
+    .bind(s.f.owner)
+    .bind(&trigger)
+    .bind(jcs_canonicalize::sha256_jcs_hex(&body).unwrap())
+    .bind(s.f.domain)
+    .bind(j.source)
+    .execute(&s.pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(inserted, 1);
+    bad["request_id"] = json!(Uuid::new_v4());
+    bad["idempotency_key"] = json!(trigger);
     send(s, &bad, 422, "REJECTED").await;
     assert_eq!(balance(s, j).await, (0, 0, 1, 0));
     assert_eq!(

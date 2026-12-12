@@ -62,6 +62,9 @@ async fn register(
     op: &str,
 ) -> Uuid {
     let a = s.f.coordinator;
+    sqlx::query("INSERT INTO m5r_enrollment VALUES ($1,$2,$3,$4,$5,$6,'m5-transport-test') ON CONFLICT DO NOTHING")
+        .bind(s.f.domain).bind(source).bind(kind).bind(version).bind(root).bind(s.http.channel_id())
+        .execute(&s.pool).await.unwrap();
     sqlx::query(
         "INSERT INTO domain_role_bindings(binding_id,domain_id,principal_id,role_key)
        VALUES(gen_random_uuid(),$1,$2,'DOMAIN_MEMBER') ON CONFLICT DO NOTHING",

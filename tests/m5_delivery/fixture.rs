@@ -30,13 +30,7 @@ pub(super) async fn switch(s: &FixtureState, action: &str) -> i64 {
         .unwrap()
 }
 
-async fn import(
-    s: &FixtureState,
-    environment: Uuid,
-    root: Uuid,
-    source: Uuid,
-    h: &Native,
-) -> Uuid {
+async fn import(s: &FixtureState, environment: Uuid, root: Uuid, source: Uuid, h: &Native) -> Uuid {
     let domain = s.f.domain;
     let p = &s.pool;
     sqlx::query("INSERT INTO m5r_environment(environment,policy_revision) VALUES($1,1)")
@@ -68,11 +62,19 @@ async fn import(
     .execute(&mut *tx)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO m5r_generations(domain_id,root_id,kind,generation,instance_id,version_id,
+    sqlx::query(
+        "INSERT INTO m5r_generations(domain_id,root_id,kind,generation,instance_id,version_id,
         active,import_proof,create_command) SELECT $1,$2,'repair',1,$3,$4,
         (SELECT active FROM m5r_liveness WHERE instance_id=$3),repeat('a',64),command_id
-        FROM workflow_events WHERE workflow_instance_id=$3 AND event_sequence=1")
-        .bind(domain).bind(root).bind(h.id).bind(h.version).execute(&mut *tx).await.unwrap();
+        FROM workflow_events WHERE workflow_instance_id=$3 AND event_sequence=1",
+    )
+    .bind(domain)
+    .bind(root)
+    .bind(h.id)
+    .bind(h.version)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     sqlx::query("INSERT INTO m5r_origins VALUES($1,$2,$3,'job',gen_random_uuid())")
         .bind(domain)
@@ -102,18 +104,18 @@ async fn import(
 
 impl Case {
     pub async fn new() -> Self {
-        Self::variant(End::Completed,End::Completed,Self::urls()).await
+        Self::variant(End::Completed, End::Completed, Self::urls()).await
     }
-    pub fn urls()->Value{
+    pub fn urls() -> Value {
         json!({"urls":[
             "https://github.com/mayf3/mayf3-hybrid-workbench/pull/6",
             "https://github.com/mayf3/it-ops-control-plane/pull/2"
         ]})
     }
     pub async fn with_payload(payload: Value) -> Self {
-        Self::variant(End::Completed,End::Completed,payload).await
+        Self::variant(End::Completed, End::Completed, payload).await
     }
-    pub async fn variant(repair:End,delivery:End,payload:Value)->Self{
+    pub async fn variant(repair: End, delivery: End, payload: Value) -> Self {
         let s = setup().await;
         let domain = s.f.domain;
         let h = instance(
@@ -123,7 +125,7 @@ impl Case {
             repair,
         )
         .await;
-        let w = instance(&s, "cto-workflow-development-v1", payload,delivery).await;
+        let w = instance(&s, "cto-workflow-development-v1", payload, delivery).await;
         let (environment, root, source, plan) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -131,6 +133,26 @@ impl Case {
             Uuid::new_v4(),
         );
         let grant = import(&s, environment, root, source, &h).await;
+        // Test-only login provisioned by the disposable cluster owner.
+        // It has no direct access to the ledger or service credentials.
+        sqlx::query("GRANT EXECUTE ON FUNCTION public.m5r_host_enter(uuid,jsonb,text,text) TO m5_host_executor")
+            .execute(&s.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO m5r_host_principals(role_id,environment,domain_id,repo_id)
+             SELECT 'm5_host_executor'::regrole::oid,$1,$2,id FROM (VALUES(101),(102)) f(id)",
+        )
+        .bind(environment)
+        .bind(domain)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+        assert!(!sqlx::query_scalar::<_, bool>(
+            "SELECT has_table_privilege('m5_host_executor','m5r_delivery_intents','SELECT')
+                  OR has_schema_privilege('m5_host_executor','public','CREATE')"
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap());
         let (mode_epoch,epoch):(i64,i64)=sqlx::query_as(
            "SELECT mode_epoch,authority_epoch+1 FROM m5r_environment WHERE sealed AND mode='modern'"
         ).fetch_one(&s.pool).await.unwrap();

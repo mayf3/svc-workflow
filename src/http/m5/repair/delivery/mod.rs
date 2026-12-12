@@ -163,10 +163,12 @@ async fn snapshots(adapter: &Adapter, p: &Plan) -> Result<[Target; 2], HostError
 
 // Fail on occupied identities before touching a host. The unique indexes
 // still decide races with a different domain or root during Snapshot.
-async fn occupied(tx:&mut Tx<'_>, p:&Plan)->Result<bool,ErrCode>{
-    let [a,b]=&p.members;
+async fn occupied(tx: &mut Tx<'_>, p: &Plan) -> Result<bool, ErrCode> {
+    let [a, b] = &p.members;
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM m5r_delivery_runs r JOIN m5r_delivery_plans p ON p.plan_id=$1
+        "SELECT EXISTS(SELECT FROM m5r_tickets t JOIN m5r_delivery_plans p USING(domain_id,root_id)
+             WHERE p.plan_id=$1 AND t.state='held')
+         OR EXISTS(SELECT FROM m5r_delivery_runs r JOIN m5r_delivery_plans p ON p.plan_id=$1
             WHERE r.plan_id=p.plan_id OR (NOT r.released AND (r.workflow_id=p.workflow_id
               OR (r.domain_id,r.root_id,r.kind,r.generation)=(p.domain_id,p.root_id,p.kind,p.generation))))
          OR EXISTS(SELECT FROM m5r_delivery_intents WHERE NOT released
@@ -192,10 +194,16 @@ pub(super) async fn run(
     if !plan.matches(ctx, workflow_id, state_version) {
         return Err(ErrCode::Conflict);
     }
-    let adapter = adapter.map_err(|_| ErrCode::Unavailable)?;
+    let adapter = match adapter {
+        Ok(a) => a,
+        Err(error) => {
+            ctx.commit(tx, &g, error.code()).await?;
+            return Ok(Reply::new(503, "REJECTED", error.code()));
+        }
+    };
     if previous_record.is_none() {
         ctx.check(&g)?;
-        if !plan.mode(&g) || plan.generation != g.generation || occupied(&mut tx,&plan).await? {
+        if !plan.mode(&g) || plan.generation != g.generation || occupied(&mut tx, &plan).await? {
             return Err(ErrCode::Conflict);
         }
         if !plan.eligible(ctx, &mut tx, &g).await? {
@@ -210,6 +218,20 @@ pub(super) async fn run(
             .await?;
             ctx.commit(tx, &g, "INVALID_DELIVERY_BINDING").await?;
             return Ok(Reply::new(422, "REJECTED", "INVALID_DELIVERY_BINDING"));
+        }
+        // Do not occupy either PR when the independent host has no
+        // authority to check and execute the pair.
+        let enabled:bool=sqlx::query_scalar(
+            "SELECT count(*)=2 FROM m5r_host_principals h JOIN pg_roles u ON u.oid=h.role_id
+             JOIN m5r_delivery_plans p USING(environment,domain_id)
+             WHERE p.plan_id=$1 AND h.repo_id IN ($2,$3) AND NOT h.revoked
+              AND u.rolcanlogin AND NOT u.rolsuper AND NOT u.rolcreaterole AND NOT u.rolbypassrls
+              AND NOT has_schema_privilege(u.oid,'public','CREATE')
+              AND has_function_privilege(u.oid,'public.m5r_host_enter(uuid,jsonb,text,text)','EXECUTE')"
+        ).bind(id).bind(plan.members[0].repo_id).bind(plan.members[1].repo_id).fetch_one(&mut *tx).await?;
+        if !enabled {
+            ctx.commit(tx, &g, "DELIVERY_HOST_UNCONFIGURED").await?;
+            return Ok(Reply::new(503, "REJECTED", "DELIVERY_HOST_UNCONFIGURED"));
         }
         tx.rollback().await?;
         let evidence = snapshots(&adapter, &plan).await;
@@ -229,7 +251,10 @@ pub(super) async fn run(
                 }
                 prepare(ctx, &mut tx, &g, &plan, targets).await?
             }
-            Err(e) if e.unavailable() => return Err(ErrCode::Unavailable),
+            Err(e) if e.unavailable() => {
+                ctx.commit(tx, &g, e.code()).await?;
+                return Ok(Reply::new(503, "REJECTED", e.code()));
+            }
             Err(e) => {
                 record(ctx, &mut tx, None, 422, "REJECTED", e.code()).await?;
                 ctx.commit(tx, &g, e.code()).await?;
@@ -242,17 +267,32 @@ pub(super) async fn run(
     }
     // Only this authenticated closure request can continue its own PREPARED
     // member. Result/reconciliation operations never enter this loop.
+    let mut issues = Vec::new();
+    let mut first_failure = None;
     for index in 0..2 {
-        if let Some(intent) = claim(ctx, &adapter, &plan, index).await? {
-            let _ = adapter.compare_and_merge(&intent).await;
+        if let Some(intent) = claim(ctx, &adapter, &plan, index, &mut issues).await? {
+            if let Err(error) = adapter.compare_and_merge(&intent).await {
+                issues.push(error);
+            }
         }
         if index == 0 {
             // ReadEffect is independent of any ACK. Persist A first, then
             // require another current proof before allowing the B commitment.
-            settle::check(ctx, &adapter, id, false).await?;
+            let first = settle::check(ctx, &adapter, id, false, &issues).await?;
+            if first.body["decision"] == "PREPARED" || first.body["decision"] == "GIT_MERGED" {
+                return Ok(first);
+            }
+            first_failure = issues.last().copied();
+            issues.clear();
         }
     }
-    settle::check(ctx, &adapter, id, false).await
+    let reply = settle::check(ctx, &adapter, id, false, &issues).await?;
+    if reply.status == 202 && reply.body["reason"] == "VERIFY_EFFECTS" {
+        if let Some(error) = first_failure {
+            return Ok(reply.field("reason", error.code()));
+        }
+    }
+    Ok(reply)
 }
 
 fn limit_target(g: &mut Grant, t: &Target) -> Result<(), ErrCode> {
@@ -266,6 +306,7 @@ async fn claim(
     adapter: &Adapter,
     p: &Plan,
     index: usize,
+    issues: &mut Vec<HostError>,
 ) -> Result<Option<Intent>, ErrCode> {
     let (mut tx, g) = ctx.begin().await?;
     let legs = pair(&mut tx, p).await?;
@@ -279,23 +320,32 @@ async fn claim(
     }
     tx.rollback().await?;
     if index == 0 {
-        if legs[1].phase != "PREPARED"
-            || adapter.preflight(&legs[0].intent.target).await.is_err()
-            || adapter.preflight(&legs[1].intent.target).await.is_err()
-        {
+        if legs[1].phase != "PREPARED" {
             return Ok(None);
+        }
+        for leg in &legs {
+            if let Err(error) = adapter.preflight(&leg.intent.target).await {
+                issues.push(error);
+                return Ok(None);
+            }
         }
     } else {
         let a = &legs[0];
-        if !matches!(a.phase.as_str(), "CONFIRMED" | "UNKNOWN")
-            || adapter.preflight(&legs[1].intent.target).await.is_err()
-        {
+        if !matches!(a.phase.as_str(), "CONFIRMED" | "UNKNOWN") {
+            return Ok(None);
+        }
+        if let Err(error) = adapter.preflight(&legs[1].intent.target).await {
+            issues.push(error);
             return Ok(None);
         }
         match adapter.read_effect(&a.intent).await {
             Ok(Effect::Queued) if a.phase == "UNKNOWN" => {} // adapter revalidated the full OPEN target
             Ok(Effect::Confirmed { oid })
                 if a.phase == "CONFIRMED" && a.oid.as_ref() == Some(&oid) => {}
+            Err(error) => {
+                issues.push(error);
+                return Ok(None);
+            }
             _ => return Ok(None),
         }
     }
@@ -312,7 +362,8 @@ async fn claim(
     p.limit(&mut tx, &mut current).await?;
     for leg in &legs {
         if leg.phase != "CONFIRMED" {
-            if leg.intent.target.live().is_err() {
+            if let Err(error) = leg.intent.target.live() {
+                issues.push(error);
                 return Ok(None);
             }
             limit_target(&mut current, &leg.intent.target)?;
@@ -334,8 +385,16 @@ async fn claim(
 }
 
 pub(super) async fn reconcile(ctx: &Ctx, plan_id: Uuid) -> Result<Reply, ErrCode> {
-    let adapter = Adapter::configured().map_err(|_| ErrCode::Unavailable)?;
-    settle::check(ctx, &adapter, plan_id, ctx.operation == "reconcile").await
+    let adapter = match Adapter::configured() {
+        Ok(a) => a,
+        Err(error) => {
+            let (mut tx, g) = ctx.begin().await?;
+            Plan::load(ctx, &mut tx, &g, plan_id).await?;
+            ctx.commit(tx, &g, error.code()).await?;
+            return Ok(Reply::new(503, "REJECTED", error.code()));
+        }
+    };
+    settle::check(ctx, &adapter, plan_id, ctx.operation == "reconcile", &[]).await
 }
 
 // Recheck the local side inside the actual response publication transaction.

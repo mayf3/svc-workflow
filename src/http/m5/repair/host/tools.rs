@@ -99,50 +99,48 @@ fn key(c: &Check) -> String {
     json!([c.context, c.app_id]).to_string()
 }
 
-// Bind FK attestations to the actual textual diff, including deletions. A
-// host approval for another Domain, hidden reference or opaque binary payload
-// must not authorize a change. The delivery profile uses canonical JSON keys.
-fn verify_references(patch: &[u8], m: &Member) -> Result<()> {
-    let text = std::str::from_utf8(patch).map_err(|_| HostError::Malformed)?;
-    let mut domain = false;
-    let mut owner = false;
-    for line in text.lines() {
-        if line == "GIT binary patch" || line.contains("\\u") {
-            return Err(HostError::Malformed);
-        }
-        if !line.starts_with(['+', '-', ' ']) {
-            continue;
-        }
-        for (name, id) in [
-            ("\"domainId\"", m.domain_id),
-            ("\"owner\"", m.owner),
-            ("\"domainOwnerAgentId\"", m.owner),
-        ] {
-            for (_, tail) in line
-                .match_indices(name)
-                .map(|(i, k)| (i, &line[i + k.len()..]))
-            {
-                if let Some(value) = tail.trim_start().strip_prefix(':') {
-                    let quoted = value
-                        .trim_start()
-                        .strip_prefix('"')
-                        .ok_or(HostError::Malformed)?;
-                    if quoted.split_once('"').map(|(v, _)| v) != Some(id.to_string().as_str()) {
-                        return Err(HostError::Mismatch);
-                    }
-                    if id == m.domain_id && name == "\"domainId\"" {
-                        domain = true;
-                    } else {
-                        owner = true;
-                    }
-                }
-            }
-        }
+// Supported delivery profile: one ordinary, non-executable UTF-8 JSON data
+// object per approved path. No edits to governance, permissions, CI or code.
+// Inspect the *whole target blob*, never removed lines or context in a patch.
+// Struct deserialization rejects duplicate or unknown fields (including
+// escaped spellings) before map conversion.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryRecord {
+    #[serde(rename = "domainId")]
+    domain: String,
+    #[serde(alias = "domainOwnerAgentId")]
+    owner: String,
+    kind: String,
+}
+
+fn verify_references(blob: &[u8], m: &Member, r: &Repository) -> Result<()> {
+    let invalid = HostError::Rejected("DELIVERY_DATA_INVALID");
+    if blob.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(invalid);
     }
-    if !domain || !owner {
-        return Err(HostError::Mismatch);
+    let record: DeliveryRecord = serde_json::from_slice(blob).map_err(|_| invalid)?;
+    if record.domain != m.domain_id.to_string() || record.owner != m.owner.to_string() {
+        return Err(HostError::Rejected("DELIVERY_REFERENCE_MISMATCH"));
+    }
+    if record.kind.is_empty() || !r.delivery_kinds.contains(&record.kind) {
+        return Err(invalid);
     }
     Ok(())
+}
+
+fn admitted_path(r: &Repository, path: &str) -> bool {
+    r.delivery_paths.iter().any(|p| p == path)
+        && (path == "delivery.json"
+            || path
+                .strip_prefix("deliveries/")
+                .and_then(|name| name.strip_suffix(".json"))
+                .is_some_and(|stem| {
+                    !stem.is_empty()
+                        && stem
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                }))
 }
 
 fn rejection(reason: &str) -> HostError {
@@ -271,9 +269,32 @@ impl Config {
         Ok(oid.into())
     }
 
-    async fn validate_adg(&self, r: &Repository, m: &Member, p: &Proof) -> Result<()> {
-        if fs::metadata(&self.adg)?.len() > 128 * 1024
-            || hex::encode(Sha256::digest(fs::read(&self.adg)?)) != ADG_HASH
+    async fn validate_adg(
+        &self,
+        r: &Repository,
+        m: &Member,
+        p: &Proof,
+        delivered: &str,
+    ) -> Result<()> {
+        // A configuration string cannot attest to the origin of an export.
+        // Check the exact blob in the separately pinned read-only object DB.
+        let pinned = self
+            .query(
+                "git",
+                &[
+                    "--no-replace-objects",
+                    "--git-dir",
+                    self.adg_git_dir.to_str().ok_or(HostError::Config)?,
+                    "show",
+                    &format!("{}:tools/validate_anchored_delivery.py", self.adg_revision),
+                ],
+            )
+            .await?;
+        let meta = fs::symlink_metadata(&self.adg)?;
+        if !meta.is_file()
+            || meta.len() > 128 * 1024
+            || hex::encode(Sha256::digest(&pinned)) != ADG_HASH
+            || fs::read(&self.adg)? != pinned
         {
             return Err(HostError::Config);
         }
@@ -289,7 +310,7 @@ impl Config {
             "required_base":m.required_base,"candidate_head":m.candidate_head,
             "pr_id":pr,"tested_head":p.tested_head,"gate_checks_required":required,
             "gate_checks_candidate":candidate,"tested_artifact_digest":p.tested_digest,
-            "delivered_artifact_digest":m.artifact_digest
+            "delivered_artifact_digest":delivered
         });
         let path = self.private_dir.join(Uuid::new_v4().to_string());
         let mut file = OpenOptions::new()
@@ -363,14 +384,16 @@ impl Config {
         // Artifact identity never becomes a path. The immutable store is addressed by digest.
         let artifact = self.private_dir.join("artifacts").join(&m.artifact_digest);
         let meta = fs::symlink_metadata(&artifact)?;
-        if !meta.is_file()
-            || meta.len() == 0
-            || meta.len() > 64 * 1024 * 1024
-            || hex::encode(Sha256::digest(tokio::fs::read(artifact).await?)) != m.artifact_digest
-        {
+        if !meta.is_file() || meta.len() == 0 || meta.len() > 64 * 1024 * 1024 {
             return Err(HostError::Rejected("ARTIFACT_SUBSTITUTION"));
         }
-        self.validate_adg(r, m, p).await?;
+        let delivered = hex::encode(Sha256::digest(tokio::fs::read(artifact).await?));
+        self.validate_adg(r, m, p, &delivered).await?;
+        // Equal digests in a substituted build still cannot replace the
+        // independently approved plan. This is stricter than ADG gate 6.
+        if delivered != m.artifact_digest {
+            return Err(HostError::Rejected("ARTIFACT_SUBSTITUTION"));
+        }
         if !p.runs.iter().any(|run| run.run_id == p.build_id)
             || p.runs.iter().any(|run| run.conclusion != "SUCCESS")
         {
@@ -379,21 +402,28 @@ impl Config {
         let row:Open=closed_json(&self.query("gh",&["pr","view","--repo",&m.repo,"--json",
             "url,number,state,baseRefName,baseRefOid,headRefName,headRefOid,headRepositoryOwner,headRepository,isDraft,mergeable,mergeStateStatus,author",
             "--jq","{url,number,state,base:.baseRefName,base_oid:.baseRefOid,source:(.headRepositoryOwner.login+\"/\"+.headRepository.name),branch:.headRefName,head:.headRefOid,draft:.isDraft,mergeable,status:.mergeStateStatus,author:.author.login}","--",&m.pr.to_string()]).await?)?;
+        if row.base != "main"
+            || row.base_oid != m.required_base
+            || self.tip(r).await? != m.required_base
+            || m.required_base == m.candidate_head
+        {
+            return Err(HostError::Rejected("REQUIRED_BASE_MISMATCH"));
+        }
+        if row.head != m.candidate_head
+            || row.source != m.source_repo
+            || format!("refs/heads/{}", row.branch) != m.head_ref
+        {
+            return Err(HostError::Rejected("PR_HEAD_MISMATCH"));
+        }
         if row.number != m.pr
             || row.url != format!("https://github.com/{}/pull/{}", m.repo, m.pr)
             || row.state != "OPEN"
             || row.draft
             || row.status != "CLEAN"
             || row.mergeable != "MERGEABLE"
-            || row.base != "main"
-            || row.base_oid != m.required_base
-            || self.tip(r).await? != m.required_base
-            || row.head != m.candidate_head
-            || row.source != m.source_repo
             || row.author != p.author
-            || format!("refs/heads/{}", row.branch) != m.head_ref
         {
-            return Err(HostError::Mismatch);
+            return Err(HostError::Rejected("PR_STATE_INVALID"));
         }
         let db = r.authority.to_str().ok_or(HostError::Config)?;
         let names = self
@@ -407,7 +437,8 @@ impl Config {
                     "--no-ext-diff",
                     "--no-textconv",
                     "--no-renames",
-                    "--name-only",
+                    "--raw",
+                    "--no-abbrev",
                     "-z",
                     &m.required_base,
                     &m.candidate_head,
@@ -415,10 +446,38 @@ impl Config {
                 ],
             )
             .await?;
-        let actual = std::str::from_utf8(&names)
+        let mut fields = std::str::from_utf8(&names)
             .map_err(|_| HostError::Malformed)?
-            .split_terminator('\0')
-            .collect::<BTreeSet<_>>();
+            .split_terminator('\0');
+        let mut actual = BTreeSet::new();
+        while let Some(header) = fields.next() {
+            let path = fields.next().ok_or(HostError::Malformed)?;
+            let parts: Vec<_> = header.split(' ').collect();
+            if !admitted_path(r, path)
+                || !actual.insert(path)
+                || actual.len() > 32
+                || parts.len() != 5
+                || parts[1] != "100644"
+                || !checks::oid(parts[3])
+                || !matches!((parts[0], parts[4]), (":000000", "A") | (":100644", "M"))
+            {
+                return Err(HostError::Rejected("UNAPPROVED_DELIVERY_PATH"));
+            }
+            let blob = self
+                .query(
+                    "git",
+                    &[
+                        "--no-replace-objects",
+                        "-C",
+                        db,
+                        "cat-file",
+                        "blob",
+                        parts[3],
+                    ],
+                )
+                .await?;
+            verify_references(&blob, m, r)?;
+        }
         let expected = p
             .changed_paths
             .iter()
@@ -449,7 +508,7 @@ impl Config {
         if hex::encode(Sha256::digest(&patch)) != p.diff_digest {
             return Err(HostError::Mismatch);
         }
-        verify_references(&patch, m)
+        Ok(())
     }
 
     pub(super) async fn verify_merge(

@@ -12,15 +12,27 @@ use svc_workflow::{
             repository::DefinitionRepository,
             DefinitionService,
         },
-        workflow_instance::{cancel::cancel_workflow_instance,execute_transition::execute_workflow_transition},
+        workflow_instance::{
+            cancel::cancel_workflow_instance, execute_transition::execute_workflow_transition,
+        },
     },
-    domain::{ids::*, workflow_instance::commands::{CancelWorkflowInstanceCommand,ExecuteWorkflowTransitionCommand}},
+    domain::{
+        ids::*,
+        workflow_instance::commands::{
+            CancelWorkflowInstanceCommand, ExecuteWorkflowTransitionCommand,
+        },
+    },
     store::postgres::definition_repository::PgDefinitionRepository,
 };
 use uuid::Uuid;
 
-#[derive(Clone,Copy,PartialEq)]
-pub(super) enum End{Completed,Active,Cancelled,WrongVisit}
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum End {
+    Completed,
+    Active,
+    Cancelled,
+    WrongVisit,
+}
 pub(super) struct Native {
     pub id: Uuid,
     pub version: Uuid,
@@ -60,7 +72,12 @@ fn edge(key: &str, source: &str, target: &str, effect: &str) -> RawTransitionDef
     }
 }
 
-pub(super) async fn instance(s: &FixtureState, definition_key: &str, payload: Value,end:End) -> Native {
+pub(super) async fn instance(
+    s: &FixtureState,
+    definition_key: &str,
+    payload: Value,
+    end: End,
+) -> Native {
     let service = DefinitionService::new(PgDefinitionRepository::new(s.pool.clone()));
     let owner = s.f.owner;
     let def = service
@@ -120,10 +137,13 @@ pub(super) async fn instance(s: &FixtureState, definition_key: &str, payload: Va
         .await
         .unwrap();
     let id = fixture::create(&s.pool, fixture::Fixture { version, ..s.f }).await;
-    let open=matches!(end,End::Active|End::Cancelled);
-    for (expected, key, submission_payload) in [(1, "start_work", None), (2, "work_done", Some(payload))]
+    let open = matches!(end, End::Active | End::Cancelled);
+    for (expected, key, submission_payload) in
+        [(1, "start_work", None), (2, "work_done", Some(payload))]
     {
-        if expected==2 && open {break;}
+        if expected == 2 && open {
+            break;
+        }
         let edge = edges.iter().find(|t| t.transition_key == key).unwrap();
         execute_workflow_transition(
             &s.pool,
@@ -141,27 +161,43 @@ pub(super) async fn instance(s: &FixtureState, definition_key: &str, payload: Va
         .await
         .unwrap();
     }
-    if end==End::Cancelled {
-        let key=Uuid::new_v4().to_string();
-        let hash=jcs_canonicalize::sha256_jcs_hex(&json!([id,s.f.owner,2,"fixture_cancel"])).unwrap();
-        cancel_workflow_instance(&s.pool,CancelWorkflowInstanceCommand{
-            principal_id:PrincipalId::from_uuid(s.f.owner),idempotency_key:key,
-            command_schema_version:"v1".to_owned(),workflow_instance_id:WorkflowInstanceId::from_uuid(id),
-            expected_workflow_state_version:2,reason:"fixture_cancel".to_owned(),
-        },&hash).await.unwrap();
+    if end == End::Cancelled {
+        let key = Uuid::new_v4().to_string();
+        let hash =
+            jcs_canonicalize::sha256_jcs_hex(&json!([id, s.f.owner, 2, "fixture_cancel"])).unwrap();
+        cancel_workflow_instance(
+            &s.pool,
+            CancelWorkflowInstanceCommand {
+                principal_id: PrincipalId::from_uuid(s.f.owner),
+                idempotency_key: key,
+                command_schema_version: "v1".to_owned(),
+                workflow_instance_id: WorkflowInstanceId::from_uuid(id),
+                expected_workflow_state_version: 2,
+                reason: "fixture_cancel".to_owned(),
+            },
+            &hash,
+        )
+        .await
+        .unwrap();
     }
-    let (mut visit, state,active): (Uuid, i32,bool) = sqlx::query_as(
+    let (mut visit, state, active): (Uuid, i32, bool) = sqlx::query_as(
         "SELECT visit_id,state_version,active FROM m5r_liveness WHERE instance_id=$1",
     )
     .bind(id)
     .fetch_one(&s.pool)
     .await
     .unwrap();
-    assert_eq!(active,end==End::Active);
-    if end==End::WrongVisit {
-        visit=sqlx::query_scalar("SELECT node_visit_id FROM workflow_node_visits
-               WHERE workflow_instance_id=$1 AND node_visit_id<>$2 ORDER BY node_visit_id LIMIT 1")
-            .bind(id).bind(visit).fetch_one(&s.pool).await.unwrap();
+    assert_eq!(active, end == End::Active);
+    if end == End::WrongVisit {
+        visit = sqlx::query_scalar(
+            "SELECT node_visit_id FROM workflow_node_visits
+               WHERE workflow_instance_id=$1 AND node_visit_id<>$2 ORDER BY node_visit_id LIMIT 1",
+        )
+        .bind(id)
+        .bind(visit)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
     }
     let evidence: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT submission_id,payload_digest FROM workflow_submissions
@@ -171,7 +207,7 @@ pub(super) async fn instance(s: &FixtureState, definition_key: &str, payload: Va
     .fetch_all(&s.pool)
     .await
     .unwrap();
-    assert_eq!(evidence.len(), if open {0}else{1});
+    assert_eq!(evidence.len(), if open { 0 } else { 1 });
     let digest = jcs_canonicalize::sha256_jcs_hex(&evidence).unwrap();
     Native {
         id,

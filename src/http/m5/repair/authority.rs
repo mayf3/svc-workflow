@@ -26,6 +26,8 @@ impl Ctx {
         (SELECT coalesce(max(generation),0) FROM m5r_generations h
          WHERE (h.domain_id,h.root_id,h.kind)=(s.domain_id,s.root_id,g.kind)) AS generation
      FROM m5r_grants g JOIN m5r_environment w ON w.policy_revision=g.policy_revision
+       JOIN m5r_enrollment a ON (a.domain_id,a.source_id,a.kind,a.version_id,a.cohort,a.channel,a.service_id)=
+         (g.domain_id,g.source_id,g.kind,g.version_id,g.cohort,g.channel,g.service_id)
        JOIN workflow_m5_epochs e ON e.domain_id=g.domain_id AND e.eligibility_epoch=g.eligibility_epoch
        JOIN domains d ON d.domain_id=g.domain_id AND d.enabled
        JOIN m5r_sources s ON s.domain_id=g.domain_id AND s.source_id=g.source_id
@@ -49,6 +51,8 @@ impl Ctx {
         let mut deadline = self.deadline.min(row.try_get("expires_at")?);
         let now: DateTime<Utc> = row.try_get("tick")?;
         let root: Uuid = row.try_get("root_id")?;
+        sqlx::query("SELECT m5r_pin(ARRAY(SELECT instance_id FROM m5r_generations WHERE domain_id=$1 AND root_id=$2))")
+            .bind(self.domain).bind(root).execute(&mut **tx).await?;
         if !matches!(self.operation.as_str(), "result" | "reconcile") {
             deadline = deadline.min(row.try_get("source_end")?);
             if !row.try_get::<bool, _>("enabled")? {

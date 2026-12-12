@@ -35,6 +35,53 @@ pub struct Server {
     no_cert: Client,
     // Dropping the set aborts all three accept loops, including on test panic.
     _listeners: JoinSet<std::io::Result<()>>,
+    replica_task: tokio::task::AbortHandle,
+    replica_config: HttpConfig,
+    tls: m5_channel::TlsConfig,
+    replica_pool: PgPool,
+}
+
+impl Server {
+    #[allow(dead_code)]
+    pub async fn restart_replica(&mut self, read_only: bool) {
+        self.replica_task.abort();
+        assert!(self
+            ._listeners
+            .join_next()
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled());
+        let options = self.replica_pool.connect_options().as_ref().clone();
+        self.replica_pool.close().await;
+        let listener = TcpListener::bind(self.replica)
+            .await
+            .expect("rebind isolated service");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .after_connect(move |conn, _| {
+                Box::pin(async move {
+                    if read_only {
+                        sqlx::query("SET default_transaction_read_only=on")
+                            .execute(conn)
+                            .await?;
+                    }
+                    Ok(())
+                })
+            })
+            .connect_with(options)
+            .await
+            .unwrap();
+        let state = AppState::new(pool.clone(), &self.replica_config);
+        assert!(state.auth_verifier.is_ready().await);
+        let app = http::router(state, &self.replica_config);
+        self.replica_task = self._listeners.spawn(m5_channel::serve(
+            listener,
+            app,
+            pool.clone(),
+            self.tls.clone(),
+        ));
+        self.replica_pool = pool;
+    }
 }
 
 struct Peer {
@@ -250,8 +297,17 @@ pub async fn start_mode(pool: &PgPool, repair: bool) -> Server {
         pool.clone(),
         tls.clone(),
     ));
-    listeners.spawn(m5_channel::serve(second, second_app, second_pool, tls));
+    let replica_task = listeners.spawn(m5_channel::serve(
+        second,
+        second_app,
+        second_pool.clone(),
+        tls.clone(),
+    ));
     Server {
+        replica_task,
+        replica_config: second_config,
+        replica_pool: second_pool,
+        tls,
         native: app,
         addr,
         replica,

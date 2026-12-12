@@ -118,7 +118,7 @@ pub(super) struct Snapshot {
     pub proof: Proof,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "state", deny_unknown_fields)]
 pub(super) enum Report {
     #[serde(rename = "UNKNOWN")]

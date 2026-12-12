@@ -120,27 +120,45 @@ pub(super) async fn endpoint(
             ticket: q.ticket,
         };
         ctx.locate().await?;
-        let reply = match q.operation.as_str() {
-            "closure" => {
-                delivery::run(
-                    &ctx,
-                    q.plan_id.ok_or(ErrCode::Bad)?,
-                    q.workflow_id.ok_or(ErrCode::Bad)?,
-                    q.state_version.ok_or(ErrCode::Bad)?,
-                )
-                .await?
+        if matches!(ctx.operation.as_str(), "coordinates" | "lookup") {
+            let (mut tx, g) = ctx.begin().await?;
+            let reply = ledger::read(&ctx, &mut tx, &g).await?;
+            return ctx.release(tx, g, reply).await;
+        }
+        let result = async {
+            match q.operation.as_str() {
+                "closure" => {
+                    delivery::run(
+                        &ctx,
+                        q.plan_id.ok_or(ErrCode::Bad)?,
+                        q.workflow_id.ok_or(ErrCode::Bad)?,
+                        q.state_version.ok_or(ErrCode::Bad)?,
+                    )
+                    .await
+                }
+                "reconcile" | "result" if ctx.delivery().await? => {
+                    // A delivery observation can also durably settle an intent.
+                    if !p.has_scope("workflow.execute")
+                        || !state.auth_v1_canary_config.write_enabled
+                    {
+                        return Err(ErrCode::Forbidden);
+                    }
+                    delivery::reconcile(&ctx, ctx.ticket.ok_or(ErrCode::Missing)?).await
+                }
+                _ => {
+                    ledger::run(
+                        &ctx,
+                        &q,
+                        AdmissionGate::new(state.admission_client.as_ref()),
+                    )
+                    .await
+                }
             }
-            "reconcile" | "result" if ctx.delivery().await? => {
-                delivery::reconcile(&ctx, ctx.ticket.ok_or(ErrCode::Missing)?).await?
-            }
-            _ => {
-                ledger::run(
-                    &ctx,
-                    &q,
-                    AdmissionGate::new(state.admission_client.as_ref()),
-                )
-                .await?
-            }
+        }
+        .await;
+        let reply = match result {
+            Err(ErrCode::Unknown) => ErrCode::Unknown.reply(),
+            other => other?,
         };
         ctx.publish(reply).await
     }
@@ -194,13 +212,50 @@ impl Ctx {
     }
     async fn publish(&self, reply: Reply) -> Result<Response, ErrCode> {
         let (mut tx, mut g) = self.begin().await?;
+        // A replacement grant never inherits the previous grant's results.
+        // Separately authorized settlement uses a ticket and returns no payload.
+        if matches!(self.operation.as_str(), "result" | "admit" | "succeed") {
+            let expiry:Option<DateTime<Utc>>=sqlx::query_scalar(
+                "SELECT a.expires_at FROM m5r_requests r
+                 JOIN m5r_grants a ON a.grant_id=r.original_grant
+                 JOIN m5r_grants b ON b.grant_id=$3
+                 JOIN principals p ON p.principal_id=a.approved_by AND p.enabled
+                 WHERE r.actor=$1 AND r.key=$2 AND a.actor=b.actor AND a.channel=b.channel
+                  AND a.service_id=b.service_id AND a.cohort=b.cohort AND a.operation=r.operation
+                  AND a.domain_id=b.domain_id AND a.source_id=b.source_id AND a.kind=b.kind AND a.version_id=b.version_id
+                  AND a.policy_revision=b.policy_revision AND a.eligibility_epoch=b.eligibility_epoch
+                  AND NOT a.revoked AND a.valid_from<=clock_timestamp() AND a.expires_at>clock_timestamp()
+                  AND EXISTS (SELECT FROM domain_role_bindings d WHERE d.principal_id=p.principal_id
+                    AND d.domain_id=a.domain_id AND d.enabled AND d.role_key IN ('DOMAIN_MEMBER','DOMAIN_OWNER'))")
+                .bind(self.actor).bind(&self.key).bind(g.id).fetch_optional(&mut *tx).await?;
+            if let Some(limit)=expiry {g.deadline=g.deadline.min(limit)}
+            else if !(reply.body["decision"]=="OUTCOME_UNKNOWN" && reply.body["reason"]=="READ_ORIGINAL_KEY" && reply.body.get("ticket").is_none()) && !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM m5r_requests WHERE actor=$1 AND key=$2 AND operation='closure')").bind(self.actor).bind(&self.key).fetch_one(&mut *tx).await? {
+                return Err(ErrCode::Forbidden)
+            }
+        }
         if reply.body["decision"] == "GIT_MERGED" {
             delivery::publish(self, &mut tx, &mut g, &reply).await?;
         }
         if let Some(id) = reply.body["instance_id"].as_str() {
-            self.visible(&mut tx, id.parse().map_err(|_| ErrCode::Unavailable)?)
-                .await?;
+            let id = id.parse().map_err(|_| ErrCode::Unavailable)?;
+            if reply.body["decision"] == "REUSED" && reply.body["replayed"] != true {
+                if reply.body["generation"] != g.generation
+                    || ledger::active(self, &mut tx, &g).await? != Some((id, true))
+                {
+                    return Err(ErrCode::Conflict);
+                }
+            } else {
+                self.visible(&mut tx, id).await?;
+            }
         }
+        self.release(tx, g, reply).await
+    }
+    async fn release(
+        &self,
+        mut tx: Tx<'static>,
+        g: Grant,
+        reply: Reply,
+    ) -> Result<Response, ErrCode> {
         let epoch: i64 =
             sqlx::query_scalar("SELECT authority_epoch FROM workflow_m5_epochs WHERE domain_id=$1")
                 .bind(self.domain)
@@ -214,7 +269,8 @@ impl Ctx {
                 .as_str()
                 .ok_or(ErrCode::Unavailable)?,
         )
-        .await?;
+        .await
+        .map_err(|_| ErrCode::Unavailable)?;
         let mut response = reply.field("request_id", self.request_id).response();
         response.extensions_mut().insert(release);
         Ok(response)

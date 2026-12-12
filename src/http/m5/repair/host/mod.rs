@@ -68,6 +68,15 @@ impl Adapter {
         let repo = self.cfg.repository(member)?;
         let reply: Snapshot = self.cfg.request(Op::Snapshot, member).await?;
         let target = &reply.target;
+        if target.member.required_base != member.required_base {
+            return Err(HostError::Rejected("REQUIRED_BASE_MISMATCH"));
+        }
+        if target.member.artifact_digest != member.artifact_digest {
+            return Err(HostError::Rejected("ARTIFACT_SUBSTITUTION"));
+        }
+        if target.member.candidate_head != member.candidate_head {
+            return Err(HostError::Rejected("PR_HEAD_MISMATCH"));
+        }
         if target.member != *member
             || !checks::digest(&target.proof_digest)
             || jcs_canonicalize::sha256_jcs_hex(&reply.proof).map_err(|_| HostError::Malformed)?
@@ -102,15 +111,14 @@ impl Adapter {
         Ok(())
     }
 
-    async fn observe(&self, intent: &Intent, op: Op) -> Result<Effect> {
+    async fn validate_observation(&self, intent: &Intent, reply: Observation) -> Result<Effect> {
         let repo = self.cfg.intent_repository(intent)?;
-        let reply: Observation = self.cfg.request(op, intent).await?;
         if reply.intent != *intent {
             return Err(HostError::Mismatch);
         }
         match reply.report {
             Report::Unknown {} => Ok(Effect::Unknown),
-            Report::Queued { queue_id } if !queue_id.is_nil() && op == Op::ReadEffect => {
+            Report::Queued { queue_id } if !queue_id.is_nil() => {
                 self.preflight(&intent.target).await?;
                 Ok(Effect::Queued)
             }
@@ -148,12 +156,22 @@ impl Adapter {
     }
 
     pub(crate) async fn read_effect(&self, intent: &Intent) -> Result<Effect> {
-        self.observe(intent, Op::ReadEffect).await
+        self.cfg.intent_repository(intent)?;
+        let reply = self.cfg.request(Op::ReadEffect, intent).await?;
+        self.validate_observation(intent, reply).await
     }
 
     pub(crate) async fn fence_and_read(&self, intent: &Intent) -> Result<Effect> {
         // Never mint a fact solely from the response to a mutation.
-        self.observe(intent, Op::FenceAndRead).await?;
-        self.read_effect(intent).await
+        self.cfg.intent_repository(intent)?;
+        let write: Observation = self.cfg.request(Op::FenceAndRead, intent).await?;
+        let read: Observation = self.cfg.request(Op::ReadEffect, intent).await?;
+        if write.intent != *intent
+            || write.report != read.report
+            || !matches!(&write.report, Report::Absent { .. } | Report::Merged { .. })
+        {
+            return Err(HostError::Mismatch);
+        }
+        self.validate_observation(intent, read).await
     }
 }

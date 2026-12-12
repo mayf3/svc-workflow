@@ -1,5 +1,6 @@
 //! ACC-M504B-008..012. Run each case with --exact in a disposable DB.
 //! Snapshot, Git effects, local records and response are distinct witnesses.
+mod boundary;
 mod fixture;
 mod workflow;
 

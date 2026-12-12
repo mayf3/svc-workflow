@@ -64,8 +64,27 @@ pub(super) async fn resolve(
       AND owner.enabled AND owner.role_key='DOMAIN_OWNER'
       WHERE x.order_id=$1 AND x.grant_id=$2 AND x.expected_generation=$3 AND x.source_revision=s.source_revision")
       .bind(q.order_id).bind(g.id).bind(g.generation).fetch_optional(&mut **tx).await?.ok_or(ErrCode::Forbidden)?;
-    let body: Approved =
-        serde_json::from_value(row.try_get("approved_body")?).map_err(|_| ErrCode::Rejected)?;
+    let approved: Value = row.try_get("approved_body")?;
+    let trigger: String = row.try_get("trigger_key")?;
+    let digest = jcs_canonicalize::sha256_jcs_hex(&approved).map_err(|_| ErrCode::Rejected)?;
+    if trigger != ctx.key
+        || !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(
+          SELECT FROM m5r_findings f JOIN m5r_sources s USING(domain_id,source_id,source_revision)
+          WHERE f.actor=$1 AND f.trigger_key=$2 AND f.domain_id=$3 AND f.source_id=$4
+          AND f.source_proof=s.proof AND f.body_digest=$5)",
+        )
+        .bind(ctx.actor)
+        .bind(&trigger)
+        .bind(ctx.domain)
+        .bind(ctx.source_id)
+        .bind(digest)
+        .fetch_one(&mut **tx)
+        .await?
+    {
+        return Err(ErrCode::Rejected);
+    }
+    let body: Approved = serde_json::from_value(approved).map_err(|_| ErrCode::Rejected)?;
     let context = &body.context_payload;
     let cursor = &context["persistentCursor"];
     if body.domain_id != ctx.domain
@@ -129,7 +148,8 @@ pub(super) async fn resolve(
         let v: Uuid = row.try_get("predecessor_version")?;
         if !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM m5r_generations h JOIN m5r_settlements s USING(instance_id)
         WHERE h.domain_id=$1 AND h.root_id=$2 AND h.kind=$3 AND h.generation=$4 AND h.active
-        AND h.instance_id=$5 AND h.version_id=$6 AND s.proof=$7 AND s.visit_id=$8 AND s.state_version=$9)")
+        AND h.instance_id=$5 AND h.version_id=$6 AND s.proof=$7 AND s.visit_id=$8 AND s.state_version=$9
+        AND s.stopped AND s.effects_settled AND s.late_fenced AND NOT s.revoked AND s.expires_at>clock_timestamp())")
         .bind(ctx.domain).bind(g.root).bind(&ctx.kind).bind(g.generation).bind(id).bind(v)
         .bind(row.try_get::<String,_>("settlement")?).bind(q.visit_id).bind(q.state_version).fetch_one(&mut **tx).await?{
         return Err(ErrCode::Conflict)

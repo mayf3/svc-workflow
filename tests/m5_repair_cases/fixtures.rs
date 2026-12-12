@@ -141,7 +141,10 @@ pub(super) async fn call(s: &FixtureState, q: &Value, replica: bool) -> (u16, Va
     let response = request(s, q, replica).send().await.unwrap();
     let status = response.status().as_u16();
     let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["request_id"], q["request_id"], "{status} {body} for {q}");
+    assert_eq!(
+        body["request_id"], q["request_id"],
+        "{status} {body} for {q}"
+    );
     assert!(
         body["decision"].is_string() && body["reason"].is_string(),
         "{status} {body}"
@@ -205,7 +208,7 @@ pub(super) async fn order(
     if let Some(i) = predecessor {
         let (visit,state,version,proof):(Uuid,i32,Uuid,String)=sqlx::query_as(
            "SELECT l.visit_id,l.state_version,l.version_id,a.proof::text FROM m5r_liveness l
-            JOIN m5r_settlements a USING(instance_id,visit_id,state_version) WHERE l.instance_id=$1 AND l.active"
+            JOIN m5r_settlements a USING(instance_id,visit_id,state_version) WHERE l.instance_id=$1 AND l.active AND NOT a.revoked"
         ).bind(i).fetch_one(&s.pool).await.unwrap();
         let decision = Uuid::new_v4();
         old = Some((visit, state, version, decision, proof));
@@ -226,13 +229,26 @@ pub(super) async fn order(
     .fetch_one(&s.pool)
     .await
     .unwrap();
+    let trigger = q["idempotency_key"].as_str().unwrap();
+    sqlx::query(
+        "INSERT INTO m5r_findings SELECT domain_id,source_id,source_revision,proof,$1,$2,$3
+      FROM m5r_sources WHERE domain_id=$4 AND source_id=$5",
+    )
+    .bind(s.f.owner)
+    .bind(trigger)
+    .bind(jcs_canonicalize::sha256_jcs_hex(&approved).unwrap())
+    .bind(s.f.domain)
+    .bind(j.source)
+    .execute(&s.pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO m5r_orders VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
         .bind(id)
         .bind(grant)
         .bind(c["source_revision"].as_i64().unwrap())
         .bind(gen)
         .bind(approved)
-        .bind(Uuid::new_v4().to_string())
+        .bind(trigger)
         .bind(predecessor)
         .bind(old.as_ref().map(|p| p.0))
         .bind(old.as_ref().map(|p| p.1))

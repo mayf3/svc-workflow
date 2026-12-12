@@ -68,7 +68,6 @@ impl Config {
                 .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
             || !oid(&m.required_base)
             || !oid(&m.candidate_head)
-            || m.required_base == m.candidate_head
             || !label(&m.artifact_id)
             || !digest(&m.artifact_digest)
             || m.domain_id.is_nil()

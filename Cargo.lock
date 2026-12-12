@@ -2537,6 +2537,7 @@ dependencies = [
  "chrono",
  "dotenvy",
  "hex",
+ "hmac",
  "hyper",
  "hyper-util",
  "jcs-canonicalize",

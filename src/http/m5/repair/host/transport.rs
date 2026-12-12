@@ -1,7 +1,9 @@
 //! A fixed, private Unix service boundary. Reads and mutations use separate
 //! endpoints. Both peers must present the configured OS identity.
 use super::{types::VERSION, HostError, Result};
+use hmac::{Hmac, Mac};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use sha2::Sha256;
 use std::fs::{self, Metadata};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ pub(super) struct Repository {
     pub repo_id: i64,
     pub source_repo: String,
     pub source_remote: String,
+    pub delivery_paths: Vec<String>,
+    pub delivery_kinds: Vec<String>,
     pub base_remote: String,
     pub authority: PathBuf,
     pub executor: String,
@@ -36,6 +40,7 @@ pub(super) struct Config {
     pub private_dir: PathBuf,
     pub python: PathBuf,
     pub adg: PathBuf,
+    pub adg_git_dir: PathBuf,
     pub adg_revision: String,
     pub repositories: [Repository; 2],
 }
@@ -45,6 +50,9 @@ pub(super) struct Config {
 pub(super) struct Endpoint {
     pub socket: PathBuf,
     pub uid: u32,
+    // Only read from the owner's private, fixed configuration. Never logged
+    // or included in the wire, the PG ledger, or any subprocess environment.
+    auth_key: String,
 }
 
 // A private owner-controlled directory may live below the sticky system /tmp.
@@ -86,10 +94,15 @@ impl Config {
             .map_err(|_| HostError::Config)?;
         if c.schema != VERSION
             || c.reader.socket == c.writer.socket
-            || c.reader.identity()? == c.writer.identity()?
+            || !c.reader.socket.is_absolute()
+            || !c.writer.socket.is_absolute()
+            || !super::checks::digest(&c.reader.auth_key)
+            || !super::checks::digest(&c.writer.auth_key)
+            || c.reader.auth_key == c.writer.auth_key
             || c.adg_revision != "ad0f3ab658755496fb425c1f0878ad15a693e5a5"
             || !c.adg.ends_with("tools/validate_anchored_delivery.py")
             || !c.adg.is_absolute()
+            || !c.adg_git_dir.is_absolute()
             || !c.python.is_absolute()
             || !c.tools.is_absolute()
             || c.tools.as_os_str().to_str().is_none_or(|s| s.contains(':'))
@@ -160,6 +173,16 @@ pub(super) fn closed_json<T: DeserializeOwned + Serialize>(bytes: &[u8]) -> Resu
 }
 
 impl Endpoint {
+    fn mac(&self, purpose: &[u8], parts: &[&[u8]]) -> Result<Hmac<Sha256>> {
+        let key = hex::decode(&self.auth_key).map_err(|_| HostError::Config)?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key).map_err(|_| HostError::Config)?;
+        mac.update(purpose);
+        for part in parts {
+            mac.update(part);
+        }
+        Ok(mac)
+    }
+
     fn identity(&self) -> Result<(u64, u64)> {
         let meta: Metadata =
             fs::symlink_metadata(&self.socket).map_err(|_| HostError::Unavailable)?;
@@ -180,7 +203,18 @@ impl Endpoint {
         if stream.peer_cred()?.uid() != self.uid || self.identity()? != identity {
             return Err(HostError::Config);
         }
+        // Authenticate this endpoint *before* disclosing the request. Both
+        // parties contribute fresh challenges, and each direction has a
+        // different MAC domain. Only probe the endpoint in use so a disabled
+        // writer cannot make independent readback unavailable.
         let id = Uuid::new_v4();
+        stream.write_all(id.as_bytes()).await?;
+        let mut challenge = [0u8; 64];
+        stream.read_exact(&mut challenge).await?;
+        let (nonce, server_mac) = challenge.split_at(32);
+        self.mac(b"M5-SERVER-V1\0", &[id.as_bytes(), nonce])?
+            .verify_slice(server_mac)
+            .map_err(|_| HostError::Config)?;
         let data = serde_json::to_vec(&Envelope {
             schema: VERSION.into(),
             request_id: id,
@@ -191,17 +225,26 @@ impl Endpoint {
         if data.len() > FRAME {
             return Err(HostError::Malformed);
         }
+        let request_mac = self
+            .mac(b"M5-REQUEST-V1\0", &[server_mac, &data])?
+            .finalize()
+            .into_bytes();
+        stream.write_all(&request_mac).await?;
         stream.write_all(&data).await?;
         stream.shutdown().await?;
         let mut reply = Vec::new();
         stream
-            .take(FRAME as u64 + 1)
+            .take(FRAME as u64 + 33)
             .read_to_end(&mut reply)
             .await?;
-        if reply.len() > FRAME {
+        if reply.len() <= 32 || reply.len() > FRAME + 32 {
             return Err(HostError::Malformed);
         }
-        let parsed: Envelope<O> = closed_json(&reply)?;
+        let (response_mac, body) = reply.split_at(32);
+        self.mac(b"M5-RESPONSE-V1\0", &[&request_mac, body])?
+            .verify_slice(response_mac)
+            .map_err(|_| HostError::Config)?;
+        let parsed: Envelope<O> = closed_json(body)?;
         if parsed.request_id != id || parsed.schema != VERSION || parsed.operation != op.name() {
             return Err(HostError::Malformed);
         }

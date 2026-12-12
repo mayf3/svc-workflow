@@ -33,6 +33,7 @@ async fn prior(ctx: &Ctx, tx: &mut Tx<'_>) -> Result<Option<Reply>, ErrCode> {
     let m = body.as_object_mut().ok_or(ErrCode::Unavailable)?;
     m.remove("_kind");
     m.remove("_version");
+    m.insert("replayed".into(), json!(true));
     m.insert("created_delta".into(), json!(0));
     Ok(Some(Reply {
         status: row.try_get::<i32, _>("status")? as u16,
@@ -42,20 +43,25 @@ async fn prior(ctx: &Ctx, tx: &mut Tx<'_>) -> Result<Option<Reply>, ErrCode> {
 async fn record(
     ctx: &Ctx,
     tx: &mut Tx<'_>,
+    g: &Grant,
     ticket: Option<Uuid>,
     reply: &Reply,
 ) -> Result<(), ErrCode> {
     let mut body = reply.body.clone();
     body["_kind"] = json!(ctx.kind);
     body["_version"] = json!(ctx.version);
-    sqlx::query("INSERT INTO m5r_requests(actor,key,request_hash,domain_id,source_id,ticket,operation,status,body)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+    sqlx::query("INSERT INTO m5r_requests(actor,key,request_hash,domain_id,source_id,ticket,operation,status,body,original_grant)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
    .bind(ctx.actor).bind(&ctx.key).bind(&ctx.hash).bind(ctx.domain).bind(ctx.source_id).bind(ticket)
-   .bind(&ctx.operation).bind(i32::from(reply.status)).bind(body).execute(&mut **tx).await?;
+   .bind(&ctx.operation).bind(i32::from(reply.status)).bind(body).bind(g.id).execute(&mut **tx).await?;
     Ok(())
 }
 
-async fn active(ctx: &Ctx, tx: &mut Tx<'_>, g: &Grant) -> Result<Option<(Uuid, bool)>, ErrCode> {
+pub(super) async fn active(
+    ctx: &Ctx,
+    tx: &mut Tx<'_>,
+    g: &Grant,
+) -> Result<Option<(Uuid, bool)>, ErrCode> {
     let all=sqlx::query("SELECT h.instance_id,h.generation,h.active,
     l.active AS live,l.version_id=h.version_id AS bound,v.major
     FROM m5r_generations h LEFT JOIN m5r_liveness l USING(instance_id,domain_id)
@@ -119,22 +125,6 @@ pub(super) async fn run(
             return Err(ErrCode::Missing);
         }
     }
-    if ctx.operation == "coordinates" {
-        return Ok(Reply::new(200, "COORDINATES", "CURRENT")
-            .field("generation_high_water", g.generation)
-            .field("root_revision", g.revision)
-            .field("mode_epoch", g.mode_epoch)
-            .field("source_revision", g.source_revision));
-    }
-    if ctx.operation == "lookup" {
-        if ctx.generation != g.generation {
-            return Err(ErrCode::Conflict);
-        }
-        return Ok(match active(ctx, &mut tx, &g).await? {
-            Some((id, compatible)) => reuse(id, compatible, &g),
-            None => Reply::new(200, "ABSENT", "NO_ACTIVE"),
-        });
-    }
     let ticket = Uuid::new_v4();
     let next = prepare(ctx, &mut tx, &mut g, q, ticket).await;
     let plan = match next {
@@ -146,13 +136,13 @@ pub(super) async fn run(
                 Err(e) => return Err(e),
                 _ => unreachable!(),
             };
-            record(ctx, &mut tx, None, &response).await?;
+            record(ctx, &mut tx, &g, None, &response).await?;
             ctx.commit(tx, &g, "DECIDED").await?;
             return Ok(response);
         }
     };
     let pending = Reply::new(202, "OUTCOME_UNKNOWN", "RESERVED").field("ticket", ticket);
-    record(ctx, &mut tx, Some(ticket), &pending).await?;
+    record(ctx, &mut tx, &g, Some(ticket), &pending).await?;
     let (ch, ph) = plan.hashes()?;
     let revision = ctx.bump(&mut tx, &g).await?;
     sqlx::query("INSERT INTO m5r_tickets(ticket,domain_id,root_id,source_id,kind,generation,revision,mode_epoch,authority_epoch,
@@ -205,4 +195,26 @@ async fn prepare(
     }
     order::stopped(ctx, tx, g, q.predecessor).await?;
     Ok(Ok(plan))
+}
+
+// The decision, audit, grant deadline and release epoch share this transaction.
+pub(super) async fn read(ctx: &Ctx, tx: &mut Tx<'_>, g: &Grant) -> Result<Reply, ErrCode> {
+    if ctx.operation == "coordinates" {
+        return Ok(Reply::new(200, "COORDINATES", "CURRENT")
+            .field("generation_high_water", g.generation)
+            .field("root_revision", g.revision)
+            .field("mode_epoch", g.mode_epoch)
+            .field("source_revision", g.source_revision));
+    }
+    if ctx.operation == "lookup" {
+        if ctx.generation != g.generation {
+            return Err(ErrCode::Conflict);
+        }
+        return Ok(match active(ctx, tx, g).await? {
+            Some((id, compatible)) => reuse(id, compatible, &g),
+            None => Reply::new(200, "ABSENT", "NO_ACTIVE"),
+        });
+    }
+
+    Err(ErrCode::Bad)
 }

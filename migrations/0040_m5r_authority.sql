@@ -76,6 +76,23 @@ CREATE TABLE m5r_grants (
     FOREIGN KEY(domain_id,kind) REFERENCES m5r_families,
     FOREIGN KEY(domain_id,version_id) REFERENCES m5r_versions
 );
+-- Independent sensor registration. A grant must match the whole approved
+-- service/cohort relation, even if the same channel serves another cohort.
+CREATE TABLE m5r_enrollment (
+    domain_id uuid NOT NULL, source_id uuid NOT NULL, kind text NOT NULL, version_id uuid NOT NULL,
+    cohort uuid NOT NULL, channel m5r_digest NOT NULL, service_id text NOT NULL,
+    PRIMARY KEY(domain_id,source_id,kind,version_id,channel,service_id),
+    FOREIGN KEY(domain_id,source_id) REFERENCES m5r_sources,
+    FOREIGN KEY(domain_id,kind) REFERENCES m5r_families,
+    FOREIGN KEY(domain_id,version_id) REFERENCES m5r_versions
+);
+CREATE TABLE m5r_findings (
+    domain_id uuid NOT NULL, source_id uuid NOT NULL, source_revision bigint NOT NULL,
+    source_proof m5r_digest NOT NULL, actor uuid NOT NULL REFERENCES principals,
+    trigger_key text NOT NULL CHECK(length(trigger_key) BETWEEN 1 AND 128),
+    body_digest m5r_digest NOT NULL, PRIMARY KEY(actor,trigger_key),
+    FOREIGN KEY(domain_id,source_id) REFERENCES m5r_sources
+);
 CREATE TABLE m5r_orders (
     order_id uuid PRIMARY KEY, grant_id uuid NOT NULL REFERENCES m5r_grants,
     source_revision bigint NOT NULL, expected_generation m5r_number NOT NULL,
@@ -125,7 +142,7 @@ DO $$
 DECLARE n text;
 BEGIN
     FOREACH n IN ARRAY ARRAY['m5r_families','m5r_versions','m5r_sources','m5r_origins',
-        'm5r_grants','m5r_orders','m5r_settlements'] LOOP
+        'm5r_grants','m5r_orders','m5r_settlements','m5r_enrollment','m5r_findings'] LOOP
         EXECUTE format('CREATE TRIGGER a_admin BEFORE INSERT OR UPDATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION m5r_admin()', n);
         EXECUTE format('CREATE TRIGGER no_loss BEFORE DELETE OR TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION m5r_protect()', n);
         EXECUTE format('CREATE TRIGGER no_rebind BEFORE UPDATE ON %I FOR EACH ROW EXECUTE FUNCTION %I()',n,

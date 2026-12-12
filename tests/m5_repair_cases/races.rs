@@ -274,3 +274,223 @@ async fn native_dual_receipt_order_before_domain_and_processing_is_not_adopted()
         1
     );
 }
+
+#[tokio::test]
+async fn stop_serializes_new_root_and_configuration_registration() {
+    let s = &setup().await;
+    provision(s).await;
+    let existing = job(s, 1).await;
+    enable(s).await;
+    let prior = order(s, existing, None, None).await;
+    let stop = clearance(s, "stop").await;
+    let mut control = s.pool.begin().await.unwrap();
+    let (controller, paused): (i32, i64) = sqlx::query_as("SELECT pg_backend_pid(),m5r_switch($1)")
+        .bind(stop)
+        .fetch_one(&mut *control)
+        .await
+        .unwrap();
+    let root = Uuid::new_v4();
+    let mut creator = s.pool.begin().await.unwrap();
+    let mut config = s.pool.begin().await.unwrap();
+    let a: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *creator)
+        .await
+        .unwrap();
+    let b: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *config)
+        .await
+        .unwrap();
+    let incoming = async {
+        sqlx::query(
+            "INSERT INTO m5r_roots(domain_id,root_id,budget,baseline,inventory,spent)
+            VALUES($1,$2,1,0,encode(sha256(uuid_send($2)),'hex'),0)",
+        )
+        .bind(s.f.domain)
+        .bind(root)
+        .execute(&mut *creator)
+        .await
+        .unwrap();
+        creator.commit().await.unwrap();
+    };
+    let update = async {
+        sqlx::query("UPDATE m5r_environment SET authority_epoch=authority_epoch+1")
+            .execute(&mut *config)
+            .await
+            .unwrap();
+        config.commit().await.unwrap();
+    };
+    let observer = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(DISTINCT pid) FROM pg_locks
+                    WHERE locktype='advisory' AND classid=51303 AND objid=1 AND mode='ExclusiveLock'
+                        AND NOT granted AND pid IN ($1,$2) AND $3=ANY(pg_blocking_pids(pid))",
+                )
+                .bind(a)
+                .bind(b)
+                .bind(controller)
+                .fetch_one(&s.pool)
+                .await
+                .unwrap();
+                if count == 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("new inventory and environment must both wait for stop");
+        assert!(!sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM m5r_roots WHERE root_id=$1)"
+        )
+        .bind(root)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap());
+        control.commit().await.unwrap();
+    };
+    tokio::join!(incoming, update, observer);
+    let newcomer = Job {
+        root,
+        original: Uuid::new_v4(),
+        source: Uuid::new_v4(),
+        ..existing
+    };
+    origin(s, newcomer).await;
+    assert_eq!(coordinates(s, newcomer).await["mode_epoch"], paused);
+    let fresh = order(s, newcomer, None, None).await;
+    send(s, &prior, 409, "REJECTED").await;
+    send(s, &fresh, 409, "REJECTED").await;
+    assert_eq!(balance(s, existing).await, (0, 0, 1, 0));
+    assert_eq!(balance(s, newcomer).await, (0, 0, 1, 0));
+    switch(s, "resumeNew").await;
+    let mut replay = fresh;
+    replay["request_id"] = json!(Uuid::new_v4());
+    send(s, &replay, 409, "REJECTED").await;
+    create(s, newcomer, None).await;
+    assert_eq!(balance(s, newcomer).await, (1, 0, 1, 1));
+}
+
+async fn waiter_for(s: &FixtureState, holder: i32) -> i32 {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let id: Option<i32> = sqlx::query_scalar(
+                "SELECT pid FROM pg_locks WHERE locktype='transactionid'
+                AND NOT granted AND $1=ANY(pg_blocking_pids(pid)) LIMIT 1",
+            )
+            .bind(holder)
+            .fetch_optional(&s.pool)
+            .await
+            .unwrap();
+            if let Some(pid) = id {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("native command must reach actual receipt uniqueness wait")
+}
+
+#[tokio::test]
+async fn reverse_native_arrival_waits_on_receipts_without_domain_lock() {
+    let s = &setup().await;
+    provision(s).await;
+    let j = job(s, 2).await;
+    enable(s).await;
+    let old = create(s, j, None).await;
+    settle(s, old).await;
+    let q = order(s, j, None, Some(old)).await;
+    // Pause the composite before its lower key. Let an ordinary CREATE take
+    // the higher key first, then resume the composite. The ordinary CANCEL
+    // arrives last. The two command waits must be on real receipt XIDs.
+    sqlx::raw_sql("CREATE FUNCTION before_pair() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(51999,909); RETURN NEW; END $$;
+        CREATE TRIGGER before_pair BEFORE INSERT ON workflow_command_receipts FOR EACH ROW
+        WHEN (NEW.idempotency_key LIKE 'm5r:cancel:%' AND current_setting('application_name')='m5-svc-b')
+        EXECUTE FUNCTION before_pair();
+        CREATE FUNCTION hold_single_create() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(51999,910); RETURN NEW; END $$;
+        CREATE TRIGGER hold_single_create AFTER INSERT ON workflow_command_receipts FOR EACH ROW
+        WHEN (NEW.idempotency_key LIKE 'm5r:create:%' AND current_setting('application_name')='m5-svc-a')
+        EXECUTE FUNCTION hold_single_create();").execute(&s.pool).await.unwrap();
+    let mut low = s.pool.begin().await.unwrap();
+    let mut high = s.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(51999,909)")
+        .execute(&mut *low)
+        .await
+        .unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(51999,910)")
+        .execute(&mut *high)
+        .await
+        .unwrap();
+    let competition = async {
+        let pair = wait_at_gate(s).await;
+        let (cancel, create, reference, context): (String, String, String, Value) = sqlx::query_as(
+            "SELECT t.cancel_key,t.create_key,t.reference,o.approved_body->'contextPayload'
+            FROM m5r_tickets t JOIN m5r_orders o USING(order_id) WHERE t.state='held'",
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        assert!(cancel < create);
+        let command = native_create(s, j.version, &create, Some(reference), context);
+        let resume = async {
+            let first=tokio::time::timeout(Duration::from_secs(3),async {
+                loop {
+                    let id:Option<i32>=sqlx::query_scalar("SELECT pid FROM pg_locks WHERE locktype='advisory'
+                        AND classid=51999 AND objid=910 AND NOT granted
+                        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")
+                        .fetch_optional(&s.pool).await.unwrap();
+                    if let Some(id)=id {break id;}
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("ordinary CREATE acquired the higher key");
+            low.rollback().await.unwrap();
+            assert_eq!(waiter_for(s, first).await, pair);
+            let tail = native_cancel(s, old, &cancel, "independent succession decision");
+            let release = async {
+                let last = waiter_for(s, pair).await;
+                assert_ne!(first, last);
+                assert_eq!(
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT count(*) FROM pg_locks WHERE locktype='advisory'
+                   AND classid IN (51304,51305) AND pid IN ($1,$2,$3)"
+                    )
+                    .bind(first)
+                    .bind(pair)
+                    .bind(last)
+                    .fetch_one(&s.pool)
+                    .await
+                    .unwrap(),
+                    0
+                );
+                high.rollback().await.unwrap();
+            };
+            let (replayed, ()) = tokio::join!(tail, release);
+            assert!(replayed.unwrap());
+        };
+        let (refused, ()) = tokio::join!(command, resume);
+        let reason = refused.unwrap_err();
+        assert!(
+            reason.contains("missing bound repair reservation"),
+            "{reason}"
+        );
+    };
+    let ((status, body), ()) = tokio::join!(call(s, &q, true), competition);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["decision"], "CREATED");
+    assert_eq!(balance(s, j).await, (2, 0, 2, 1));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM workflow_events
+             WHERE workflow_instance_id=$1 AND event_type='WORKFLOW_INSTANCE_CANCELLED'"
+        )
+        .bind(old)
+        .fetch_one(&s.pool)
+        .await
+        .unwrap(),
+        1
+    );
+}

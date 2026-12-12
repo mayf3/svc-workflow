@@ -28,10 +28,28 @@ pub(crate) async fn domain(tx: &mut Tx<'_>, id: Uuid) -> Result<(), sqlx::Error>
     Ok(())
 }
 
+// Historical pre-0040 installations have no repair state to pin. Once
+// any part of the repair schema is present, missing 0042 is a hard error.
+async fn pin(tx: &mut Tx<'_>, ids: &[Uuid]) -> Result<(), sqlx::Error> {
+    let adopted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace
+            AND left(relname,4)='m5r_')",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if adopted {
+        sqlx::query("SELECT public.m5r_pin($1::uuid[])")
+            .bind(ids)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn instance(tx: &mut Tx<'_>, id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT workflow_m5_writer(domain_id) FROM workflow_instances WHERE workflow_instance_id=$1")
         .bind(id).execute(&mut **tx).await?;
-    Ok(())
+    pin(tx, &[id]).await
 }
 
 // Order by actual advisory key (not UUID), including hash collisions.
@@ -48,7 +66,7 @@ pub(crate) async fn pair(tx: &mut Tx<'_>, a: Uuid, b: Uuid) -> Result<(), sqlx::
     for id in domains {
         domain(tx, id).await?;
     }
-    Ok(())
+    pin(tx, &[a, b]).await
 }
 
 pub(crate) async fn version(tx: &mut Tx<'_>, id: Uuid) -> Result<(), sqlx::Error> {

@@ -59,6 +59,10 @@ impl Trace {
             }),
         );
         assert_eq!(self.input.len(), 15);
+        for (k, v) in &self.fields {
+            let (case, field) = k.rsplit_once('.').unwrap();
+            println!("{case}\t{field}\t{v}");
+        }
         assert_eq!(self.fields.len(), 22);
         assert_eq!(self.fields, model);
         println!(

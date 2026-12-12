@@ -7,6 +7,7 @@ pub(super) async fn check(
     host: &Adapter,
     id: Uuid,
     explicit: bool,
+    prior: &[HostError],
 ) -> Result<Reply, ErrCode> {
     let (mut tx, g) = ctx.begin().await?;
     let plan = Plan::load(ctx, &mut tx, &g, id).await?;
@@ -15,6 +16,7 @@ pub(super) async fn check(
     tx.rollback().await?;
 
     let mut observations = [Effect::Unknown, Effect::Unknown];
+    let mut issues = prior.to_vec();
     for (leg, observation) in original.iter().zip(&mut observations) {
         // A stop alone does not revoke a committed host operation. A
         // PREPARED leg, by contrast, can no longer claim an earlier epoch.
@@ -31,14 +33,20 @@ pub(super) async fn check(
             }
             "PREPARED" => Effect::Unknown,
             "FENCED_ABSENT" => Effect::FencedAbsent,
-            "UNKNOWN" if explicit && (!eligible || expired) => host
-                .fence_and_read(&leg.intent)
-                .await
-                .unwrap_or(Effect::Unknown),
-            "UNKNOWN" | "CONFIRMED" => host
-                .read_effect(&leg.intent)
-                .await
-                .unwrap_or(Effect::Unknown),
+            "UNKNOWN" | "CONFIRMED" => {
+                let read = if leg.phase == "UNKNOWN" && explicit && (!eligible || expired) {
+                    host.fence_and_read(&leg.intent).await
+                } else {
+                    host.read_effect(&leg.intent).await
+                };
+                match read {
+                    Ok(effect) => effect,
+                    Err(error) => {
+                        issues.push(error);
+                        Effect::Unknown
+                    }
+                }
+            }
             _ => return Err(ErrCode::Unavailable),
         };
     }
@@ -174,6 +182,14 @@ pub(super) async fn check(
     };
     if changed {
         ctx.bump(&mut tx, &now).await?;
+    }
+    for error in &issues {
+        ctx.audit(&mut tx, &now, error.code()).await?;
+    }
+    if reply.status == 202 {
+        if let Some(error) = issues.last() {
+            reply = reply.field("reason", error.code());
+        }
     }
     reply = reply.field("ticket", id);
     ctx.commit(tx, &now, code).await?;

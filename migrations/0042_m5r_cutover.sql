@@ -37,6 +37,34 @@ CREATE TRIGGER m5r_environment_guard BEFORE INSERT OR UPDATE ON m5r_environment
     FOR EACH ROW EXECUTE FUNCTION m5r_environment_guard();
 CREATE TRIGGER no_loss BEFORE DELETE OR TRUNCATE ON m5r_environment
     FOR EACH STATEMENT EXECUTE FUNCTION m5r_protect();
+-- Serialize registration including first roots against inventory and cut.
+-- Acquire the global gate before UPDATE can lock the environment row.
+CREATE FUNCTION m5r_configuration_fence() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM workflow_m5_writer(NULL);
+    PERFORM workflow_m5_invalidate(NULL);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER m5r_config_before BEFORE INSERT OR UPDATE ON m5r_environment
+    FOR EACH STATEMENT EXECUTE FUNCTION m5r_configuration_fence();
+CREATE TRIGGER m5r_inventory_before BEFORE INSERT ON m5r_roots
+    FOR EACH STATEMENT EXECUTE FUNCTION m5r_configuration_fence();
+CREATE TRIGGER m5r_root_publish AFTER UPDATE ON m5r_roots
+    FOR EACH ROW EXECUTE FUNCTION workflow_m5_changed('domain','');
+-- Native commands enter under 0037 after acquiring receipt identities. Lock
+-- any affected roots, generation histories and tickets before business rows.
+CREATE FUNCTION m5r_pin(ids uuid[]) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM m5r_roots r WHERE (domain_id,root_id) IN
+        (SELECT domain_id,root_id FROM m5r_generations WHERE instance_id=ANY(ids))
+        ORDER BY domain_id,root_id FOR UPDATE;
+    PERFORM 1 FROM m5r_generations WHERE (domain_id,root_id) IN
+        (SELECT domain_id,root_id FROM m5r_generations WHERE instance_id=ANY(ids))
+        ORDER BY domain_id,root_id,kind COLLATE "C",generation FOR UPDATE;
+    PERFORM 1 FROM m5r_tickets WHERE (domain_id,root_id) IN
+        (SELECT domain_id,root_id FROM m5r_generations WHERE instance_id=ANY(ids))
+        ORDER BY domain_id,root_id,ticket FOR UPDATE;
+END $$;
 
 CREATE FUNCTION m5r_inventory() RETURNS text LANGUAGE sql AS $$
     SELECT encode(sha256(convert_to(jsonb_build_array(

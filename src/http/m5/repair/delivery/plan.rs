@@ -40,6 +40,24 @@ impl Plan {
         .await?
         .ok_or(ErrCode::Missing)?;
         let plan: Self = serde_json::from_value(row.clone()).map_err(|_| ErrCode::Rejected)?;
+        // Reading the original result is not a substitute for a new grant
+        // or a change of peer. Only an independently approved reconciler
+        // can preserve facts after the original sender loses authority.
+        let allowed:bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM m5r_grants a JOIN m5r_grants b USING(cohort)
+               WHERE a.grant_id=$1 AND b.grant_id=$2 AND a.operation='closure'
+                 AND (a.domain_id,a.source_id,a.kind,a.version_id)=(b.domain_id,b.source_id,b.kind,b.version_id)
+                 AND (a.grant_id=b.grant_id OR b.operation='reconcile'
+                    OR (b.operation='result' AND a.actor=b.actor AND NOT a.revoked
+                       AND a.channel=b.channel AND a.service_id=b.service_id
+                       AND a.writer=b.writer AND a.eligibility_epoch=b.eligibility_epoch
+                       AND a.policy_revision=b.policy_revision AND a.valid_from<=clock_timestamp()
+                       AND a.expires_at>clock_timestamp()
+                       AND EXISTS(SELECT FROM principals WHERE principal_id=a.approved_by AND enabled))))"
+        ).bind(plan.grant_id).bind(g.id).fetch_one(&mut **tx).await?;
+        if !allowed {
+            return Err(ErrCode::Forbidden);
+        }
         let fields = row.as_object_mut().ok_or(ErrCode::Rejected)?;
         fields.remove("members");
         fields.remove("revoked");
@@ -299,7 +317,12 @@ fn collect(v: &Value, urls: &mut Vec<String>) {
 
 fn tokens(s: &str, urls: &mut Vec<String>) {
     for token in s.split_whitespace() {
-        if token.to_ascii_lowercase().contains("/pull/") {
+        let lower = token.to_ascii_lowercase();
+        if lower.contains("/pull/")
+            || lower.contains("/pulls/")
+            || (lower.contains("github.com/")
+                && (lower.contains("/pull") || lower.contains("%2fpull")))
+        {
             urls.push(token.to_owned());
         }
     }
