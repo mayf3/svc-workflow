@@ -1,0 +1,26 @@
+{
+  "commit": "0c1bffe2c55afabe1510b20a53f4147d6a2d50da",
+  "sha256": {
+    "Agent/Compatibility.lean": "b4be38a3360bf276ccdcb087f0d69263826849679ac85c1cc9c4d50504e77807",
+    "Agent/Coordination.lean": "53fc377d9ae5fe1b35a5980f5210bfd027548b5098fe3124b7342d765d3a52c8",
+    "Agent/Extensions.md": "e03bb5d17f67e61324b4ace04bc6798b795cf727d262f2c87aab0d3d0c29d4f1",
+    "Agent/Feedback.lean": "ecc2096484cccbb4a025068b38fb98663d42b4f622ae626592c80b9adf3f59a7",
+    "Agent/Information.lean": "01fbb8bcde33cd95a569713a8ca9af3d79260336fac37a98845f76629074a602",
+    "Agent/Portfolio.lean": "1f382d0594de8600fccb28c560934ab7c4f03b5a5f0e3beeb25c97c4fac15854",
+    "Agent/Progress.lean": "b6e8d98f2d2b719031f43e71f8713608b5bb8168602157290239eba35a85d47f",
+    "Agent/Progress.md": "88aea93f576e441812818b477ea690a6261dcb5b952d6aa94ca6f1921498b59a",
+    "Agent/Protocol.lean": "feea826a31cdf1210533569119dfb2c15c0e21aa4d01f4b7442273adcb689870",
+    "Agent/Readback.lean": "5e774315c252137c0ae9edce49cc76fae335f88e5b06781c7ce388e945d1e9b5",
+    "Agent/Stopping.lean": "fd94d71224eb038c1561051336c387fd135cfea9416341b7717c5fdb7631200b",
+    "Assumptions.md": "79fefc58f92ae5c29f8fbfc3e5a3ecec65d8040aa06b675e3e067c1dad013465",
+    "Human/Attention.lean": "8b836cd7e5d7d77e40c33692b94c51a1e671c6340917cb5ba14ab11d1a55e5da",
+    "Joint/Consent.lean": "1d48318c86618d020d2021414a6c0bfbd55b48c5b155aa28000031e1731a7ca9",
+    "Joint/Intervention.lean": "219be5e3fa1414f189a13b0d2c78f05a163a09b7e7c910decc5057f97c63b314",
+    "Joint/Readiness.lean": "1346b58db601585b04be38ba2a2b71eea8dbd81d5eadf484a7c2daeb1421b9ab",
+    "Joint/Review.lean": "74c9db4c3fd30cc692b4c0ef8ad5253afb02642804e776b8ab7e55f9ed99acb9",
+    "README.md": "7dffe7aa6509cfaf479f698c5d47c1fc26e40a077a77001821c0cd634f463029",
+    "Regression.md": "0da837bb4264b14789e2fa375729efd699508261dc9a865a2015440319c0309b",
+    "Reuse.md": "1b60abe0403506da08f3aaafd5daf57184a7092a9c77c8c7fecdc2f3fce1fed1",
+    "lean-toolchain": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea"
+  }
+}

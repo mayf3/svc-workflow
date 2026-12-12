@@ -1,0 +1,1807 @@
+{
+  "article10": {
+    "context": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "properties": {
+        "acceptanceCriteria": {
+          "type": "string"
+        },
+        "artifactTransport": {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "bodyBase64": {
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "text",
+                "base64"
+              ],
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "sourcePath": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "sourcePath",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "contentId": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "currentRound": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "sourceArtifactRef": {
+          "type": "string"
+        },
+        "sourceUrl": {
+          "type": "string"
+        },
+        "targetPlatforms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "acceptanceCriteria",
+        "sourceArtifactRef"
+      ],
+      "type": "object"
+    },
+    "edges": [
+      {
+        "effect": "ADVANCE",
+        "from": "sourcing",
+        "key": "advance-to-outlining",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "materialSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "materialSummary",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "outlining"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "outlining",
+        "key": "advance-to-outline-review",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "outlineRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "outlineSha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outlineRef",
+            "outlineSha256",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "outline_review"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "outline_review",
+        "key": "advance-to-authoring",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "outlineRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reviewVerdict": {
+              "enum": [
+                "pass"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "outlineRef",
+            "reviewVerdict",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "authoring"
+      },
+      {
+        "effect": "RETURN",
+        "from": "outline_review",
+        "key": "return-to-outlining",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "outlining"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "authoring",
+        "key": "advance-to-reviewing",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "draftRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "draftSha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "selfCheck": {
+              "type": "object"
+            },
+            "sourceRefs": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "draftRef",
+            "draftSha256",
+            "sourceRefs",
+            "selfCheck",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "reviewing"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "reviewing",
+        "key": "advance-to-reader-test",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "reviewSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "reviewSummary",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "reader_test"
+      },
+      {
+        "effect": "RETURN",
+        "from": "reviewing",
+        "key": "return-to-authoring-from-review",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "authoring"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "reader_test",
+        "key": "advance-to-approval",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "readerTestSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "readerTestSummary",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "approval"
+      },
+      {
+        "effect": "RETURN",
+        "from": "reader_test",
+        "key": "return-from-reader-test",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "authoring"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "approval",
+        "key": "advance-to-publishing",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "approvalNotes": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "approvalNotes",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "publishing"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "publishing",
+        "key": "advance-to-distribution",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "githubUrl": {
+              "type": "string"
+            },
+            "summary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "githubUrl",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "distribution"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "distribution",
+        "key": "advance-to-verification",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "distributionInstances": {
+              "type": "array"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "distributionInstances",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "verification"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "verification",
+        "key": "verified",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "artifactTransport": {
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "bodyBase64": {
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "text",
+                    "base64"
+                  ],
+                  "type": "string"
+                },
+                "sha256": {
+                  "pattern": "^[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                "sourcePath": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mode",
+                "sourcePath",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "verificationResult": {
+              "enum": [
+                "passed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "verificationResult",
+            "artifactTransport"
+          ],
+          "type": "object"
+        },
+        "to": "completed"
+      },
+      {
+        "effect": "RETURN",
+        "from": "verification",
+        "key": "verify-failed",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "publishing"
+      }
+    ],
+    "nodes": [
+      {
+        "actor": 0,
+        "by": "WORKFLOW_CREATOR",
+        "key": "sourcing",
+        "metadataKeys": [],
+        "order": 0,
+        "primary": "advance-to-outlining",
+        "type": "TASK"
+      },
+      {
+        "actor": 5,
+        "by": "FIXED_PRINCIPAL",
+        "key": "outlining",
+        "metadataKeys": [],
+        "order": 1,
+        "primary": "advance-to-outline-review",
+        "type": "TASK"
+      },
+      {
+        "actor": 3,
+        "by": "FIXED_PRINCIPAL",
+        "key": "outline_review",
+        "metadataKeys": [],
+        "order": 2,
+        "primary": "advance-to-authoring",
+        "type": "TASK"
+      },
+      {
+        "actor": 5,
+        "by": "FIXED_PRINCIPAL",
+        "key": "authoring",
+        "metadataKeys": [],
+        "order": 3,
+        "primary": "advance-to-reviewing",
+        "type": "TASK"
+      },
+      {
+        "actor": 3,
+        "by": "FIXED_PRINCIPAL",
+        "key": "reviewing",
+        "metadataKeys": [],
+        "order": 4,
+        "primary": "advance-to-reader-test",
+        "type": "TASK"
+      },
+      {
+        "actor": 1,
+        "by": "FIXED_PRINCIPAL",
+        "key": "reader_test",
+        "metadataKeys": [],
+        "order": 5,
+        "primary": "advance-to-approval",
+        "type": "TASK"
+      },
+      {
+        "actor": 4,
+        "by": "FIXED_PRINCIPAL",
+        "key": "approval",
+        "metadataKeys": [],
+        "order": 6,
+        "primary": "advance-to-publishing",
+        "type": "TASK"
+      },
+      {
+        "actor": 2,
+        "by": "FIXED_PRINCIPAL",
+        "key": "publishing",
+        "metadataKeys": [],
+        "order": 7,
+        "primary": "advance-to-distribution",
+        "type": "TASK"
+      },
+      {
+        "actor": 4,
+        "by": "FIXED_PRINCIPAL",
+        "key": "distribution",
+        "metadataKeys": [],
+        "order": 8,
+        "primary": "advance-to-verification",
+        "type": "TASK"
+      },
+      {
+        "actor": 1,
+        "by": "FIXED_PRINCIPAL",
+        "key": "verification",
+        "metadataKeys": [],
+        "order": 9,
+        "primary": "verified",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": null,
+        "key": "completed",
+        "metadataKeys": [],
+        "order": 10,
+        "primary": null,
+        "type": "TERMINAL"
+      }
+    ]
+  },
+  "article9": {
+    "context": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "properties": {
+        "acceptanceCriteria": {
+          "type": "string"
+        },
+        "contentId": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "currentRound": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "sourceArtifactRef": {
+          "type": "string"
+        },
+        "sourceUrl": {
+          "type": "string"
+        },
+        "targetPlatforms": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "acceptanceCriteria",
+        "sourceArtifactRef"
+      ],
+      "type": "object"
+    },
+    "edges": [
+      {
+        "effect": "ADVANCE",
+        "from": "sourcing",
+        "key": "advance-to-outlining",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "materialRefs": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "materialSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "materialRefs",
+            "materialSummary"
+          ],
+          "type": "object"
+        },
+        "to": "outlining"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "outlining",
+        "key": "advance-to-outline-review",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "outlineRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "outlineSha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outlineRef",
+            "outlineSha256"
+          ],
+          "type": "object"
+        },
+        "to": "outline_review"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "outline_review",
+        "key": "advance-to-authoring",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "outlineRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reviewNotes": {
+              "type": "string"
+            },
+            "reviewVerdict": {
+              "enum": [
+                "pass"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "outlineRef",
+            "reviewVerdict"
+          ],
+          "type": "object"
+        },
+        "to": "authoring"
+      },
+      {
+        "effect": "RETURN",
+        "from": "outline_review",
+        "key": "return-to-outlining",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "outlining"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "authoring",
+        "key": "advance-to-reviewing",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "draftRef": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "draftSha256": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "selfCheck": {
+              "type": "object"
+            },
+            "sourceRefs": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "draftRef",
+            "draftSha256",
+            "sourceRefs",
+            "selfCheck"
+          ],
+          "type": "object"
+        },
+        "to": "reviewing"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "reviewing",
+        "key": "advance-to-reader-test",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "reviewSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "reviewSummary"
+          ],
+          "type": "object"
+        },
+        "to": "reader_test"
+      },
+      {
+        "effect": "RETURN",
+        "from": "reviewing",
+        "key": "return-to-authoring-from-review",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "authoring"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "reader_test",
+        "key": "advance-to-approval",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "readerTestSummary": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "readerTestSummary"
+          ],
+          "type": "object"
+        },
+        "to": "approval"
+      },
+      {
+        "effect": "RETURN",
+        "from": "reader_test",
+        "key": "return-from-reader-test",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "authoring"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "approval",
+        "key": "advance-to-publishing",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "approvalNotes": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "approvalNotes"
+          ],
+          "type": "object"
+        },
+        "to": "publishing"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "publishing",
+        "key": "advance-to-distribution",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "githubUrl": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "githubUrl"
+          ],
+          "type": "object"
+        },
+        "to": "distribution"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "distribution",
+        "key": "advance-to-verification",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "distributionInstances": {
+              "items": {
+                "properties": {
+                  "instanceId": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "platform",
+                  "instanceId"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "distributionInstances"
+          ],
+          "type": "object"
+        },
+        "to": "verification"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "verification",
+        "key": "verified",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "summary": {
+              "type": "string"
+            },
+            "verificationResult": {
+              "enum": [
+                "passed",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "summary",
+            "verificationResult"
+          ],
+          "type": "object"
+        },
+        "to": "completed"
+      },
+      {
+        "effect": "RETURN",
+        "from": "verification",
+        "key": "verify-failed",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "publishing"
+      }
+    ],
+    "nodes": [
+      {
+        "actor": 0,
+        "by": "WORKFLOW_CREATOR",
+        "key": "sourcing",
+        "metadataKeys": [],
+        "order": 0,
+        "primary": "advance-to-outlining",
+        "type": "TASK"
+      },
+      {
+        "actor": 5,
+        "by": "FIXED_PRINCIPAL",
+        "key": "outlining",
+        "metadataKeys": [],
+        "order": 1,
+        "primary": "advance-to-outline-review",
+        "type": "TASK"
+      },
+      {
+        "actor": 3,
+        "by": "FIXED_PRINCIPAL",
+        "key": "outline_review",
+        "metadataKeys": [],
+        "order": 2,
+        "primary": "advance-to-authoring",
+        "type": "TASK"
+      },
+      {
+        "actor": 5,
+        "by": "FIXED_PRINCIPAL",
+        "key": "authoring",
+        "metadataKeys": [],
+        "order": 3,
+        "primary": "advance-to-reviewing",
+        "type": "TASK"
+      },
+      {
+        "actor": 3,
+        "by": "FIXED_PRINCIPAL",
+        "key": "reviewing",
+        "metadataKeys": [],
+        "order": 4,
+        "primary": "advance-to-reader-test",
+        "type": "TASK"
+      },
+      {
+        "actor": 1,
+        "by": "FIXED_PRINCIPAL",
+        "key": "reader_test",
+        "metadataKeys": [],
+        "order": 5,
+        "primary": "advance-to-approval",
+        "type": "TASK"
+      },
+      {
+        "actor": 4,
+        "by": "FIXED_PRINCIPAL",
+        "key": "approval",
+        "metadataKeys": [],
+        "order": 6,
+        "primary": "advance-to-publishing",
+        "type": "TASK"
+      },
+      {
+        "actor": 2,
+        "by": "FIXED_PRINCIPAL",
+        "key": "publishing",
+        "metadataKeys": [],
+        "order": 7,
+        "primary": "advance-to-distribution",
+        "type": "TASK"
+      },
+      {
+        "actor": 4,
+        "by": "FIXED_PRINCIPAL",
+        "key": "distribution",
+        "metadataKeys": [],
+        "order": 8,
+        "primary": "advance-to-verification",
+        "type": "TASK"
+      },
+      {
+        "actor": 1,
+        "by": "FIXED_PRINCIPAL",
+        "key": "verification",
+        "metadataKeys": [],
+        "order": 9,
+        "primary": "verified",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": null,
+        "key": "completed",
+        "metadataKeys": [],
+        "order": 10,
+        "primary": null,
+        "type": "TERMINAL"
+      }
+    ]
+  },
+  "distribution7": {
+    "context": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "properties": {
+        "authorizationEvidence": {
+          "type": "string"
+        },
+        "contentId": {
+          "type": "string"
+        },
+        "contentVersion": {
+          "type": "string"
+        },
+        "evidence_gaps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "failureReason": {
+          "type": "string"
+        },
+        "operator_principal": {
+          "type": "string"
+        },
+        "parentInstanceId": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "postId": {
+          "type": "string"
+        },
+        "publisher_principal": {
+          "type": "string"
+        },
+        "sourceArtifactRef": {
+          "type": "string"
+        },
+        "sourceUrl": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform",
+        "publisher_principal",
+        "sourceUrl",
+        "title"
+      ],
+      "type": "object"
+    },
+    "edges": [
+      {
+        "effect": "ADVANCE",
+        "from": "entry",
+        "key": "entry_authorization",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "contentVersion": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "contentVersion",
+            "platform"
+          ],
+          "type": "object"
+        },
+        "to": "waiting_authorization"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "waiting_authorization",
+        "key": "authorized_publish",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "authorizationEvidence": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "authorizationSource": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "authorizedAt": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "authorizationEvidence",
+            "platform",
+            "authorizationSource",
+            "authorizedAt"
+          ],
+          "type": "object"
+        },
+        "to": "publishing"
+      },
+      {
+        "effect": "TERMINATE",
+        "from": "publishing",
+        "key": "publish_failure",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "failureReason": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "failureReason",
+            "platform"
+          ],
+          "type": "object"
+        },
+        "to": "publish_failed"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "publishing",
+        "key": "publish_success_verify",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "contentVersion": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platform": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "postId": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "url": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "postId",
+            "contentVersion",
+            "platform"
+          ],
+          "type": "object"
+        },
+        "to": "verify"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "verify",
+        "key": "verify_done",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "contentVersion": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "platformReadback": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "postId": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "url": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "verificationResult": {
+              "const": "passed"
+            }
+          },
+          "required": [
+            "url",
+            "postId",
+            "contentVersion",
+            "platformReadback",
+            "verificationResult"
+          ],
+          "type": "object"
+        },
+        "to": "done"
+      },
+      {
+        "effect": "RETURN",
+        "from": "verify",
+        "key": "verify_retry",
+        "permittedOrdinals": [],
+        "schema": {
+          "properties": {
+            "contentVersion": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "contentVersion"
+          ],
+          "type": "object"
+        },
+        "to": "publishing"
+      }
+    ],
+    "nodes": [
+      {
+        "actor": 0,
+        "by": "DOMAIN_OWNER",
+        "key": "entry",
+        "metadataKeys": [],
+        "order": 0,
+        "primary": "entry_authorization",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": "DOMAIN_OWNER",
+        "key": "waiting_authorization",
+        "metadataKeys": [],
+        "order": 1,
+        "primary": "authorized_publish",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": "DOMAIN_OWNER",
+        "key": "publishing",
+        "metadataKeys": [],
+        "order": 2,
+        "primary": "publish_success_verify",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": null,
+        "key": "publish_failed",
+        "metadataKeys": [],
+        "order": 3,
+        "primary": null,
+        "type": "TERMINAL"
+      },
+      {
+        "actor": 0,
+        "by": "DOMAIN_OWNER",
+        "key": "verify",
+        "metadataKeys": [],
+        "order": 4,
+        "primary": "verify_done",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": null,
+        "key": "done",
+        "metadataKeys": [],
+        "order": 5,
+        "primary": null,
+        "type": "TERMINAL"
+      }
+    ]
+  },
+  "repair9": {
+    "context": null,
+    "edges": [
+      {
+        "effect": "ADVANCE",
+        "from": "step_1",
+        "key": "advance_1",
+        "permittedOrdinals": [],
+        "schema": null,
+        "to": "step_2"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "step_2",
+        "key": "advance_2",
+        "permittedOrdinals": [],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "definitionVersionIdDelivered": {
+              "pattern": "^[0-9a-f-]{36}$",
+              "type": "string"
+            },
+            "evidenceRefs": {
+              "description": "内容寻址交换区引用；正文一律入交换区，提交体禁止内联",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "artifactId": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "mediaType": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "rootInstanceId": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "rootVisitId": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "sizeBytes": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "version": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "workbenchId": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifactId",
+                  "sha256",
+                  "mediaType"
+                ],
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 1,
+              "type": "array"
+            },
+            "gitBranchOrPrUrl": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "gitCommitSha": {
+              "description": "完整 40 位提交 SHA；产出必须已推送远端",
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            "implementationSummary": {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "testCommandSummary": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "testExitCodeZero": {
+              "const": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "implementationSummary",
+            "gitBranchOrPrUrl",
+            "gitCommitSha",
+            "testExitCodeZero",
+            "evidenceRefs"
+          ],
+          "title": "v9 step_2 交付证据（控制面瘦身：仅引用与摘要，禁止内联正文）",
+          "type": "object"
+        },
+        "to": "step_3"
+      },
+      {
+        "effect": "ADVANCE",
+        "from": "step_3",
+        "key": "advance_3",
+        "permittedOrdinals": [],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "acceptanceVerdict": {
+              "const": "PASS",
+              "type": "string"
+            },
+            "controlPlaneCheck": {
+              "const": true,
+              "type": "boolean"
+            },
+            "evidenceRefs": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "artifactId": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "mediaType": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "rootInstanceId": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "rootVisitId": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "sizeBytes": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "version": {
+                    "maxLength": 100,
+                    "type": "string"
+                  },
+                  "workbenchId": {
+                    "maxLength": 200,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifactId",
+                  "sha256",
+                  "mediaType"
+                ],
+                "type": "object"
+              },
+              "maxItems": 12,
+              "minItems": 1,
+              "type": "array"
+            },
+            "gitBranchOrPrUrl": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "gitCommitSha": {
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            "readbackSummary": {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "testExitCodeZero": {
+              "const": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "acceptanceVerdict",
+            "readbackSummary",
+            "gitBranchOrPrUrl",
+            "gitCommitSha",
+            "controlPlaneCheck"
+          ],
+          "title": "v9 step_3 验收证据（Git 入库硬门槛 + 控制面瘦身复核）",
+          "type": "object"
+        },
+        "to": "done"
+      },
+      {
+        "effect": "RETURN",
+        "from": "step_3",
+        "key": "return_3_2",
+        "permittedOrdinals": [
+          2
+        ],
+        "schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "missingEvidence": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "reason": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reasonCode": {
+              "description": "e.g. MISSING_CONCRETE_EVIDENCE",
+              "minLength": 1,
+              "type": "string"
+            },
+            "relatedSubmissionIds": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "returnReason": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "rootCauseNodeVisitId": {
+              "description": "step_2 nodeVisitId UUID",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "rootCauseNodeVisitId",
+            "reasonCode",
+            "reason",
+            "returnReason",
+            "missingEvidence"
+          ],
+          "type": "object"
+        },
+        "to": "step_2"
+      }
+    ],
+    "nodes": [
+      {
+        "actor": 2,
+        "by": "FIXED_PRINCIPAL",
+        "key": "step_1",
+        "metadataKeys": [],
+        "order": 0,
+        "primary": "advance_1",
+        "type": "TASK"
+      },
+      {
+        "actor": 1,
+        "by": "FIXED_PRINCIPAL",
+        "key": "step_2",
+        "metadataKeys": [],
+        "order": 1,
+        "primary": "advance_2",
+        "type": "TASK"
+      },
+      {
+        "actor": 2,
+        "by": "FIXED_PRINCIPAL",
+        "key": "step_3",
+        "metadataKeys": [],
+        "order": 2,
+        "primary": "advance_3",
+        "type": "TASK"
+      },
+      {
+        "actor": 0,
+        "by": null,
+        "key": "done",
+        "metadataKeys": [],
+        "order": 3,
+        "primary": null,
+        "type": "TERMINAL"
+      }
+    ]
+  }
+}
