@@ -25,6 +25,7 @@ SECTIONS = {
     "Progress",
     "Coherence",
     "CommitBoundary",
+    "Origin",
 }
 
 
@@ -158,7 +159,9 @@ def authority_vectors():
         permit = ctx.bind(S.AUTHORITY, root, g, observed, until)
         actual = d.operation(ctx, root, k, None, permit)
         # Use the equivalent min/max check proved by Custody.window_iff.
-        condition = f"({issued} ≤ {observed} ∧ max {observed} {valid} ≤ 10 ∧ 10 < min {until} {expires})"
+        condition = (
+            f"({issued} ≤ {observed} ∧ max {observed} {valid} ≤ 10 ∧ 10 < min {until} {expires})"
+        )
         yield "grant-" + str(until), "decide " + condition, actual.authority == e.Authority.GRANTED
 
 
@@ -169,6 +172,7 @@ def local_vectors():
         )
         yield "agent-pool", "Assurance.hr " + args, d.hr_agent(l, s, a)
     yield from reviewed_vectors()
+    yield from recovery_rights()
     yield from account_vectors()
     yield from authority_vectors()
     for raw in ("a" * 64, "f" * 63, "A" * 64, "1" * 65, "0" * 64, "x" * 64, "0" * 63 + "1"):
@@ -293,10 +297,122 @@ def reviewed_vectors():
         )
 
 
+def recovery_rights():
+    from continuity.engine import Engine
+    from continuity.test_engine import Fixture, install, raw
+
+    for phase, name, n in (
+        ("SWITCH", "switched", 4),
+        ("REJECT", "rejected", 2),
+        ("ROLLBACK", "rolledBack", 1),
+    ):
+        with scratch() as tmp:
+            plan = install(tmp)
+            host = Fixture(plan)
+            require(Engine(plan, host).enroll().status == "ENROLLED", "missing enrollment")
+            host.grant = replace(host.grant, first=False)
+            host.reject.add("POST")
+
+            def cut(label, phase=phase):
+                if label == phase + ":seal":
+                    raise RuntimeError("simulated process loss")
+
+            first = Engine(plan, host, checkpoint=cut).step()
+            require(first.status == "UNKNOWN", "missed interruption")
+            host.denied.add("WRITE")
+            outcomes = [Engine(plan, host).step().status for _ in range(n if name == "switched" else 1)]
+            state, _ = raw(plan)
+            if name == "switched":
+                require(
+                    outcomes == ["DENIED"] * n
+                    and state["generation"] == 1
+                    and state["pending"]["phase"] == "SWITCH",
+                    "unauthorized recheck",
+                )
+            else:
+                require(
+                    outcomes == ["RESTORED"] and state["pending"] is None and state["generation"] == 2,
+                    "lost recovery authority",
+                )
+            yield (
+                "restore-right",
+                f"decide (Origin.steps false true .{name} {n} = .restored)",
+                (outcomes[-1] == "RESTORED"),
+            )
+
+
+def origin_vectors(batch):
+    from copy import deepcopy
+    from origin_checks import rejects, substitutions
+    from partition import ABSENT, partitions
+    from readback import check_trace
+    from receivers import compare_delivery
+
+    groups = partitions(batch["opened"], batch["scenario"])
+    inventory = batch["inventory"]
+    mat = batch["material"]
+    lost = batch["scenario"] in ABSENT
+    pattern = "[false,false,true,false]" if lost else "[false,false,true,true]"
+    yield "approved-reads", f"Origin.approvedReads {pattern} == {mat['reads']}", mat["deniedReads"] == 0
+    for i, group in enumerate(groups):
+        delivered = not rejects(lambda group=group: compare_delivery(mat, group, inventory, lost))
+        source = "⟨1,1,1,1,1,7⟩" if group is groups[-1] else "⟨2,2,1,1,1,7⟩"
+        yield "origin", f"Origin.received {source} 8 ⟨⟨1,1,1,1,1,7⟩,8,true,true,true⟩", delivered
+        if lost:
+            continue
+        original = batch["recovery" if i == 0 else "secondary"]
+        post = original["audit"][-1]
+        for field, val in [(None, None), *substitutions(post)]:
+            copy = deepcopy(original)
+            item = copy["audit"][-1]
+            if field is not None:
+                item[field] = val
+            accepted = not rejects(
+                lambda copy=copy, group=group: check_trace(
+                    copy, inventory, batch["compatibility"], batch, group
+                )
+            )
+            expected = "⟨1,2,3,4,3⟩"
+            slot = "⟨" + ",".join(
+                str(k if item[field_name] == post[field_name] else 9)
+                for k, field_name in enumerate(("root", "checkpoint", "intent", "target"), 1)
+            )
+            slot += "," + str(item["event"][2]) + "⟩"
+            provenance = all(
+                item[k] == post[k]
+                for k in (
+                    "ledger",
+                    "scope",
+                    "checker",
+                    "material",
+                    "exchange",
+                    "coordinate",
+                    "predecessor",
+                    "epoch",
+                )
+            )
+            switches = ",".join(flag(item[k]) for k in ("allowed", "compatible", "grants"))
+            case = f"⟨{slot},{switches},{item['high']},{item['receivers']},{flag(provenance)}⟩"
+            yield "original-post", f"Origin.verified {expected} {case} {post['old']}", accepted
+
+
 def native_vectors(folder):
+    from evaluation import audit
+    from exercise import measured
+    from origin_checks import probe
+    from readback import read_sites
+    from registry import registry
+    import archive
+
+    pins = json.loads((folder / "inputs.json").read_bytes())
+    now = measured()
+    require(pins["files"] == now["files"] and pins["python"] == now["python"], "input file drift")
+    inventory = registry()
+    diff = archive.run()
     report = json.loads((folder / "run.json").read_bytes())
     require(
         report["full"]
+        and report["inputs"] == sha(encode(pins))
         and set(report["runs"])
         == {"installed", "upstream", "held", "partial", "split", "split-no-read", "split-held"},
         "a complete run is required",
@@ -305,6 +421,16 @@ def native_vectors(folder):
         raw = (folder / (name + ".json")).read_bytes()
         require(entry["run"]["artifactSha256"] == sha(raw), "mismatched worker capture")
         run = json.loads(raw)
+        require(
+            run["scenario"] == name
+            and encode(run) + b"\n" == raw
+            and (folder / (name + "-checked.json")).read_bytes() == encode(entry) + b"\n"
+            and entry["run"]["stores"] == read_sites(folder / ("local-" + name), run, inventory, diff)
+            and entry["run"]["originChecks"] == probe(run, inventory, diff)
+            and encode(entry["result"]) == encode(audit(run, inventory, diff, entry["run"])),
+            "independent post-run validation failed",
+        )
+        yield from origin_vectors(run)
         schedule = run["schedule"]
         for sample in schedule.get("boundary", ()):
             slot = schedule["call"]["slot"]
@@ -316,7 +442,11 @@ def native_vectors(folder):
             high = s["before"]["high"]
             expected = f"Limits.high ⟨{s['main']['high']},{2 if s['name'] == 'held' else 0}⟩"
             yield "issuer", f"({expected} == {high})", s["old"]["high"] == high
-            yield "noLoss", f"({expected} == {s['main']['high']})", s["main"]["high"] == s["old"]["high"]
+            yield (
+                "noLoss",
+                f"({expected} == {s['main']['high']})",
+                s["main"]["high"] == s["old"]["high"],
+            )
         for decision in run["decisions"]:
             # Real calls use one live attempt and no previous consumption.
             observed = decision["result"]

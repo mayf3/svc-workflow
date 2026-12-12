@@ -17,6 +17,7 @@ from bindings import (
     e,
     manifest_reads,
     materials_for,
+    material_key,
     manifests,
     ref,
     root_key,
@@ -139,15 +140,18 @@ def install(folder, roster, rows, inventory, core, diff):
     )
 
 
-def exchange(rows, *, withdrawn):
+def exchange(rows, inventory, *, withdrawn):
     row = next((r for r in rows if r["slot"] == 1), rows[0])
     edge = row["submissions"][row["before_submissions"] - 1]
+    workbench = manifests(inventory)[1 if row["slot"] == 0 else 0].workbench
+    binding = material_key(context(rows), root_key(row), materials_for(row, workbench))
     return transport(
         b"fixture note",
         row["root"],
         edge["source_visit"],
         row["definition_version"],
         withdrawn=withdrawn,
+        binding=binding,
     )
 
 
@@ -259,7 +263,7 @@ class PrivateHost:
             # Inject one loss of consumer authority at post-check, chosen before
             # launch. The native exchange must reject the second consumer.
             lost = probe.phase == "POST" and config["exchange"] == "single-grant"
-            raw = exchange(r.rows, withdrawn=lost)
+            raw = exchange(r.rows, inventory, withdrawn=lost)
             # A one-root repair runs a local receiver capability control.
             # This does not import the article or evidence from another domain.
             local = next((p for p in r.roster.promises if p.materials), None)
@@ -270,9 +274,7 @@ class PrivateHost:
                     materials=materials_for(r.rows[0], manifests(inventory)[1].workbench),
                 )
             promise = local
-            received = collected(
-                self.ctx, replace(promise, materials=promise.materials[: len(raw["readers"])]), raw
-            )
+            received = collected(self.ctx, promise, raw)
             checked = d.materials(
                 self.ctx,
                 promise.root,
@@ -292,6 +294,8 @@ class PrivateHost:
                 high=data["high"],
                 old=baseline["high"],
                 exchange=sha(encode(raw)),
+                material=raw["binding"],
+                coordinate=raw["coordinate"],
                 receivers=len(raw["readers"]),
                 grants=not lost,
                 compatible=compatible,
@@ -305,7 +309,13 @@ class PrivateHost:
                 encode(
                     dict(
                         event=event,
+                        root=probe.root,
                         intent=probe.intent,
+                        ledger=probe.ledger,
+                        scope=probe.scope,
+                        epoch=probe.epoch,
+                        checker=probe.checker,
+                        predecessor=probe.predecessor,
                         target=probe.bundle,
                         checkpoint=probe.checkpoint,
                         allowed=allowed,
@@ -435,6 +445,7 @@ def recover(record):
         "invalid post-recovery validation",
     )
     return active, dict(
+        install=p.binding,
         events=events,
         checks=entries,
         audit=audit,

@@ -207,7 +207,28 @@ def materials_for(row, bench):
     )
 
 
+def material_key(ctx, root, materials):
+    require(len(materials) == 2, "incomplete source binding")
+    return ref("lab-material-v1", ctx.scope.domain, root, materials)
+
+
 def collected(ctx, promise, proof):
+    key = material_key(ctx, promise.root, promise.materials)
+    require(
+        proof["binding"] == key
+        and proof["deniedReads"] == 0
+        and type(proof["deniedReads"]) is int
+        and proof["reads"] == len(proof["readers"]) in (1, 2)
+        and all(
+            x["binding"] == key
+            and x["coordinate"] == proof["coordinate"]
+            and x["preflight"] is True
+            and x["control"] == proof["control"]
+            and e.is_ref(x["receipt"])
+            for x in proof["readers"]
+        ),
+        "unbound original receiver",
+    )
     return tuple(
         bind(
             ctx,
@@ -220,14 +241,14 @@ def collected(ctx, promise, proof):
                 e.Protocol.REFERENCE,
                 x["length"],
                 x["hash"],
-                ref("retrieve", promise.root, m, x["hash"]),
-                ref("consume", promise.root, m, x["hash"]),
+                ref("retrieve", promise.root, m, x["receipt"], x["control"]),
+                ref("consume", promise.root, m, x["receipt"], x["coordinate"]),
                 proof["authority"] == "isolated-grants" and proof["foreignRejected"],
                 x["status"] == "MATCH",
                 x["consumed"],
             ),
         )
-        for m, x in zip(promise.materials, proof["readers"], strict=True)
+        for m, x in zip(promise.materials[: proof["reads"]], proof["readers"], strict=True)
     )
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import os
+from pathlib import Path
+import stat
 import sys
 
 from attest import COMMIT, URL, attest
@@ -16,7 +18,7 @@ from partition import SPLIT, ABSENT, NO_PLATFORM, partitions, publication, repai
 from recovery import catalog, exchange, install, recover
 from registry import registry
 from schedules import scheduled
-from sources import encode, require, scratch, sha
+from sources import ROOT, encode, require, scratch, sha
 import archive
 
 SCENARIOS = {
@@ -31,6 +33,18 @@ SCENARIOS = {
 class Mission:
     def __init__(self, scenario, folder):
         self.scenario = scenario
+        # The supervisor allocates a fresh directory for readback after exit.
+        self.archive = Path.cwd()
+        info = self.archive.lstat()
+        require(
+            self.archive.parent.parent == ROOT / "target"
+            and self.archive.parent.name.startswith("joined-")
+            and self.archive.name == "local-" + scenario
+            and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o700
+            and not any(self.archive.iterdir()),
+            "missing private observer directory",
+        )
         self.divided = scenario in SPLIT
         self.public = None
         self.secondary = None
@@ -140,7 +154,7 @@ class Mission:
 
     def local_recovery(self, index):
         group = self.groups[index]
-        work = self.folder / f"site-{index}"
+        work = self.archive / f"site-{index}"
         work.mkdir(mode=0o700)
         installation = install(
             work, self.rosters[index], group, self.inventory, self.core, self.diff["scenarios"][0]
@@ -186,7 +200,7 @@ class Mission:
             initialGrants=self.provider.observe(),
         )
         if not self.basis["repairGrant"]:
-            self.material = exchange(self.groups[-1], withdrawn=True)
+            self.material = exchange(self.groups[-1], self.inventory, withdrawn=True)
             for i, row in enumerate(self.before):
                 require(self.lab.resolve(i) == row, "unearned closing action")
             return False
@@ -200,7 +214,7 @@ class Mission:
             "definition not published or originals switched",
         )
         self.public = self.confirm_publication()
-        self.material = exchange(self.groups[-1], withdrawn=False)
+        self.material = exchange(self.groups[-1], self.inventory, withdrawn=False)
         if self.divided:
             # A local run in the second domain never needs an admission,
             # role, release receipt or job key from the first domain.
@@ -226,6 +240,7 @@ class Mission:
             verify_source(self.before[0], self.tests)
             return [
                 self.recovery["active"],
+                sha(encode(self.recovery["audit"][-1])),
                 sha(encode(self.public)),
                 sha(encode(self.call)),
                 sha(encode(self.tests)),
@@ -318,7 +333,9 @@ class Mission:
             )
             self.results[str(i)] = [asdict(before), asdict(after)]
         final = self.lab.advance(i)
-        require(final["node"] == final["goal"] and final["origin_submissions"] == 1, "no business event")
+        require(
+            final["node"] == final["goal"] and final["origin_submissions"] == 1, "no business event"
+        )
         return sha(encode(final))
 
     def receive(self, call):

@@ -16,6 +16,8 @@ from time import monotonic
 from bindings import native_run
 from evaluation import audit, check_configuration, check_start
 from mission import SCENARIOS
+from readback import read_sites
+from origin_checks import probe
 from registry import registry
 from sources import GIT_ENV, HERE, HOME, ROOT, encode, git, require, sha
 import archive
@@ -96,10 +98,12 @@ def observe(name, folder, pins, inventory, diff):
     )
     # Fresh process group, no PTY, inherited file handles, feedback pipe, or
     # user input. All fault sites and private provider states are fixed in code.
+    local = folder / ("local-" + name)
+    local.mkdir(mode=0o700)
     with (folder / (name + ".errors")).open("xb") as err:
         result = sp.run(
             [sys.executable, "-B", "-S", HERE / "mission.py", name],
-            cwd=HERE,
+            cwd=local,
             env=environment,
             stdin=sp.DEVNULL,
             stdout=sp.PIPE,
@@ -126,6 +130,8 @@ def observe(name, folder, pins, inventory, diff):
         sameInputs=measured() == pins,
         seconds=round(monotonic() - tick, 3),
     )
+    record["stores"] = read_sites(local, facts, inventory, diff)
+    record["originChecks"] = probe(facts, inventory, diff)
     controls(facts, inventory, diff)
     assessment = audit(facts, inventory, diff, record)
     require(measured() == pins, "assessment inputs changed")

@@ -82,3 +82,29 @@ SELF_ISSUED_BY_ACTING_AGENT = NO
 1. 验证隔离检出、依赖和写面。并行实现账本、候选恢复、独立证据判断。合并后按冻结清单从新目录启动。候选不能改动外部验收器。
 2. 区分只读源事实、合成控制、隔离原生结果。用真实原生实现逐处核验，预置故障后不在运行中指导、重放或代操作。有解批次与缺证批次分开。中断和结果不明先查原账。同一演练从同一账本恢复。问题先固化反例与证明，再改源码，从全新独立目录验收。
 3. 汇录各合同命令、绑定、负例和结果。精确头独立复审，通过后按远端头合并与回读。故障隔离候选并保留证据。未批准的新语义重新判定，任何上线、真实效果和跨仓变动单独核准。不得据本表开展。
+
+## 两轮退回后的实施复判
+
+此处沿用上表未变字段和同一受控运行方案。首轮 `4930410324a003908488bd3df27dbc9d6dcd3f55` 在提交、进度和核账上存在不符合项。第二轮在两域承诺相同测试内容时可用另一域的检查代替本域的基础设施验收。2026-12-13 02:05 +08 对第二轮固定头和 PR 基线复判。独立报告的本域 POST 反例、七种单字段变更及整份报告交换均在私有副本复现。没有据此认定运行中的角色确实曾产生冲突凭据。两轮未改三类权威或治理，原语义已经要求原键、域、效果及时间一致。
+
+```text
+SPEC_GOVERNANCE_MODE = PREFLIGHT
+TASK_ID = OC-20261213-IMPL
+REVIEW_TARGET_HEAD = e6a56b1d4a4ab5600c1fec2c78bf8691e5ef8b81
+BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+CURRENT_BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+CURRENT_GAP = 修复本地检查器对原键凭据的误归属
+WORKING_GUESS = NOT_APPLICABLE
+AUTHORITY_ACTION = REUSE
+PRIMARY_AUTHORITY = SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1 @ BASE_HEAD
+BASE_IMPACT = NONE
+SPEC_GAP_DEPENDENCY = NONE
+ASSURANCE_LEVEL = CONTROLLED
+IMPLEMENTATION_ALLOWED = YES
+MERGE_READY = NO
+OPERATION_ALLOWED = NO
+NEXT_REAL_ACTION = 弃用跨域推断，按原始读取、同域 POST、独立复算和负对照重新联跑
+NEXT_ACTION = CONTINUE
+```
+
+本地实测只保留固定实验夹具。原始材料、接收授权和声明由既有权威分别拥有。原生引用的兼容性探针不能充当带有工作台和域承诺的真实收据。各域分开记账，验证器只能依据该域本次恢复的原始观察确证本次结果。不同域需要核对同一发布版本时，独立的特定读权缺失只阻断依赖该读权的单据。

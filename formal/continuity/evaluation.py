@@ -24,6 +24,8 @@ from mission import SCENARIOS
 from partition import ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
 from native import PLANS
 from recovery import catalog, optimize
+from readback import check_trace, local_proof
+from receivers import compare_delivery
 from sources import HEAD_SVC, PINS, encode, require, scratch, sha
 
 
@@ -97,9 +99,10 @@ def check_configuration(batch, rows, inventory, diff):
             "work without admission",
         )
         return
-    check_recovery(report, inventory, diff)
+    groups = partitions(rows, name)
+    check_recovery(report, inventory, diff, batch, groups[0])
     if name in SPLIT:
-        check_recovery(batch["secondary"], inventory, diff)
+        check_recovery(batch["secondary"], inventory, diff, batch, groups[1])
         require(
             set(x["intent"] for x in report["audit"]).isdisjoint(
                 x["intent"] for x in batch["secondary"]["audit"]
@@ -126,7 +129,7 @@ def check_configuration(batch, rows, inventory, diff):
     check_schedule(batch, schedule)
 
 
-def check_recovery(report, inventory, diff):
+def check_recovery(report, inventory, diff, batch, group):
     before, choices = catalog(inventory)
     active = choices[-1]
     require(
@@ -138,27 +141,26 @@ def check_recovery(report, inventory, diff):
         and optimize(active.optimizer, choices, diff["scenarios"][0]) == (active,),
         "incomplete four-slot change",
     )
-    faults = [x[0] for x in report["events"] if ":" in x[0]]
-    require(
-        faults == ["RESERVE:prepare", "SWITCH:seal", "ROLLBACK:commit", "ACCEPT:seal"]
-        and report["workerExit"].count(-9) == 4,
-        "wrong interruption order",
-    )
-    observed = [tuple(x["event"][:2]) for x in report["audit"]]
-    required = [
-        ("PRE", "incompatible-reader"),
-        ("POST", "incomplete-consumption"),
-        ("RESTORE_PRE", "degraded-checkpoint"),
-        ("RESTORE_POST", "degraded-checkpoint"),
-        ("POST", "verified"),
+
+    def skipped(generation):
+        return [["BLOCKED", "NOT_ELIGIBLE", generation, 3] for _ in group[1:]]
+
+    events = [
+        ["RESERVE:prepare", "HOLD", 0, 2],
+        ["REJECTED", "PRE_FAILED", 0, 2],
+        *skipped(0),
+        ["SWITCH:seal", "HOLD", 1, 1],
+        ["ROLLBACK:commit", "HOLD", 2, 1],
+        ["RESTORED", "RESTORED", 2, 1],
+        *skipped(2),
+        ["ACCEPT:seal", "REPAIRED", 3, 0],
     ]
-    indices = [observed.index(k) for k in required]
     require(
-        indices == sorted(indices)
-        and [x["target"] for x in [report["audit"][i] for i in indices]]
-        == [choices[0].key, choices[1].key, before.key, before.key, active.key],
-        "no full restoration",
+        encode(events) == encode(report["events"])
+        and encode(report["workerExit"]) == encode([-9 if ":" in event[0] else 0 for event in events]),
+        "wrong interruption order, balance or rollback",
     )
+    check_trace(report, inventory, diff, batch, group)
 
 
 def check_publication(version, rows, inventory):
@@ -312,6 +314,7 @@ def inspect_edges(batch, i, p):
     if i == 0:
         basis = [
             batch["recovery"]["active"],
+            sha(encode(batch["recovery"]["audit"][-1])),
             sha(encode(batch["public"])),
             sha(encode(batch["planned"])),
             sha(encode(batch["source"])),
@@ -355,6 +358,13 @@ def inspect_edges(batch, i, p):
 def version_proofs(ctx, p, batch, inventory):
     root = p.root
     plan = p.versions
+    group = partitions(batch["opened"], batch["scenario"])[0]
+    require(
+        ctx.scope == context(group).scope and root == batch["recovery"]["audit"][-1]["root"],
+        "wrong recovery scope",
+    )
+    check_recovery(batch["recovery"], inventory, batch["compatibility"], batch, group)
+    local = batch["recovery"]["audit"][-1]
     job = batch["schedule"]
     actual = native_run(job["call"])
     source = batch["source"]
@@ -370,7 +380,7 @@ def version_proofs(ctx, p, batch, inventory):
             root,
             e.Configuration(
                 target,
-                batch["material"]["foreignRejected"],
+                local_proof(local),
                 published["immutable"],
                 batch["recovery"]["nextOptions"] == 1,
             ),
@@ -455,17 +465,9 @@ def check_provider(batch, ctx, roster):
 
 
 def account_items(ctx, roster, batch, inventory, group):
-    goods = batch["material"]
-    require(
-        not goods["bodyOnControl"]
-        and goods["foreignRejected"]
-        and goods["wrongRootRejected"]
-        and goods["partialDenied"]
-        and goods["controlBytes"] <= 4096
-        and not goods["installedObject"]
-        and goods["commit"] == PINS["upstream"][1],
-        "not isolated receiver evidence",
-    )
+    if group[-1]["slot"] == 3:
+        goods = batch["material"]
+        compare_delivery(goods, group, inventory, batch["scenario"] in ABSENT)
     effects = check_provider(batch, ctx, roster) if group[-1]["slot"] == 3 else {}
     items = []
     for member, p in zip(group, roster.promises, strict=True):
