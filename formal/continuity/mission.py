@@ -15,7 +15,7 @@ from dispatch import FAIL, LOST, delivery_case, operation, trial_result, valid_r
 from ledger import Core
 from native import laboratory
 from provider import Effects
-from partition import SPLIT, ABSENT, NO_PLATFORM, partitions, publication
+from partition import PAST, SPLIT, ABSENT, NO_PLATFORM, partitions, publication
 from recovery import catalog, exchange, install, recover
 from registry import registry
 from schedules import scheduled
@@ -103,7 +103,7 @@ class Mission:
                 and decision.intake is None
                 and e.Action.RESOLVE in decision.owner_actions
                 and decision.termination == e.End.SETTLED,
-                "failed to recognize the existing legacy Owner remedy",
+                "failed to recognize the existing Owner remedy",
             )
             if i >= 2 and self.scenario in NO_PLATFORM:
                 closed = self.inspect(row, "pressure")
@@ -432,7 +432,7 @@ def main():
     )
     with scratch() as tmp:
         worker = Mission(sys.argv[1], tmp)
-        with laboratory(worker.verify, split=worker.divided) as lab:
+        with laboratory(worker.verify, split=worker.divided, historical=worker.scenario in PAST) as lab:
             facts = worker.run(lab)
     sys.stdout.buffer.write(encode(facts) + b"\n")
 

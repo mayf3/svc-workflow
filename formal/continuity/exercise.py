@@ -17,6 +17,7 @@ from bindings import native_run
 from dispatch import read_actual
 from evaluation import audit, check_configuration, check_start
 from mission import SCENARIOS
+from partition import ABSENT
 from native.check_guard import check as check_guard
 from clock_check import run as check_clock
 from publication_check import read_publication
@@ -70,7 +71,7 @@ def controls(facts, inventory, diff, witness):
         None,
     ):
         reject(lambda invalid=invalid: native_run({**call, "payloadHash": invalid}))
-    if facts["scenario"] in ("held", "split-held"):
+    if facts["scenario"] in ABSENT:
         return
     changed = deepcopy(facts)
     changed["release"]["definition_sha256"] = changed["release"]["graph_sha256"]

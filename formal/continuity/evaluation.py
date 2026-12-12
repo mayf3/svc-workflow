@@ -10,6 +10,7 @@ from bindings import (
     S,
     assistance,
     bind,
+    birth_and_actions,
     collected,
     context,
     d,
@@ -22,7 +23,7 @@ from bindings import (
 from contract import SOURCE, outcome, promise_set, signed_step, verify_source
 from mission import SCENARIOS
 from dispatch import FAIL, proof_of_test, valid_run
-from partition import ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
+from partition import PAST, ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
 from native import PLANS
 from publication_check import match
 from recovery import catalog, optimize
@@ -32,6 +33,10 @@ from sources import HEAD_SVC, PINS, encode, require, scratch, sha
 
 
 def check_start(batch, inventory):
+    from native.history import verify_history
+
+    historical = batch["scenario"] in PAST
+    require(verify_history(batch) is historical, "wrong historical cohort")
     rows = batch["opened"]
     with scratch() as tmp:
         require(snapshot(tmp) == batch["source"]["source"], "independent Git comparison failed")
@@ -56,6 +61,10 @@ def check_start(batch, inventory):
         "not the same-Owner control",
     )
     for i, row in enumerate(rows):
+        birth = "unproven" if historical else "legacy"
+        for state in (row, batch["after"][i], batch["resolved"].get(str(i), row)):
+            require(state["birth"] == birth, "birth changed within a case")
+            birth_and_actions(state)
         family, version, path, cut = PLANS[i]
         require(
             row["status"] == "OWNER_PENDING"
@@ -601,8 +610,7 @@ def audit(batch, inventory, diff, observation):
     require(batch["terms"] == keys, "altered denominator")
     accepted = [r.accepted for acc in accounts for r in acc.rows]
     expected = {
-        "held": [False] * 4,
-        "split-held": [False] * 4,
+        **dict.fromkeys(ABSENT, [False] * 4),
         "partial": [True, True, False, False],
         "split-no-read": [False, True, True, True],
         FAIL: [False, True, True, True],

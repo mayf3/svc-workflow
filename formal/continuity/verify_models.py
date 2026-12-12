@@ -30,6 +30,7 @@ SECTIONS = {
     "Observation",
     "Timing",
     "Disposition",
+    "History",
 }
 
 
@@ -171,6 +172,9 @@ def authority_vectors():
 
 def local_vectors():
     from pressure import local_vectors as reader_vectors
+    from history_check import local_vectors as history_vectors
+
+    yield from history_vectors()
 
     yield from reader_vectors()
     for l, s, a in product(list(e.Lifecycle), list(e.Status), [None, *e.Executor]):
@@ -637,6 +641,7 @@ def timing_vectors(folder, batch):
 
 def native_vectors(folder):
     from evaluation import audit
+    from history_check import native_vectors as history_vectors
     from exercise import measured
     from dispatch import read_actual
     from origin_checks import probe
@@ -663,6 +668,8 @@ def native_vectors(folder):
             "split",
             "split-no-read",
             "split-held",
+            "past",
+            "past-held",
             "fail-before",
             "lost-ack",
         },
@@ -690,6 +697,7 @@ def native_vectors(folder):
         )
         yield from publication_vectors(folder, run, witness, inventory)
         yield from timing_vectors(folder, run)
+        yield from history_vectors(run)
         yield from origin_vectors(run)
         yield from dispatch_vectors(run, inventory)
         schedule = run["schedule"]

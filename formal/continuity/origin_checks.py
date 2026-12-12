@@ -54,6 +54,9 @@ def probe(facts, inventory, diff, witness):
         require(tag not in checks and rejects(action), "unrejected origin counterexample")
         checks[tag] = True
 
+    from history_check import origin_probes
+
+    origin_probes(facts, denied)
     version = facts["release"]
     check_publication(version, facts["opened"], inventory, witness)
     for field in (version or {}):

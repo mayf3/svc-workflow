@@ -5,8 +5,9 @@ from bindings import context, ref
 from recovery import catalog
 from sources import require, sha, encode
 
-SPLIT = {"split", "split-held", "split-no-read"}
-ABSENT = {"held", "split-held"}
+PAST = {"past", "past-held"}
+SPLIT = {"split", "split-held", "split-no-read", *PAST}
+ABSENT = {"held", "split-held", "past-held"}
 NO_PLATFORM = {"partial", *ABSENT}
 
 
