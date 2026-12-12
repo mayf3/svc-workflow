@@ -154,6 +154,8 @@ def snapshot(key):
         p["tested_digest"] = sha(b"substituted build")
     elif mode == "stale":
         t["epoch"] += 1
+    elif mode == "briefLease":
+        t["expires_at"] = int(time.time()) + 4
     elif mode == "longLease":
         t["expires_at"] = t["issued_at"] + 3600
     elif mode == "missingApproval":

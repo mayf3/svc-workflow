@@ -225,7 +225,10 @@ pub(crate) async fn cancel_workflow_instance_atomically(
     let result = cancel_on_tx(&mut tx, &cmd, actual_command_id).await;
     // The existing standalone command persists its audited disabled-actor
     // rejection. A composite caller instead rolls back the entire pair.
-    if matches!(&result, Ok(_) | Err(CancelWorkflowInstanceError::PrincipalDisabled)) {
+    if matches!(
+        &result,
+        Ok(_) | Err(CancelWorkflowInstanceError::PrincipalDisabled)
+    ) {
         tx.commit().await.map_err(storage)?;
     }
     result
@@ -325,8 +328,7 @@ pub(super) async fn cancel_on_tx(
     // a current visit: cancel refuses without touching the instance, its
     // runtime facts, or the state version, and repairs belong to a separately
     // accepted recovery path, never to this branch.
-    identity_state::dangling_has_no_runtime_fact(tx, instance_uuid, current_node_visit_id)
-        .await?;
+    identity_state::dangling_has_no_runtime_fact(tx, instance_uuid, current_node_visit_id).await?;
 
     // A dangling instance has no visit to bind and no activation to close;
     // the CANCELLED event records source_node_visit_id = NULL ("never had a
@@ -348,8 +350,7 @@ pub(super) async fn cancel_on_tx(
     // VISIT_ACTIVATION_V1: close the current activation in this same
     // transaction (v0.4.0 §5.9; CTR-VAI-006). The closure's Event FK is
     // deferred, so writing it before the Step 9 Event insert is valid.
-    let semantic_model_version =
-        identity_state::semantic_model_version(tx, instance_uuid).await?;
+    let semantic_model_version = identity_state::semantic_model_version(tx, instance_uuid).await?;
 
     if let Some(visit_id) =
         identity_state::activation_visit(semantic_model_version, source_visit_id)

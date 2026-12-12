@@ -302,14 +302,7 @@ pub(super) async fn complete_created(
     let response_digest = digest::compute_json_digest(&response_body)
         .map_err(CreateWorkflowInstanceError::StorageError)?;
 
-    complete_receipt(
-        tx,
-        actual_command_id,
-        200,
-        &response_body,
-        &response_digest,
-    )
-    .await
+    complete_receipt(tx, actual_command_id, 200, &response_body, &response_digest).await
 }
 
 pub(super) fn created_body(result: &CreateResult) -> serde_json::Value {

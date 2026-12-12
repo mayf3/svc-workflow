@@ -278,3 +278,67 @@ async fn stale_closure_consumes_only_the_request_identity() {
     }
     assert_eq!(c.call("closure", 200).await["decision"], "GIT_MERGED");
 }
+
+// A late conflict has to erase the tentative run and first leg, but
+// preserve a refusal and the hash of the request which actually lost.
+async fn interrupted_prepare(late: bool) {
+    let c = Case::new().await;
+    if late {
+        c.host.control("A", "briefLease");
+    }
+    let point = if late {
+        "PERFORM pg_sleep(4.1); RETURN NEW;"
+    } else {
+        "RETURN NULL;"
+    };
+    sqlx::raw_sql(&format!(
+        "CREATE SEQUENCE reached_second;
+         CREATE FUNCTION second_leg() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM nextval('reached_second'); {point} END $$;
+         CREATE TRIGGER lose_second BEFORE INSERT ON m5r_delivery_intents FOR EACH ROW
+         WHEN (NEW.slot='B') EXECUTE FUNCTION second_leg();"
+    ))
+    .execute(&c.s.pool)
+    .await
+    .unwrap();
+    let (status, reason) = if late {
+        (422, "NOT_ADMITTED")
+    } else {
+        (409, "CONFLICT")
+    };
+    assert_eq!(c.call("closure", status).await["reason"], reason);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT is_called FROM reached_second")
+            .fetch_one(&c.s.pool)
+            .await
+            .unwrap()
+    );
+    sqlx::query("DROP TRIGGER lose_second ON m5r_delivery_intents")
+        .execute(&c.s.pool)
+        .await
+        .unwrap();
+    c.host.control("A", "confirmed");
+    assert_eq!(c.call("result", status).await["reason"], reason);
+    assert_eq!(c.call("closure", status).await["reason"], reason);
+    let mut other = c.closure.clone();
+    other["expected_revision"] = json!(42);
+    other["request_id"] = json!(Uuid::new_v4());
+    assert_eq!(c.send(other, 409).await["reason"], "CONFLICT");
+    let facts:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM m5r_requests WHERE operation='closure' AND ticket IS NULL),
+        (SELECT count(*) FROM m5r_delivery_runs), (SELECT count(*) FROM m5r_delivery_intents),
+        (SELECT revision FROM m5r_roots WHERE root_id=(SELECT root_id FROM m5r_delivery_plans WHERE plan_id=$1))")
+        .bind(c.plan).fetch_one(&c.s.pool).await.unwrap();
+    assert_eq!(facts, (1, 0, 0, 0));
+    for member in ["A", "B"] {
+        assert_eq!(c.host.stats(member), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn lost_second_slot_preserves_409_without_orphaning_a() {
+    interrupted_prepare(false).await
+}
+#[tokio::test]
+async fn expired_during_prepare_preserves_422_under_original_authority() {
+    interrupted_prepare(true).await
+}

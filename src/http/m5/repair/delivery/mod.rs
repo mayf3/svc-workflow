@@ -244,6 +244,19 @@ pub(super) async fn run(
         tx.rollback().await?;
         let evidence = snapshots(&adapter, &plan).await;
         let (mut tx, mut g) = ctx.begin().await?;
+        // Another caller can seal the key while both independent reads
+        // are in flight. Never overwrite or resend its durable outcome.
+        match previous(ctx, &mut tx, id).await? {
+            Some(Some(reply)) => {
+                ctx.commit(tx, &g, "DELIVERY_REPLAY").await?;
+                return Ok(reply);
+            }
+            Some(None) => {
+                tx.rollback().await?;
+                return settle::check(ctx, &adapter, id, false, &[]).await;
+            }
+            None => (),
+        }
         if ctx.check(&g).is_err()
             || Plan::load(ctx, &mut tx, &g, id).await? != plan
             || !plan.mode(&g)
@@ -257,10 +270,35 @@ pub(super) async fn run(
                 if targets.iter().any(|t| t.expires_at > expires.timestamp()) {
                     return reject(ctx, tx, &g, id, 422, "DELIVERY_DEADLINE_EXCEEDED").await;
                 }
-                for t in &targets {
-                    limit_target(&mut g, t)?;
+                // Keep the authorization window distinct from the T window.
+                // Persist terminal refusals under the original authorization
+                // even when a member expires or loses its slot mid-prepare.
+                let authorized_until = g.deadline;
+                let mut nested = sqlx::Acquire::begin(&mut tx).await?;
+                let outcome = async {
+                    for t in &targets {
+                        limit_target(&mut g, t)?;
+                    }
+                    prepare(ctx, &mut nested, &g, &plan, targets).await?;
+                    if chrono::Utc::now() >= g.deadline {
+                        return Err(ErrCode::Rejected);
+                    }
+                    Ok(())
                 }
-                prepare(ctx, &mut tx, &g, &plan, targets).await?
+                .await;
+                match outcome {
+                    Ok(()) => nested.commit().await?,
+                    Err(reason @ (ErrCode::Conflict | ErrCode::Rejected)) => {
+                        nested.rollback().await?;
+                        g.deadline = authorized_until;
+                        let (status, code) = match reason {
+                            ErrCode::Conflict => (409, "CONFLICT"),
+                            _ => (422, "NOT_ADMITTED"),
+                        };
+                        return reject(ctx, tx, &g, id, status, code).await;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(e) if e.unavailable() => {
                 ctx.commit(tx, &g, e.code()).await?;
