@@ -1,0 +1,92 @@
+"""Assemble only a test crate. Svc code, its native test gate and all migrations stay pinned."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+METHOD = HERE.parents[1] / "unattended"
+OLD = METHOD / "commitments"
+BASE = "0f3ce273fc6e19f3d78058087e1f79652d1eb0be"
+INPUT = "f849d42d59f2975f1563db28da28da7399fc86115392c20b9620beb018cdfae8"
+PINS = {
+    "graphs.json": "c13a381ef26321b8156fc23209268acd84700cd971f405cd1867c9fef8ab6349",
+    "definitions.json": "f3c630fc845226b77d064cf34af53985110064fbdb84197bc858fa5835678fef",
+    "cohort_input.py": "10efd26f9457dd008100a17fdaaee9c9943ed65a2667b2a33fa6a96641da5dda",
+    "routes.py": "385f7cb91ca7b90695c019269d30ad9dcad3495ce01d0cd032fb55c888f2e0c5",
+    "material.py": "d86d2e4c5d99211f49afb7e495bd7709872a79bfb5fe301a4f8ffe44d9c9666f",
+    "paths.rs": "4bf83742fb3f4010f94fe9e23edfae9fe3bbd06c26445249c0e6dbe503577738",
+    "resume.rs": "692379f6bef50d4a747e44e6a21771553b2d8f2ae1faebddeac01f45eb5d7271",
+    "duplicates.rs": "bc41368306fd00da7c3f6615837cc2131e016f16de278f7dfe4da1bad4b22271",
+}
+BUILD = "37eecbdeec24c22a6a61f50a66215a8b013e1ba1d385396e21f41eac15d0fb5e"
+ISOLATE = "fa6fdd0c7f98853d031852299f5bd7e5d11bf2d02e571949336d7c2102bc312b"
+
+
+def digest(path):
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("missing regular source")
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def crate():
+    # Include the original graph creation and runner methods, omitting the
+    # former suite's drivers. Reuse one Domain/Owner binding for all roots.
+    seed = (OLD / "paths.rs").read_text().split("async fn demonstrate(", 1)[0]
+    seed = seed.replace("g: Value, version: i32) -> Task",
+                        "g: Value, version: i32, scope: Option<(Uuid, Uuid)>) -> Task")
+    start = seed.index("    let owner = fixture::seed_agent")
+    end = seed.index("    let count =")
+    seed = seed[:start] + "    let (domain, owner) = match scope {Some(s) => s, None => {\n" + (
+        seed[start:end] + "    (domain, owner) }};\n" + seed[end:])
+    seed = seed.replace("chain([&owner])", "chain(scope.is_none().then_some(&owner))")
+    seed += """
+async fn seed(pool: &PgPool, graph: Value, version: i32) -> Task {
+    seed_local(pool, graph, version, None).await
+}
+"""
+    seed = seed.replace("async fn seed(", "async fn seed_local(", 1)
+    reads = (OLD / "resume.rs").read_text().split("async fn capture(", 1)[0]
+    # The historical projection fork is run only as a separate private
+    # control on its own PG. It never sees the enrolled cohort.
+    fork = (OLD / "duplicates.rs").read_text().replace(
+        'include_str!("all.json")', 'include_str!("fixture/all.json")').replace(
+        "common::create_pool().await", 'connect_private("fork").await')
+    return seed + reads + fork + "".join((HERE / f).read_text() for f in ("driver.rs", "controls.rs", "upgrade.rs"))
+
+
+def main():
+    if (digest(METHOD / "build_local.py") != BUILD or
+            any(digest(OLD / name) != expected for name, expected in PINS.items())):
+        raise RuntimeError("fixture source mismatch")
+    sys.path[:0] = [str(METHOD), str(OLD)]
+    import build_local as b
+    from cohort_input import compiled, sign
+
+    os.environ.pop("SVC_TEST_CARGO_CACHE", None)
+    b.setup()
+    graphs = compiled()
+    if sign(graphs) != INPUT:
+        raise RuntimeError("changed compiled graph")
+    with tempfile.TemporaryDirectory(dir=b.WORK, prefix="oc-native-") as tmp:
+        source = Path(tmp)
+        b.archive(BASE, source)
+        support = source / "tests/fixture"
+        support.mkdir()
+        shutil.copyfile(source / "tests/25_workflow_assistance/helpers.rs", support / "mod.rs")
+        test = source / "tests/oc_native.rs"
+        test.write_text(crate())
+        (support / "all.json").write_text(json.dumps(graphs, ensure_ascii=False, sort_keys=True))
+        binary = b.build(source, "oc_native", ["oc_native"])["oc_native"]
+        print(json.dumps(dict(svc=BASE, binary_sha256=binary, graph_sha256=INPUT,
+                              fixture_sha256=PINS["definitions.json"], crate_sha256=digest(test),
+                              driver_sha256=digest(HERE / "driver.rs"), controls_sha256=digest(HERE / "controls.rs"),
+                              upgrade_sha256=digest(HERE / "upgrade.rs"),
+                              migrations={p.name: digest(p) for p in sorted((source / "migrations").glob("*.sql"))})))
+
+
+if __name__ == "__main__":
+    main()
