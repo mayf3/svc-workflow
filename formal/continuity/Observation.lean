@@ -120,4 +120,29 @@ theorem orphan_ambiguous :
     cleaned false 0 true true true = false ∧ cleaned true 0 false true true = false := by
   decide
 
+/- The sidecar is mandatory even for a withheld release, where its
+   contents attest the absence of publication. Extra files still fail. -/
+def layout (required actual : Nat) (base pair : Bool) (foreign : Nat) : Bool :=
+  base && pair && decide (required = actual ∧ foreign = 0)
+
+def oldLayout (required actual : Nat) (base pair : Bool) (foreign : Nat) : Bool :=
+  base && !pair && decide (required = actual ∧ foreign = 0)
+
+theorem old_reader_fails (n : Nat) :
+    oldLayout n n true true 0 = false ∧ layout n n true true 0 = true := by
+  simp [oldLayout, layout]
+
+theorem extension (n m : Nat) (b : Bool) (other : Nat) :
+    layout n m b true other = oldLayout n m b false other := by
+  simp [oldLayout, layout]
+
+theorem exact_membership (n m : Nat) (b p : Bool) (other : Nat) :
+    layout n m b p other = true ↔
+      b = true ∧ p = true ∧ n = m ∧ other = 0 := by
+  simp [layout, and_assoc]
+
+theorem outside_forbidden (n m : Nat) (b p : Bool) (other : Nat) :
+    layout n m b p (other+1) = false ∧ layout n m b false other = false := by
+  simp [layout]
+
 end Obligation.Observation

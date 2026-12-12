@@ -174,6 +174,7 @@ def local_vectors():
         )
         yield "agent-pool", "Assurance.hr " + args, d.hr_agent(l, s, a)
     yield from reviewed_vectors()
+    yield from layout_vectors()
     yield from recovery_rights()
     yield from observation_rights()
     yield from account_vectors()
@@ -484,6 +485,25 @@ def dispatch_vectors(batch, inventory):
         (f"Dispatch.due ⟨{trial['queued']},{trial['attempted']},{trial['delivered']},false⟩ true"),
         trial["business_due"] != 0,
     )
+
+
+def layout_vectors():
+    from readback import site_layout
+
+    for count, actual, common, pair, extra in product(range(3), range(3), (False, True),
+                                                      (False, True), (0, 1)):
+        names = {f"site-{i}" for i in range(actual)} | {"lab-provider.sqlite3"}
+        if common:
+            names.add("scheduler")
+        if pair:
+            names.add("publication.json")
+        if extra:
+            names.add("publication.bak")
+        yield (
+            "layout",
+            f"Observation.layout {count} {actual} {flag(common)} {flag(pair)} {extra}",
+            site_layout(names, count),
+        )
 
 
 def boundary_vectors(raw):

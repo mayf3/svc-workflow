@@ -373,6 +373,15 @@ def read_provider(local, batch, inventory):
     )
 
 
+def site_layout(names, count):
+    # Exact set even for a blocked mission. The SQL pair witnesses
+    # publication or its absence. Unrecognised entries are never ignored.
+    return names == {
+        "scheduler", "lab-provider.sqlite3", "publication.json",
+        *(f"site-{i}" for i in range(count)),
+    }
+
+
 def read_sites(local, batch, inventory, diff):
     groups = partitions(batch["opened"], batch["scenario"])
     sites = [] if batch["scenario"] in ABSENT else groups
@@ -381,8 +390,7 @@ def read_sites(local, batch, inventory, diff):
         stat.S_ISDIR(info.st_mode)
         and info.st_uid == os.geteuid()
         and stat.S_IMODE(info.st_mode) == 0o700
-        and {x.name for x in local.iterdir()}
-        == {"scheduler", "lab-provider.sqlite3", *(f"site-{i}" for i in range(len(sites)))},
+        and site_layout({x.name for x in local.iterdir()}, len(sites)),
         "unexpected local recovery sites",
     )
     receipts = [
