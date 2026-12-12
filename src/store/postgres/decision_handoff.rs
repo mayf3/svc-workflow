@@ -315,20 +315,6 @@ pub async fn is_domain_cohort_enabled_pool(pool: &PgPool, domain_id: Uuid) -> Re
     Ok(enabled.unwrap_or(false))
 }
 
-pub async fn is_case_in_enabled_cohort(pool: &PgPool, case_id: Uuid) -> Result<bool, sqlx::Error> {
-    let enabled: Option<bool> = sqlx::query_scalar(
-        "SELECT dc.enabled
-         FROM workflow_assistance_cases c
-         JOIN workflow_instances wi ON wi.workflow_instance_id = c.workflow_instance_id
-         JOIN workflow_decision_cohorts dc ON dc.domain_id = wi.domain_id
-         WHERE c.assistance_case_id = $1",
-    )
-    .bind(case_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(enabled.unwrap_or(false))
-}
-
 pub async fn set_domain_cohort(
     pool: &PgPool,
     domain_id: Uuid,
@@ -336,6 +322,8 @@ pub async fn set_domain_cohort(
     actor: Uuid,
 ) -> Result<serde_json::Value, ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    sqlx::query("SELECT workflow_m5_writer($1)").bind(domain_id)
+        .execute(&mut *tx).await.map_err(storage_err)?;
     require_domain_owner(&mut tx, domain_id, actor).await?;
     sqlx::query(
         "INSERT INTO workflow_decision_cohorts (domain_id, enabled, updated_by_principal_id, updated_at)
@@ -361,6 +349,8 @@ pub async fn set_human_designation(
     actor: Uuid,
 ) -> Result<serde_json::Value, ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    sqlx::query("SELECT workflow_m5_writer($1)").bind(domain_id)
+        .execute(&mut *tx).await.map_err(storage_err)?;
     require_domain_owner(&mut tx, domain_id, actor).await?;
     let epoch: i64 = sqlx::query_scalar(
         "INSERT INTO workflow_decision_human_designations
@@ -436,6 +426,7 @@ pub async fn put_decision_routing(
     };
 
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    escalation::lock_case_domain(&mut tx, case_id).await.map_err(storage_err)?;
     let case_row: Option<(Uuid, Uuid, Uuid, String, i32)> = sqlx::query_as(
         "SELECT wi.domain_id, c.workflow_instance_id, c.node_visit_id, c.status, wi.workflow_state_version
          FROM workflow_assistance_cases c
@@ -658,136 +649,8 @@ pub async fn put_custody(
     }))
 }
 
-/// Verified pre-escalation material passed from the CTR-ADH-007 guard into atomic Q creation.
-#[derive(Debug, Clone)]
-pub(crate) struct ApprovedEscalationDraft {
-    pub decision_revision: i32,
-    pub draft: QuestionDraft,
-    pub draft_digest: String,
-    pub evidence_summary: serde_json::Value,
-    pub designation_epoch: i64,
-}
-
-/// Called inside `owner_action_on_tx` for `OwnerAction::Escalate`.
-/// - Non-cohort domains return `Ok(None)` (100% legacy compatibility).
-/// - Opt-in cohort domains enforce CTR-ADH-007 fail-closed: only verified
-///   `PERSONAL_DECISION` matching `{ decisionRevision, questionDraftDigest }`
-///   and an active human designation passes.
-pub(crate) async fn verify_escalation_guard_on_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    domain_id: Uuid,
-    case_id: Uuid,
-    payload: &AssistancePayload,
-) -> Result<Option<ApprovedEscalationDraft>, AssistanceError> {
-    let cohort_enabled: Option<bool> = sqlx::query_scalar(
-        "SELECT enabled FROM workflow_decision_cohorts WHERE domain_id = $1",
-    )
-    .bind(domain_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| AssistanceError::StorageError(e.to_string()))?;
-    if cohort_enabled != Some(true) {
-        return Ok(None);
-    }
-
-    let dr = payload
-        .supporting_payload
-        .as_ref()
-        .and_then(|v| v.get("decisionRouting"));
-    let Some(dr_obj) = dr.and_then(|v| v.as_object()) else {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(
-            "opt-in cohort requires supportingPayload.decisionRouting {decisionRevision, questionDraftDigest}".to_string(),
-        ));
-    };
-    let expected_rev = dr_obj
-        .get("decisionRevision")
-        .and_then(|v| v.as_i64())
-        .and_then(|v| i32::try_from(v).ok())
-        .ok_or_else(|| {
-            AssistanceError::DecisionRoutingGuardFailed(
-                "decisionRouting.decisionRevision must be an integer".to_string(),
-            )
-        })?;
-    let expected_digest = dr_obj
-        .get("questionDraftDigest")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            AssistanceError::DecisionRoutingGuardFailed(
-                "decisionRouting.questionDraftDigest must be a string".to_string(),
-            )
-        })?;
-
-    #[derive(FromRow)]
-    struct RoutingRow {
-        decision_revision: i32,
-        classification: String,
-        evidence_refs: serde_json::Value,
-        question_draft: Option<serde_json::Value>,
-        question_draft_digest: Option<String>,
-    }
-    let latest: Option<RoutingRow> = sqlx::query_as(
-        "SELECT decision_revision, classification, evidence_refs, question_draft, question_draft_digest
-         FROM workflow_decision_routings
-         WHERE assistance_case_id = $1
-         ORDER BY decision_revision DESC
-         LIMIT 1
-         FOR UPDATE",
-    )
-    .bind(case_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| AssistanceError::StorageError(e.to_string()))?;
-    let Some(row) = latest else {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(
-            "no pre-escalation decision routing exists for this case".to_string(),
-        ));
-    };
-    if row.decision_revision != expected_rev {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(format!(
-            "stale decisionRevision: expected {expected_rev}, current {}",
-            row.decision_revision
-        )));
-    }
-    if row.classification != "PERSONAL_DECISION" {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(format!(
-            "classification {} cannot escalate to HUMAN_REQUIRED",
-            row.classification
-        )));
-    }
-    if row.question_draft_digest.as_deref() != Some(expected_digest) {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(
-            "questionDraftDigest mismatch".to_string(),
-        ));
-    }
-    let draft_val = row.question_draft.ok_or_else(|| {
-        AssistanceError::DecisionRoutingGuardFailed("missing questionDraft".to_string())
-    })?;
-    let draft: QuestionDraft = serde_json::from_value(draft_val).map_err(|e| {
-        AssistanceError::DecisionRoutingGuardFailed(format!("invalid questionDraft: {e}"))
-    })?;
-    let desig: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT designation_epoch, active
-         FROM workflow_decision_human_designations
-         WHERE domain_id = $1 AND human_principal_id = $2",
-    )
-    .bind(domain_id)
-    .bind(draft.recipient_designation_ref)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| AssistanceError::StorageError(e.to_string()))?;
-    let Some((designation_epoch, true)) = desig else {
-        return Err(AssistanceError::DecisionRoutingGuardFailed(
-            "designated human is not active in this domain".to_string(),
-        ));
-    };
-    Ok(Some(ApprovedEscalationDraft {
-        decision_revision: row.decision_revision,
-        draft,
-        draft_digest: expected_digest.to_string(),
-        evidence_summary: row.evidence_refs,
-        designation_epoch,
-    }))
-}
+pub(crate) mod escalation;
+use escalation::ApprovedEscalationDraft;
 
 /// Atomically creates `Q` (`question_id = escalation_event_id`) revision 1 inside the
 /// Owner escalation transaction (`resolution_due_at = escalated_at + 24h`).
@@ -799,6 +662,7 @@ pub(crate) async fn create_question_on_tx(
     node_visit_id: Uuid,
     assistance_case_id: Uuid,
     escalation_event_id: Uuid,
+    command_id: Uuid,
     escalated_at: DateTime<Utc>,
     approved: &ApprovedEscalationDraft,
 ) -> Result<(), AssistanceError> {
@@ -842,6 +706,35 @@ pub(crate) async fn create_question_on_tx(
     .await
     .map_err(|e| AssistanceError::StorageError(e.to_string()))?;
 
+    // The existing Q is the single notification responsibility. Retain only
+    // the source coordinates, versions and decision times in the witness.
+    let saved = sqlx::query(
+        "INSERT INTO workflow_m5_escalation_witnesses
+            (assistance_case_id,command_id,request_hash,question_id,owner_id,
+             workflow_state_version,decision_revision,question_draft_digest,human_principal_id,
+             designation_epoch,source_versions,authority_epoch,issued_at,expires_at,evaluated_at)
+         SELECT $1,command_id,request_hash,$3,principal_id,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+         FROM workflow_command_receipts WHERE command_id=$2 AND receipt_status='PROCESSING'",
+    )
+    .bind(assistance_case_id)
+    .bind(command_id)
+    .bind(escalation_event_id)
+    .bind(approved.version)
+    .bind(approved.decision_revision)
+    .bind(&approved.draft_digest)
+    .bind(approved.draft.recipient_designation_ref)
+    .bind(approved.designation_epoch)
+    .bind(&approved.source_versions)
+    .bind(approved.authority_epoch)
+    .bind(approved.issued_at)
+    .bind(approved.expires_at)
+    .bind(escalated_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| AssistanceError::StorageError(e.to_string()))?;
+    if saved.rows_affected() != 1 {
+        return Err(AssistanceError::InternalConsistency("missing escalation receipt".into()));
+    }
     Ok(())
 }
 

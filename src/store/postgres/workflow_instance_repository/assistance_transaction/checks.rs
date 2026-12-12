@@ -144,6 +144,10 @@ pub(crate) async fn evaluate_owner_identity_state(
     )?;
     if matches!(action, OwnerActionKind::Resolve) {
         governance_child::validate_resolve_identity_state(tx, case).await?;
+    } else if !crate::store::postgres::decision_handoff::escalation::can_escalate(tx, actor, case).await? {
+        // Only hide the unavailable action. Old Case detail and lawful exits
+        // must still render even when historical enrollment is unproven.
+        return Err(AssistanceError::AssistanceStatusConflict);
     }
     Ok(())
 }

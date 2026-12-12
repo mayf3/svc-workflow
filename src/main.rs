@@ -69,6 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    let m5 = http::m5_channel::configured().await?;
     let app = http::router(state, &config);
 
     // WORKFLOW_EXECUTION_CONTROL_V1 (CTR-SWEC-002): the outbox reconciler
@@ -90,9 +91,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "svc-workflow HTTP server listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let protected = app.clone();
+    tokio::spawn(http::m5_channel::expire_audits(pool.clone()));
+    let ordinary = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    if let Some((private, tls)) = m5 {
+        tokio::select! {
+            result = std::future::IntoFuture::into_future(ordinary) => result?,
+            result = http::m5_channel::serve(private, protected, pool.clone(), tls) => result?,
+        }
+    } else {
+        ordinary.await?;
+    }
 
     Ok(())
 }

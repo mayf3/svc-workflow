@@ -9,7 +9,10 @@ use svc_workflow::store::postgres::admission_gate::AdmissionGate;
 pub fn admitting_config() -> AdmissionConfig {
     static BASE: OnceLock<String> = OnceLock::new();
     let base = BASE.get_or_init(|| {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = std::env::var("M503B_STUB_PORT_3")
+            .map(|p| p.parse::<u16>().expect("isolated admission port"))
+            .unwrap_or(0);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
             for stream in listener.incoming() {

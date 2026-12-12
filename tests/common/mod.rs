@@ -43,7 +43,10 @@ impl MockJwksServer {
         use tokio::io::AsyncWriteExt;
 
         let key_pair = generate_rsa_key_pair();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = std::env::var("M503B_STUB_PORT_2")
+            .map(|p| p.parse::<u16>().expect("isolated JWKS port"))
+            .unwrap_or(0);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let url = format!("http://{addr}/.well-known/jwks.json");
         let (shutdown, mut rx) = tokio::sync::oneshot::channel::<()>();

@@ -1,6 +1,7 @@
 //! Assistance request, escalation, and resolution transactions.
 
 use super::*;
+use crate::store::postgres::decision_handoff::escalation;
 use sqlx::Acquire;
 
 pub(crate) async fn request_assistance(
@@ -25,6 +26,7 @@ pub(crate) async fn request_assistance(
         Ok(owned) => owned,
         Err(result) => return result,
     };
+    escalation::lock_instance_domain(&mut tx, instance_id).await.map_err(storage)?;
     let payload = match validate_payload(&command.request) {
         Ok(payload) => payload,
         Err(error) => return deterministic_failure(tx, command_id, error).await,
@@ -210,6 +212,23 @@ async fn owner_action(
     let mut tx = pool.begin().await.map_err(storage)?;
     let acquired =
         acquire_receipt(&mut tx, actor, idempotency_key, command_type, request_hash).await?;
+    if matches!(action, OwnerAction::Escalate(_)) {
+        escalation::lock_case_domain(&mut tx, case_id).await.map_err(storage)?;
+        if matches!(acquired, ReceiptAcquire::Replay(..)) {
+            validate_actor_enabled(&mut tx, actor).await?;
+            let readable: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM workflow_assistance_cases c
+                 JOIN workflow_instances w USING(workflow_instance_id)
+                 JOIN domains d USING(domain_id) WHERE c.assistance_case_id=$1
+                 AND (c.requested_by_principal_id=$2 OR (d.enabled AND EXISTS(
+                    SELECT 1 FROM domain_role_bindings b WHERE b.domain_id=d.domain_id
+                    AND b.principal_id=$2 AND b.role_key='DOMAIN_OWNER' AND b.enabled))))",
+            ).bind(case_id).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
+            if !readable {
+                return Err(AssistanceError::AssistanceCaseNotFoundOrNotVisible);
+            }
+        }
+    }
     let (mut tx, command_id) = match replay_or_ownership(tx, acquired).await {
         Ok(owned) => owned,
         Err(result) => return result,
@@ -351,9 +370,9 @@ pub(crate) async fn owner_action_on_tx_with_event(
     // CTR-ADH-007: For opt-in cohort domains, enforce pre-escalation PERSONAL_DECISION
     // classification + active human designation atomically inside the escalation tx.
     let approved_decision_draft = if let OwnerAction::Escalate(ref esc_payload) = action {
-        crate::store::postgres::decision_handoff::verify_escalation_guard_on_tx(
+        escalation::verify_escalation_guard_on_tx(
             tx,
-            instance.domain_id,
+            actor,
             case_id,
             esc_payload,
         )
@@ -380,12 +399,24 @@ pub(crate) async fn owner_action_on_tx_with_event(
 
     let (affected, escalated_at_opt) = match action {
         OwnerAction::Escalate(_) => {
+            // Evaluate time exactly once in the final conditional Case write.
+            // Original Case, route, designation, and domain writer locks survive
+            // the facts savepoint. Keep legacy timestamps unchanged.
+            let window = approved_decision_draft.as_ref();
             let row: Option<DateTime<Utc>> = sqlx::query_scalar(
-                "UPDATE workflow_assistance_cases
+                "WITH tick AS MATERIALIZED (SELECT clock_timestamp() AS t)
+                 UPDATE workflow_assistance_cases
                  SET status='HUMAN_REQUIRED', escalated_by_principal_id=$2,
                      escalation_payload=$3, escalation_payload_digest=$4,
-                     escalation_command_id=$5, escalated_at=now(), updated_at=now()
+                     escalation_command_id=$5,
+                     escalated_at=CASE WHEN $6::timestamptz IS NULL THEN now() ELSE tick.t END,
+                     updated_at=CASE WHEN $6 IS NULL THEN now() ELSE tick.t END
+                 FROM tick
                  WHERE assistance_case_id=$1 AND status='OWNER_PENDING'
+                   AND (($6 IS NULL AND $7::timestamptz IS NULL AND $9::bigint IS NULL)
+                     OR (workflow_m5_witness_current($6,$7,tick.t)
+                         AND EXISTS (SELECT 1 FROM workflow_m5_epochs e
+                             WHERE e.domain_id=$8 AND e.authority_epoch=$9)))
                  RETURNING escalated_at",
             )
             .bind(case_id)
@@ -393,11 +424,18 @@ pub(crate) async fn owner_action_on_tx_with_event(
             .bind(&payload)
             .bind(&payload_digest)
             .bind(command_id)
+            .bind(window.map(|w| w.issued_at))
+            .bind(window.map(|w| w.expires_at))
+            .bind(instance.domain_id)
+            .bind(window.map(|w| w.authority_epoch))
             .fetch_optional(&mut **tx)
             .await
             .map_err(storage)?;
             match row {
                 Some(ts) => (1u64, Some(ts)),
+                None if window.is_some() => return Err(AssistanceError::DecisionRoutingGuardFailed(
+                    "decision routing guard failed".into(),
+                )),
                 None => (0u64, None),
             }
         }
@@ -447,6 +485,7 @@ pub(crate) async fn owner_action_on_tx_with_event(
             case.node_visit_id,
             case_id,
             event_id,
+            command_id,
             escalated_at,
             draft,
         )

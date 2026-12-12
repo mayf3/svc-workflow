@@ -203,48 +203,8 @@ pub(crate) async fn escalate(
         }
         payload.escalation.supporting_payload = Some(object);
     }
-    // ── WPBC-T7 ↔ CTR-ADH-007 组合围栏（T7ClassificationComposition.lean）──
-    // 受管 opt-in cohort 内由 `owner_action_on_tx` 执行更强的六分类原子围栏
-    // （rounds>=kMax 或 oracle 不可用均绝不放行无证 HUMAN_REQUIRED，而经核验
-    // 的 PERSONAL_DECISION 立即出卡、不受 rounds<kMax 误杀）；非 cohort 域保持
-    // 既有 WPBC-T7 行为不变。
-    let in_decision_cohort =
-        crate::store::postgres::decision_handoff::is_case_in_enabled_cohort(&state.pool, case_id)
-            .await
-            .unwrap_or(false);
-    if !in_decision_cohort {
-    if let Some(cfg) = crate::t7_oracle::T7OracleConfig::from_env() {
-        match crate::t7_oracle::node_context_for_case(&state.pool, case_id).await {
-            Ok(Some((node_key, rounds))) => {
-                match crate::t7_oracle::check_escalate(&cfg, &node_key, rounds).await {
-                    crate::t7_oracle::T7Verdict::Locked { effect, rounds, k_max } => {
-                        tracing::warn!(
-                            case = %case_id, node = %node_key, %effect, rounds, k_max,
-                            "escalate-to-human rejected by Lean T7 oracle (t3_escalation_locked) — zero assistance-case writes, zero wakes"
-                        );
-                        return Err(ApiError::new(
-                            StatusCode::UNPROCESSABLE_ENTITY,
-                            "t3_escalation_locked",
-                            "T7 oracle: pure-internal node below kMax must not escalate to a human — advance with explicit assumptions or submit to internal review",
-                        ));
-                    }
-                    crate::t7_oracle::T7Verdict::Allow { effect } => {
-                        tracing::info!(case = %case_id, node = %node_key, effect = %effect, "T7 oracle allowed escalation (irreversible-external or rounds exhausted)");
-                    }
-                    other => {
-                        tracing::warn!(case = %case_id, detail = ?other, "T7 oracle unavailable — fail-safe pass-through for external gates (audited)");
-                    }
-                }
-            }
-            Ok(None) => {
-                tracing::warn!(case = %case_id, "T7 oracle: case node context unresolvable — fail-safe pass-through (audited)");
-            }
-            Err(e) => {
-                tracing::warn!(case = %case_id, error = %e, "T7 oracle node-context query failed — fail-safe pass-through (audited)");
-            }
-        }
-    }
-    }
+    // The original receipt and the immutable birth rule are checked together
+    // by owner_action_on_tx, including the legacy T7 path.
     let result = escalate_assistance_to_human(
         &state.pool,
         EscalateAssistanceCommand {
@@ -257,7 +217,14 @@ pub(crate) async fn escalate(
         },
     )
     .await
-    .map_err(ApiError::from_assistance)?;
+    .map_err(|error| match error {
+        AssistanceError::T7EscalationLocked => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "t3_escalation_locked",
+            "T7 oracle: pure-internal node below kMax must not escalate to a human — advance with explicit assumptions or submit to internal review",
+        ),
+        other => ApiError::from_assistance(other),
+    })?;
     Ok((StatusCode::OK, Json(result)))
 }
 

@@ -7,6 +7,8 @@ pub mod canary_guard;
 pub mod dto;
 pub mod error;
 mod handlers;
+mod m5;
+pub mod m5_channel;
 mod state;
 
 use std::time::Duration;
@@ -27,11 +29,12 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 36;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 39;
 
 pub fn router(state: AppState, config: &HttpConfig) -> Router {
     let request_id = HeaderName::from_static("x-request-id");
     Router::new()
+        .merge(m5::routes())
         .route("/healthz", get(handlers::health::healthz))
         .route("/readyz", get(handlers::health::readyz))
         .route("/version", get(handlers::health::version))

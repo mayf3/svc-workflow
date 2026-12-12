@@ -200,6 +200,7 @@ fn replay_error(status: i32, body: &serde_json::Value) -> AssistanceError {
                 .unwrap_or("invalid payload")
                 .to_string(),
         ),
+        "t3_escalation_locked" => AssistanceError::T7EscalationLocked,
         "decision_routing_guard_failed" => AssistanceError::DecisionRoutingGuardFailed(
             body.get("detail")
                 .and_then(|v| v.as_str())

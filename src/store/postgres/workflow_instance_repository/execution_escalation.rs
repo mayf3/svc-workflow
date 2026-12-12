@@ -77,6 +77,8 @@ pub(crate) async fn open_owner_pending_visit_tx(
     let payload_digest = digest::compute_json_digest(&request_payload)
         .map_err(AssistanceError::InternalConsistency)?;
 
+    crate::store::postgres::decision_handoff::escalation::lock_instance_domain(tx, workflow_instance_id)
+        .await.map_err(storage)?;
     super::owner_obligation::intents::fence(tx, workflow_instance_id)
         .await
         .map_err(storage)?;

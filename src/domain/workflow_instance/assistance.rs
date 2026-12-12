@@ -125,6 +125,7 @@ pub enum AssistanceError {
     GlobalCoordinatorRequired,
     InvalidPayload(String),
     DecisionRoutingGuardFailed(String),
+    T7EscalationLocked,
     SizeLimitExceeded,
     InvalidPagination(String),
     IdempotencyConflict,
@@ -157,6 +158,7 @@ impl AssistanceError {
             Self::AssistanceCaseNotFoundOrNotVisible => 404,
             Self::InvalidPayload(_)
             | Self::InvalidPagination(_)
+            | Self::T7EscalationLocked
             | Self::DecisionRoutingGuardFailed(_) => 422,
             Self::SizeLimitExceeded => 413,
             Self::CommandStillProcessing => 425,
@@ -188,6 +190,7 @@ impl AssistanceError {
             Self::GovernedOperationRequired => "governed_operation_required",
             Self::GlobalCoordinatorRequired => "global_coordinator_required",
             Self::InvalidPayload(_) => "invalid_assistance_payload",
+            Self::T7EscalationLocked => "t3_escalation_locked",
             Self::DecisionRoutingGuardFailed(_) => "decision_routing_guard_failed",
             Self::SizeLimitExceeded => "size_limit_exceeded",
             Self::InvalidPagination(_) => "invalid_pagination",
