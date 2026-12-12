@@ -58,6 +58,26 @@ async fn retired_managed_cleanup_actor_is_projected_only_with_existing_full_visi
         json!({"reason":"actual authorized retired-obligation cleanup"}),200,"cleanup-actual-policy-actor-cancel").await;
     let after=aa::raw_probe_facts(&p,managed,&[pm]).await;
     assert_eq!(after["instance"]["cancelled"],true);
+
+    // The full auditor must still see the cancellation. A non-terminal
+    // node does not make an already cancelled order actionable.
+    let full = aa::observed_detail(&p, &app, managed, &pm_token, "cleanup-full-after-cancel").await;
+    assert_eq!(full["instance"]["cancelled"], true);
+    assert_eq!(full["instance"].get("archived_at"), Some(&Value::Null));
+    assert!(full["authorized_actions"].as_array().unwrap().iter().all(|a|
+        a["operation"] == "archive"));
+    let disabled = sqlx::query(
+        "UPDATE global_role_bindings SET enabled=FALSE
+         WHERE principal_id=$1 AND role_key='GLOBAL_WORKFLOW_AUDITOR' AND enabled"
+    ).bind(pm).execute(&p).await.unwrap();
+    assert_eq!(disabled.rows_affected(), 1);
+    let (status, limited) = aa::send(&app, "GET", &aa::path(managed), &pm_token, None).await;
+    assert_eq!(status, 200, "{limited}");
+    assert_eq!(limited["visibility"], "historical_participant");
+    assert_eq!(keys(&limited["detail"]), vec!["instance".to_owned()]);
+    assert_eq!(keys(&limited["detail"]["instance"]), keys(&restricted["detail"]["instance"]));
+    assert_eq!(limited["detail"]["instance"]["workflow_state_version"],
+               after["instance"]["workflow_state_version"]);
     assert_eq!(after["instance"]["workflow_state_version"].as_i64().unwrap(),before["instance"]["workflow_state_version"].as_i64().unwrap()+1);
     assert_eq!(after["events"].as_array().unwrap().len(),before["events"].as_array().unwrap().len()+1);
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM workflow_command_receipts r JOIN workflow_events e USING(command_id) WHERE r.principal_id=$1 AND r.command_type='CANCEL_WORKFLOW_INSTANCE' AND r.receipt_status='COMPLETED' AND r.response_status=200 AND e.workflow_instance_id=$2")

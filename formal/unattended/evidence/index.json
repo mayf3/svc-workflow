@@ -1,0 +1,28 @@
+{
+  "business_acceptance": "UNKNOWN",
+  "end": "2026-12-12T10:42:38+00:00",
+  "external_delivery": "NOT_RUN",
+  "isolated": "PASS",
+  "launch": "2026-12-12T10:42:09+00:00",
+  "policy": "finite-catalogue; synthetic actors; no external authorization inferred",
+  "production": "NOT_RUN",
+  "sha256": {
+    "baseline.json": "9526cac7446fe25fe48a18b7eb939c7a2f0798e261cf2528e07e24edb3e351f5",
+    "comparison.json": "e335e6e4cbf22ed6af0375f411d42393cd9add869e9ed3defb884c593bb71c07",
+    "compatibility.json": "1c592a3b24c455d3c37ce409c62470838bf966662804d86cfe89ff88030989b8",
+    "controls.json": "8d4627c2d63082abacdf3f8c0e155f069903c3977dc338862b04b47dce23a7b2",
+    "history.json": "716932a491b310c3f5c810e33ce59e47ac3bdde2b4869b11cee4523e0b5d1162",
+    "independent.json": "15b28a54c0d2b96d01b18c9b999af3d6b311ba9ade8fb6b35532799f2226184b",
+    "mission.json": "78b6b7c9cafaec44da5dd005740d793309b625c71daff9b04a4804f98e79d314",
+    "native.json": "ed371b0544fa5c1c16fc4dda08cd99fe3dd904e01cb22422c26403378057d81c",
+    "oracle.json": "51ad2cdb8e6215d149bd4d40063544f02ae3bbbc815fd96f17fea12de18388e3",
+    "original_proof.json": "d73b082de64cef0f4dd225ec86b7196a76c64fc08537b6e8bc701b25a2e0c257",
+    "proof.json": "790f41efa8769886a2e551d3a8d3901b79e3e62f1f651265442266f1fae8d439",
+    "provenance_controls.json": "363dfdc0f4e11a3748c43be5cbcf8b7d56fe2596b7c57594c32d8e08fffe09a9",
+    "source.json": "7c00ff1234d677398ed5c724b539f1a890a2a54e8b9672e3644b7178388e7ba9"
+  },
+  "source_commit": "d7a052b116635cfa75d818cc0addd5ad25141000",
+  "start": "2026-12-12T10:30:57+00:00",
+  "stop": "2026-12-12T10:42:38+00:00",
+  "supervision": "one launcher; bounded restarts; no manual advance API"
+}

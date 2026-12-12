@@ -19,6 +19,11 @@
 //! 8. Designation revocation immediately invalidates human reads (403/404).
 
 mod common;
+#[allow(dead_code)]
+#[path = "25_workflow_assistance/helpers.rs"]
+mod fixture;
+#[path = "decision_handoff/custody.rs"]
+mod custody;
 #[path = "m5_assistance/source.rs"]
 mod source;
 
@@ -120,7 +125,7 @@ fn sign_confirmation_proof(
 
 fn build_app(pool: sqlx::PgPool, jwks_url: String) -> axum::Router {
     let config = HttpConfig {
-        admission: svc_workflow::auth::admission::AdmissionConfig::disabled(),
+        admission: common::admitting_config(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         request_body_max_bytes: 1_048_576,
         request_timeout_seconds: 30,
@@ -245,6 +250,47 @@ async fn seed_instance_with_owner_and_visit(
     (domain_id, owner_id, assignee_id, instance_id, visit_id)
 }
 
+/// Observe both projections before asserting, including the exact URL after a page disappears.
+struct Inbox<'a> {
+    app: &'a axum::Router,
+    human: &'a str,
+    domain: Uuid,
+    case: Uuid,
+    question: Uuid,
+}
+
+impl Inbox<'_> {
+    async fn read(&self, phase: &str) -> (Option<i64>, Option<i64>) {
+        let base = "/internal/v1/assistance-cases";
+        let page_url = format!("{base}/decision-questions?domainId={}&limit=1", self.domain);
+        let url = format!("{base}/{}/decision-questions/{}", self.case, self.question);
+        let (status, page) = send_json(self.app, Method::GET, &page_url, self.human, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = page["items"].as_array().unwrap();
+        let listed = items.first().map(|item| {
+            assert_eq!(item["questionId"], self.question.to_string());
+            assert_eq!(page["nextAfterQuestionId"], item["questionId"]);
+            item["sourceRevision"].as_i64().unwrap()
+        });
+        let (status, detail) = send_json(self.app, Method::GET, &url, self.human, None, None).await;
+        let exact = match status {
+            StatusCode::OK => Some(detail["sourceRevision"].as_i64().unwrap()),
+            StatusCode::NOT_FOUND => {
+                assert!(detail.get("prompt").is_none());
+                None
+            }
+            _ => panic!("unexpected exact read: {status}"),
+        };
+        if listed.is_some() && exact.is_some() {
+            for field in ["questionId", "prompt", "options", "evidenceSummary", "humanGateEscalation"] {
+                assert_eq!(items[0][field], detail[field]);
+            }
+        }
+        eprintln!("OBSERVE {}", json!({"phase":phase, "list":listed, "exact":exact}));
+        (listed, exact)
+    }
+}
+
 #[tokio::test]
 async fn end_to_end_assistance_decision_handoff_v1_contract() {
     let pool = common::create_pool().await;
@@ -330,7 +376,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         Method::PUT,
         &format!("/internal/v1/assistance-cases/{case_id}/decision-routing"),
         &owner_tok,
-        None,
+        Some("routing-technical"),
         Some(json!({
             "expectedWorkflowStateVersion": 2,
             "expectedDecisionRevision": 0,
@@ -401,7 +447,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         Method::PUT,
         &format!("/internal/v1/assistance-cases/{case_id}/decision-routing"),
         &owner_tok,
-        None,
+        Some("routing-human"),
         Some(json!({
             "expectedWorkflowStateVersion": 2,
             "expectedDecisionRevision": 1,
@@ -507,6 +553,9 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     .into();
     assert_eq!(due_at, esc_at + Duration::hours(24));
 
+    let inbox = Inbox { app: &app, human: &human_tok, domain: domain_id, case: case_id, question: question_id };
+    let open = inbox.read("open").await;
+
     // 6. ACC-ADH-003/004: Submit answer (tampered proof rejected, valid proof VERIFIED, replay idempotent, conflict 409).
     let req_id_1 = Uuid::new_v4();
     let answer_text = "同意发布 🚀 质检报告";
@@ -604,6 +653,8 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     let receipt_id =
         Uuid::parse_str(ans_ok["verifiedHumanAnswer"]["verificationReceiptId"].as_str().unwrap())
             .unwrap();
+
+    let answered = inbox.read("verified_pending_resolution").await;
 
     // 6c. Idempotent replay with same requestId returns exact same receiptId.
     let (st, replay_ok) = send_json(
@@ -763,6 +814,9 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         receipt_id.to_string()
     );
 
+    let resolved = inbox.read("resolved").await;
+    assert_eq!([open, answered, resolved], [(Some(1), Some(1)), (None, None), (None, None)]);
+
     // 8. Revoking human designation immediately invalidates reads (403/404).
     let (st, _) = send_json(
         &app,
@@ -877,7 +931,7 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
         Method::PUT,
         &format!("/internal/v1/assistance-cases/{case_id}/decision-routing"),
         &owner_tok,
-        None,
+        Some("routing-renewal"),
         Some(json!({
             "expectedWorkflowStateVersion": 2,
             "expectedDecisionRevision": 0,
@@ -958,29 +1012,51 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
     .await;
     assert_eq!(st, StatusCode::OK, "v1 answer failed: {a1}");
 
+    let inbox = Inbox { app: &app, human: &human_tok, domain: domain_id, case: case_id, question: question_id };
+    let first = inbox.read("answered_v1").await;
+
     // Owner supersedes Q from rev 1 -> rev 2 (adds opt_c). Original 24h resolutionDueAt MUST NOT reset!
+    let second = json!({
+        "prompt": "版本 2：新增方案 C，请重选",
+        "options": [
+            { "optionId": "opt_a", "label": "方案 A", "consequence": "采用方案 A" },
+            { "optionId": "opt_c", "label": "方案 C", "consequence": "采用方案 C" }
+        ],
+        "recipientDesignationRef": human_id
+    });
+    let second_draft: QuestionDraft = serde_json::from_value(second.clone()).unwrap();
+    let digest = compute_question_draft_digest(&second_draft).unwrap();
+    source::attest_revision(&pool, case_id, "v2", &digest).await;
+    let mut revision = second;
+    revision["expectedWorkflowStateVersion"] = json!(3);
+    revision["expectedSourceRevision"] = json!(1);
+    revision["evidenceSummary"] = json!([{"sourceType":"spec","id":"v2"}]);
     let (st, q2) = send_json(
         &app,
         Method::PUT,
         &format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}"),
         &owner_tok,
-        None,
-        Some(json!({
-            "expectedWorkflowStateVersion": 3,
-            "expectedSourceRevision": 1,
-            "prompt": "版本 2：新增方案 C，请重选",
-            "options": [
-                { "optionId": "opt_a", "label": "方案 A", "consequence": "采用方案 A" },
-                { "optionId": "opt_c", "label": "方案 C", "consequence": "采用方案 C" }
-            ],
-            "evidenceSummary": { "updated": true },
-            "recipientDesignationRef": human_id
-        })),
-    )
-    .await;
+        Some("new-decision-basis"),
+        Some(revision.clone()),
+    ).await;
     assert_eq!(st, StatusCode::OK, "supersede failed: {q2}");
     assert_eq!(q2["sourceRevision"], 2);
     assert_eq!(q2["humanGateEscalation"]["resolutionDueAt"].as_str().unwrap(), due_v1);
+
+    let renewed = inbox.read("renewed_v2").await;
+    let revision_url = format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}");
+    let (retry_status, retry_body) = send_json(&app, Method::PUT, &revision_url, &owner_tok,
+        Some("new-decision-basis"), Some(revision.clone())).await;
+    let mut canonical = revision.clone();
+    canonical["classification"] = json!("PERSONAL_DECISION");
+    canonical["evidenceRefs"] = canonical.as_object_mut().unwrap().remove("evidenceSummary").unwrap();
+    let (canonical_status, canonical_body) = send_json(&app, Method::PUT, &revision_url, &owner_tok,
+        Some("new-decision-basis"), Some(canonical.clone())).await;
+    canonical["classification"] = json!("TECHNICAL");
+    let (other_class, _) = send_json(&app, Method::PUT, &revision_url, &owner_tok,
+        Some("new-decision-basis"), Some(canonical)).await;
+    eprintln!("OBSERVE {}",json!({"phase":"renewal_key","retry":retry_status.as_u16(),
+        "same":retry_body == q2,"wire":canonical_status.as_u16(),"other_class":other_class.as_u16()}));
 
     // Rev 1 answer readback is still preserved!
     let (st, rb_v1) = send_json(
@@ -1062,4 +1138,57 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
     .await;
     assert_eq!(st, StatusCode::OK, "v2 answer failed: {a2}");
     assert_eq!(a2["sourceRevision"], 2);
+    let last = inbox.read("answered_v2").await;
+    // An adviser may keep rewording the same request. It cannot reopen an
+    // answered decision without a new basis and a fresh revision.
+    let (repeat, _) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}"),
+        &owner_tok,
+        Some("repeat-without-new-basis"),
+        Some(json!({
+            "expectedWorkflowStateVersion": 3,
+            "expectedSourceRevision": 2,
+            "prompt": "请再次确认同一选择",
+            "options": q2["options"],
+            "evidenceSummary":q2["evidenceSummary"],
+            "recipientDesignationRef":human_id
+        })),
+    ).await;
+    let repeated = inbox.read("reword_only").await;
+    revision["expectedSourceRevision"] = json!(2);
+    let url = format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}");
+    let (reuse, _) = send_json(&app, Method::PUT, &url, &owner_tok, Some("recycle-basis"), Some(revision.clone())).await;
+    revision["evidenceSummary"] = json!({"updated":true});
+    let (unsupported, _) = send_json(&app, Method::PUT, &url, &owner_tok, Some("cosmetic-change"), Some(revision.clone())).await;
+    revision["evidenceSummary"] = json!([{"sourceType":"spec","id":"not-issued"}]);
+    let (missing, _) = send_json(&app, Method::PUT, &url, &owner_tok, Some("no-record"), Some(revision)).await;
+    eprintln!("OBSERVE {}",json!({"phase":"fresh_basis","reuse":reuse.as_u16(),
+        "unsupported":unsupported.as_u16(),"missing":missing.as_u16()}));
+    let (version, due, answers): (i32, DateTime<Utc>, i64) = sqlx::query_as(
+        "SELECT current_revision, resolution_due_at,
+         (SELECT count(*) FROM workflow_decision_answers a WHERE a.question_id=q.question_id)
+         FROM workflow_decision_questions q WHERE question_id=$1")
+        .bind(question_id).fetch_one(&pool).await.unwrap();
+    let same_deadline = due == DateTime::parse_from_rfc3339(&due_v1).unwrap();
+    eprintln!("OBSERVE {}",json!({"phase":"unchanged_basis","status":repeat.as_u16(),
+        "revision":version,"answers":answers,"same_deadline":same_deadline}));
+    assert_eq!([first, renewed, last], [(None, None), (Some(2), Some(2)), (None, None)]);
+    assert_eq!(repeat, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!([reuse,unsupported,missing],[StatusCode::UNPROCESSABLE_ENTITY;3]);
+    assert_eq!(repeated, (None,None));
+    assert_eq!((version,answers,same_deadline),(2,2,true));
+    assert_eq!((retry_status, canonical_status), (StatusCode::OK,StatusCode::OK));
+    assert_eq!(retry_body, q2);
+    assert_eq!(canonical_body, q2);
+    assert_eq!(other_class, StatusCode::UNPROCESSABLE_ENTITY);
+    let (hidden, _) = send_json(&app, Method::PUT, &revision_url, &owner_tok,
+        Some("new-decision-basis"), Some({
+            let mut data = json!({"expectedWorkflowStateVersion":3,"expectedSourceRevision":1,
+                "prompt":q2["prompt"],"options":q2["options"],"recipientDesignationRef":human_id});
+            data["evidenceSummary"] = q2["evidenceSummary"].clone();
+            data
+        })).await;
+    assert_eq!(hidden, StatusCode::CONFLICT);
 }

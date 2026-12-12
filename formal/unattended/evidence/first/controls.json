@@ -1,0 +1,127 @@
+{
+  "activation": "index",
+  "catalogues": {
+    "adapter": 16,
+    "optimizer": 6,
+    "workbench": 6,
+    "workflow": 6
+  },
+  "incorrect_batches_min_cost": 4,
+  "plans": {
+    "firstOnly": [
+      false,
+      4
+    ],
+    "index": [
+      true,
+      80
+    ],
+    "scan": [
+      true,
+      480
+    ]
+  },
+  "policies": {
+    "abstain": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 31,
+      "fixed": 4,
+      "saved_checks": 0,
+      "ticks": 31
+    },
+    "advice_only": {
+      "checks": 31,
+      "distinct": 1,
+      "fixed": 0,
+      "ticks": 31
+    },
+    "oracle": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 4,
+      "fixed": 4,
+      "saved_checks": 0,
+      "ticks": 4
+    },
+    "out_of_range": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 31,
+      "fixed": 4,
+      "saved_checks": 0,
+      "ticks": 31
+    },
+    "repeat_future_memo": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 32,
+      "fixed": 4,
+      "saved_checks": 14,
+      "ticks": 31
+    },
+    "repeat_future_raw": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 46,
+      "fixed": 4,
+      "saved_checks": 0,
+      "ticks": 31
+    },
+    "repeat_zero": {
+      "bundle": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+      "checks": 31,
+      "fixed": 4,
+      "saved_checks": 0,
+      "ticks": 31
+    },
+    "reset_at_three": {
+      "checks": 31,
+      "distinct": 3,
+      "fixed": 0,
+      "ticks": 31
+    }
+  },
+  "sample_batches": 4,
+  "service_shares": {
+    "head_until_resolved": {
+      "budget": 136,
+      "fixed": [],
+      "other_roots_resolved": 0,
+      "solved": false,
+      "steps": 136,
+      "visits": [
+        136,
+        0,
+        0,
+        0
+      ]
+    },
+    "reserved": {
+      "budget": 136,
+      "fixed": [
+        "adapter",
+        "workbench",
+        "workflow",
+        "optimizer"
+      ],
+      "other_roots_resolved": 0,
+      "solved": true,
+      "steps": 124,
+      "visits": [
+        31,
+        31,
+        31,
+        31
+      ]
+    },
+    "reset_at_each_restart": {
+      "budget": 136,
+      "fixed": [],
+      "other_roots_resolved": 0,
+      "solved": false,
+      "steps": 136,
+      "visits": [
+        136,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

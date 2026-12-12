@@ -613,6 +613,28 @@ async fn actual_auth_visibility_and_enabled_guards_precede_normalization() {
         .unwrap();
     assert_eq!(f.get().await, before);
 }
+// Count only actual lock waiters downstream of this fixture's Version
+// transaction. A writer may wait behind another writer's admission lock
+// before its own SELECT ... FOR UPDATE. SQL text alone loses that waiter.
+async fn blocked_writers(pool: &PgPool, holder: i32) -> i64 {
+    sqlx::query_scalar(
+        "WITH RECURSIVE blocked(pid) AS (
+             SELECT $1::int
+             UNION
+             SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+                 ON b.pid = ANY(pg_blocking_pids(a.pid))
+             WHERE a.datname = current_database()
+               AND a.backend_type = 'client backend'
+               AND a.wait_event_type = 'Lock'
+         )
+         SELECT count(*) FROM blocked WHERE pid <> $1",
+    )
+    .bind(holder)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn concurrent_canonical_replacements_use_actual_locked_preimage() {
     let f = Fixture::new().await;
@@ -621,6 +643,10 @@ async fn concurrent_canonical_replacements_use_actual_locked_preimage() {
     let mut body = authored(&first);
     body["definitionVersionId"] = json!(f.version);
     let mut tx = f.pool.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("SELECT definition_version_id FROM workflow_definition_versions WHERE definition_version_id=$1 FOR UPDATE").bind(f.version).fetch_one(&mut *tx).await.unwrap();
     let run = |body: Value| {
         let app = f.app.clone();
@@ -656,7 +682,7 @@ async fn concurrent_canonical_replacements_use_actual_locked_preimage() {
     let b = run(body);
     let mut seen = 0;
     for _ in 0..250 {
-        seen=sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT version_status%FOR UPDATE%'").fetch_one(&f.pool).await.unwrap();
+        seen = blocked_writers(&f.pool, holder).await;
         if seen >= 2 {
             break;
         }
@@ -693,6 +719,10 @@ async fn concurrent_replace_and_publish_never_publish_unresolved_references() {
     let mut body = authored(&first);
     body["definitionVersionId"] = json!(f.version);
     let mut tx = f.pool.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("SELECT definition_version_id FROM workflow_definition_versions WHERE definition_version_id=$1 FOR UPDATE").bind(f.version).fetch_one(&mut *tx).await.unwrap();
     let token = common::v1_token(
         f.owner,
@@ -735,7 +765,7 @@ async fn concurrent_replace_and_publish_never_publish_unresolved_references() {
     );
     let mut seen = 0;
     for _ in 0..250 {
-        seen=sqlx::query_scalar::<_,i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%workflow_definition_versions%FOR UPDATE%'").fetch_one(&f.pool).await.unwrap();
+        seen = blocked_writers(&f.pool, holder).await;
         if seen >= 2 {
             break;
         }

@@ -65,7 +65,7 @@ pub struct QuestionDraft {
     pub recipient_designation_ref: Uuid,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PutDecisionRoutingRequest {
     pub expected_workflow_state_version: i32,
@@ -76,7 +76,7 @@ pub struct PutDecisionRoutingRequest {
     pub question_draft: Option<QuestionDraft>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionRoutingView {
     pub domain_id: Uuid,
@@ -102,13 +102,20 @@ pub struct PutCustodyRequest {
     pub receipt_ref: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+fn personal_classification() -> DecisionClassification {
+    DecisionClassification::PersonalDecision
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SupersedeQuestionRequest {
+    #[serde(default = "personal_classification")]
+    pub classification: DecisionClassification,
     pub expected_workflow_state_version: i32,
     pub expected_source_revision: i32,
     pub prompt: String,
     pub options: Vec<DecisionOption>,
+    #[serde(rename = "evidenceRefs", alias = "evidenceSummary")]
     pub evidence_summary: serde_json::Value,
     pub recipient_designation_ref: Uuid,
 }
@@ -287,8 +294,10 @@ async fn require_domain_owner(
     actor: Uuid,
 ) -> Result<(), ApiError> {
     let enabled: Option<bool> = sqlx::query_scalar(
-        "SELECT enabled FROM domain_role_bindings
-         WHERE domain_id = $1 AND principal_id = $2 AND role_key = 'DOMAIN_OWNER'",
+        "SELECT b.enabled AND p.enabled AND d.enabled FROM domain_role_bindings b
+         JOIN principals p ON p.principal_id = b.principal_id
+         JOIN domains d ON d.domain_id = b.domain_id
+         WHERE b.domain_id = $1 AND b.principal_id = $2 AND b.role_key = 'DOMAIN_OWNER'",
     )
     .bind(domain_id)
     .bind(actor)
@@ -383,6 +392,30 @@ pub async fn put_decision_routing(
     case_id: Uuid,
     req: PutDecisionRoutingRequest,
 ) -> Result<DecisionRoutingView, ApiError> {
+    let publication = publication_keys::Publication::bind(None, &req)?;
+    publish_route(pool, actor, case_id, publication, req).await
+}
+
+mod publication_keys;
+
+pub(crate) async fn put_decision_routing_with_key(
+    pool: &PgPool,
+    actor: Uuid,
+    case_id: Uuid,
+    key: &str,
+    req: PutDecisionRoutingRequest,
+) -> Result<DecisionRoutingView, ApiError> {
+    let publication = publication_keys::Publication::bind(Some(key), &req)?;
+    publish_route(pool, actor, case_id, publication, req).await
+}
+
+async fn publish_route(
+    pool: &PgPool,
+    actor: Uuid,
+    case_id: Uuid,
+    publication: publication_keys::Publication,
+    req: PutDecisionRoutingRequest,
+) -> Result<DecisionRoutingView, ApiError> {
     if req.expected_decision_revision < 0 {
         return Err(ApiError::bad_request(
             "invalid_decision_revision",
@@ -429,7 +462,8 @@ pub async fn put_decision_routing(
         "SELECT wi.domain_id, c.workflow_instance_id, c.node_visit_id, c.status, wi.workflow_state_version
          FROM workflow_assistance_cases c
          JOIN workflow_instances wi ON wi.workflow_instance_id = c.workflow_instance_id
-         WHERE c.assistance_case_id = $1
+         WHERE c.assistance_case_id = $1 AND wi.current_node_visit_id = c.node_visit_id
+           AND NOT wi.cancelled AND wi.archived_at IS NULL
          FOR UPDATE OF c, wi",
     )
     .bind(case_id)
@@ -449,6 +483,17 @@ pub async fn put_decision_routing(
             axum::http::StatusCode::CONFLICT,
             "workflow_state_version_conflict",
             "workflow state version mismatch",
+        ));
+    }
+    if escalation::birth(&mut tx, case_id)
+        .await
+        .map_err(ApiError::from_assistance)?
+        != Some(true)
+    {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "managed_routing_not_applicable",
+            "the original case has no managed classification duty",
         ));
     }
     if status != "OWNER_PENDING" {
@@ -483,6 +528,9 @@ pub async fn put_decision_routing(
     .fetch_one(&mut *tx)
     .await
     .map_err(storage_err)?;
+    if let Some(row) = publication.routing(&mut tx, case_id, actor, current_rev).await? {
+        return Ok(row);
+    }
     if current_rev != req.expected_decision_revision {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
@@ -495,8 +543,8 @@ pub async fn put_decision_routing(
         "INSERT INTO workflow_decision_routings
             (assistance_case_id, decision_revision, domain_id, workflow_instance_id, node_visit_id,
              classification, evidence_refs, disposition, question_draft, question_draft_digest,
-             created_by_principal_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             created_by_principal_id, publication_key_hash, publication_request_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING created_at",
     )
     .bind(case_id)
@@ -510,6 +558,8 @@ pub async fn put_decision_routing(
     .bind(&draft_json)
     .bind(&draft_digest)
     .bind(actor)
+    .bind(publication.key)
+    .bind(publication.request)
     .fetch_one(&mut *tx)
     .await
     .map_err(storage_err)?;
@@ -539,24 +589,16 @@ pub async fn get_decision_routing(
     case_id: Uuid,
 ) -> Result<DecisionRoutingView, ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
-    #[derive(FromRow)]
-    struct Row {
-        domain_id: Uuid,
-        workflow_instance_id: Uuid,
-        node_visit_id: Uuid,
-        assistance_case_id: Uuid,
-        decision_revision: i32,
-        classification: String,
-        evidence_refs: serde_json::Value,
-        disposition: serde_json::Value,
-        question_draft: Option<serde_json::Value>,
-        question_draft_digest: Option<String>,
-        custody_state: String,
-        custody_responsible_principal_id: Option<Uuid>,
-        custody_receipt_ref: Option<String>,
-        created_at: DateTime<Utc>,
-    }
-    let row: Option<Row> = sqlx::query_as(
+    let row = current_route(&mut tx, case_id).await?;
+    require_domain_owner(&mut tx, row.domain_id, actor).await?;
+    Ok(row)
+}
+
+async fn current_route(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+) -> Result<DecisionRoutingView, ApiError> {
+    let row: Option<DecisionRoutingView> = sqlx::query_as(
         "SELECT domain_id, workflow_instance_id, node_visit_id, assistance_case_id,
                 decision_revision, classification, evidence_refs, disposition,
                 question_draft, question_draft_digest, custody_state,
@@ -567,7 +609,7 @@ pub async fn get_decision_routing(
          LIMIT 1",
     )
     .bind(case_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(storage_err)?;
     let Some(r) = row else {
@@ -577,76 +619,11 @@ pub async fn get_decision_routing(
             "no decision routing recorded for this case",
         ));
     };
-    require_domain_owner(&mut tx, r.domain_id, actor).await?;
-    Ok(DecisionRoutingView {
-        domain_id: r.domain_id,
-        workflow_instance_id: r.workflow_instance_id,
-        node_visit_id: r.node_visit_id,
-        assistance_case_id: r.assistance_case_id,
-        decision_revision: r.decision_revision,
-        classification: r.classification,
-        evidence_refs: r.evidence_refs,
-        disposition: r.disposition,
-        question_draft: r.question_draft,
-        question_draft_digest: r.question_draft_digest,
-        custody_state: r.custody_state,
-        custody_responsible_principal_id: r.custody_responsible_principal_id,
-        custody_receipt_ref: r.custody_receipt_ref,
-        created_at: r.created_at,
-    })
+    Ok(r)
 }
 
-pub async fn put_custody(
-    pool: &PgPool,
-    actor: Uuid,
-    case_id: Uuid,
-    decision_revision: i32,
-    request_id: Uuid,
-    req: PutCustodyRequest,
-) -> Result<serde_json::Value, ApiError> {
-    if req.custody_state != "ACCEPTED" && req.custody_state != "WAITING" {
-        return Err(ApiError::unprocessable(
-            "invalid_custody_state",
-            "custodyState must be ACCEPTED or WAITING",
-        ));
-    }
-    let mut tx = pool.begin().await.map_err(storage_err)?;
-    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
-    let receipt = req
-        .receipt_ref
-        .unwrap_or_else(|| format!("custody:{request_id}"));
-    let updated = sqlx::query(
-        "UPDATE workflow_decision_routings
-         SET custody_state = $3,
-             custody_responsible_principal_id = $4,
-             custody_receipt_ref = $5
-         WHERE assistance_case_id = $1 AND decision_revision = $2",
-    )
-    .bind(case_id)
-    .bind(decision_revision)
-    .bind(&req.custody_state)
-    .bind(actor)
-    .bind(&receipt)
-    .execute(&mut *tx)
-    .await
-    .map_err(storage_err)?
-    .rows_affected();
-    if updated != 1 {
-        return Err(ApiError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "decision_routing_not_found",
-            "decision routing revision not found",
-        ));
-    }
-    tx.commit().await.map_err(storage_err)?;
-    Ok(serde_json::json!({
-        "assistanceCaseId": case_id,
-        "decisionRevision": decision_revision,
-        "custodyState": req.custody_state,
-        "responsiblePrincipalId": actor,
-        "receiptRef": receipt
-    }))
-}
+mod custody;
+pub use custody::put_custody;
 
 pub(crate) mod escalation;
 use escalation::ApprovedEscalationDraft;
@@ -737,188 +714,8 @@ pub(crate) async fn create_question_on_tx(
     Ok(())
 }
 
-/// CTR-ADH-002: Domain-scoped paginated discovery for the authenticated designated HUMAN.
-pub async fn list_decision_questions(
-    pool: &PgPool,
-    human_principal_id: Uuid,
-    domain_id: Uuid,
-    limit: i64,
-    after_question_id: Option<Uuid>,
-) -> Result<DecisionQuestionPage, ApiError> {
-    if !(1..=100).contains(&limit) {
-        return Err(ApiError::bad_request(
-            "invalid_limit",
-            "limit must be between 1 and 100",
-        ));
-    }
-    let desig: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT designation_epoch, active
-         FROM workflow_decision_human_designations
-         WHERE domain_id = $1 AND human_principal_id = $2",
-    )
-    .bind(domain_id)
-    .bind(human_principal_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(storage_err)?;
-    let Some((current_epoch, true)) = desig else {
-        return Err(ApiError::new(
-            axum::http::StatusCode::FORBIDDEN,
-            "not_designated_human",
-            "caller is not an active designated human for this domain",
-        ));
-    };
-
-    #[derive(FromRow)]
-    struct QRow {
-        question_id: Uuid,
-        domain_id: Uuid,
-        workflow_instance_id: Uuid,
-        node_visit_id: Uuid,
-        assistance_case_id: Uuid,
-        escalation_event_id: Uuid,
-        escalation_at: DateTime<Utc>,
-        resolution_due_at: DateTime<Utc>,
-        source_revision: i32,
-        prompt: String,
-        options: serde_json::Value,
-        evidence_summary: serde_json::Value,
-    }
-    let rows: Vec<QRow> = sqlx::query_as(
-        "SELECT q.question_id, q.domain_id, q.workflow_instance_id, q.node_visit_id,
-                q.assistance_case_id, q.escalation_event_id, q.escalation_at, q.resolution_due_at,
-                r.source_revision, r.prompt, r.options, r.evidence_summary
-         FROM workflow_decision_questions q
-         JOIN workflow_decision_question_revisions r
-           ON r.question_id = q.question_id AND r.source_revision = q.current_revision
-         JOIN workflow_assistance_cases c ON c.assistance_case_id = q.assistance_case_id
-         JOIN workflow_instances wi ON wi.workflow_instance_id = q.workflow_instance_id
-         WHERE q.domain_id = $1
-           AND q.designated_human_principal_id = $2
-           AND q.designation_epoch = $3
-           AND c.status = 'HUMAN_REQUIRED'
-           AND wi.cancelled = FALSE
-           AND wi.archived_at IS NULL
-           AND wi.current_node_visit_id = q.node_visit_id
-           AND r.active = TRUE
-           AND NOT EXISTS (
-               SELECT 1 FROM workflow_decision_answers a
-               WHERE a.question_id = q.question_id AND a.source_revision = r.source_revision
-           )
-           AND ($4::uuid IS NULL OR q.question_id > $4)
-         ORDER BY q.question_id ASC
-         LIMIT $5",
-    )
-    .bind(domain_id)
-    .bind(human_principal_id)
-    .bind(current_epoch)
-    .bind(after_question_id)
-    .bind(limit)
-    .fetch_all(pool)
-    .await
-    .map_err(storage_err)?;
-
-    let verified_at = Utc::now();
-    let mut items = Vec::with_capacity(rows.len());
-    for row in rows {
-        let options: Vec<DecisionOption> =
-            serde_json::from_value(row.options).unwrap_or_default();
-        items.push(DecisionQuestionView {
-            question_id: row.question_id,
-            source_revision: row.source_revision,
-            human_gate_escalation: HumanGateEscalationSummary {
-                domain_id: row.domain_id,
-                workflow_instance_id: row.workflow_instance_id,
-                node_visit_id: row.node_visit_id,
-                assistance_case_id: row.assistance_case_id,
-                escalation_event_id: row.escalation_event_id,
-                escalated_at: row.escalation_at,
-                resolution_due_at: row.resolution_due_at,
-            },
-            classification: "PERSONAL_DECISION",
-            prompt: row.prompt,
-            options,
-            evidence_summary: row.evidence_summary,
-            verified_at,
-        });
-    }
-    let next_after_question_id = items.last().map(|i| i.question_id);
-    Ok(DecisionQuestionPage {
-        items,
-        next_after_question_id,
-    })
-}
-
-/// CTR-ADH-002: Exact-key read for the designated HUMAN (non-visible returns same 404).
-pub async fn get_decision_question(
-    pool: &PgPool,
-    human_principal_id: Uuid,
-    case_id: Uuid,
-    question_id: Uuid,
-) -> Result<DecisionQuestionView, ApiError> {
-    #[derive(FromRow)]
-    struct QRow {
-        question_id: Uuid,
-        domain_id: Uuid,
-        workflow_instance_id: Uuid,
-        node_visit_id: Uuid,
-        assistance_case_id: Uuid,
-        escalation_event_id: Uuid,
-        escalation_at: DateTime<Utc>,
-        resolution_due_at: DateTime<Utc>,
-        source_revision: i32,
-        prompt: String,
-        options: serde_json::Value,
-        evidence_summary: serde_json::Value,
-    }
-    let row: Option<QRow> = sqlx::query_as(
-        "SELECT q.question_id, q.domain_id, q.workflow_instance_id, q.node_visit_id,
-                q.assistance_case_id, q.escalation_event_id, q.escalation_at, q.resolution_due_at,
-                r.source_revision, r.prompt, r.options, r.evidence_summary
-         FROM workflow_decision_questions q
-         JOIN workflow_decision_question_revisions r
-           ON r.question_id = q.question_id AND r.source_revision = q.current_revision
-         JOIN workflow_decision_human_designations d
-           ON d.domain_id = q.domain_id AND d.human_principal_id = q.designated_human_principal_id
-         WHERE q.assistance_case_id = $1
-           AND q.question_id = $2
-           AND q.designated_human_principal_id = $3
-           AND d.active = TRUE
-           AND d.designation_epoch = q.designation_epoch",
-    )
-    .bind(case_id)
-    .bind(question_id)
-    .bind(human_principal_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(storage_err)?;
-    let Some(row) = row else {
-        return Err(ApiError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "decision_question_not_found",
-            "decision question not found",
-        ));
-    };
-    let options: Vec<DecisionOption> = serde_json::from_value(row.options).unwrap_or_default();
-    Ok(DecisionQuestionView {
-        question_id: row.question_id,
-        source_revision: row.source_revision,
-        human_gate_escalation: HumanGateEscalationSummary {
-            domain_id: row.domain_id,
-            workflow_instance_id: row.workflow_instance_id,
-            node_visit_id: row.node_visit_id,
-            assistance_case_id: row.assistance_case_id,
-            escalation_event_id: row.escalation_event_id,
-            escalated_at: row.escalation_at,
-            resolution_due_at: row.resolution_due_at,
-        },
-        classification: "PERSONAL_DECISION",
-        prompt: row.prompt,
-        options,
-        evidence_summary: row.evidence_summary,
-        verified_at: Utc::now(),
-    })
-}
+mod actionable;
+pub use actionable::{get_decision_question, list_decision_questions};
 
 /// CTR-ADH-002 & `QuestionRevision.lean`: Owner supersedes current revision `v -> v + 1`,
 /// retiring `v` while preserving any committed answer on `v` and keeping `resolution_due_at` unchanged.
@@ -927,8 +724,15 @@ pub async fn supersede_decision_question(
     actor: Uuid,
     case_id: Uuid,
     question_id: Uuid,
+    key: &str,
     req: SupersedeQuestionRequest,
 ) -> Result<DecisionQuestionView, ApiError> {
+    if req.classification != DecisionClassification::PersonalDecision {
+        return Err(ApiError::unprocessable(
+            "invalid_question_classification", "only a personal decision may issue a question",
+        ));
+    }
+    let publication = publication_keys::Publication::bind(Some(key), &req)?;
     if req.prompt.trim().is_empty() {
         return Err(ApiError::unprocessable("invalid_question", "prompt must be non-empty"));
     }
@@ -940,8 +744,6 @@ pub async fn supersede_decision_question(
         options: req.options.clone(),
         recipient_designation_ref: req.recipient_designation_ref,
     };
-    let draft_digest = compute_question_draft_digest(&draft)
-        .map_err(|_| ApiError::unprocessable("digest_error", "failed to digest question"))?;
     let options_json = serde_json::to_value(&req.options)
         .map_err(|_| ApiError::unprocessable("invalid_question", "invalid options"))?;
 
@@ -955,6 +757,9 @@ pub async fn supersede_decision_question(
              JOIN workflow_assistance_cases c ON c.assistance_case_id = q.assistance_case_id
              JOIN workflow_instances wi ON wi.workflow_instance_id = q.workflow_instance_id
              WHERE q.assistance_case_id = $1 AND q.question_id = $2
+               AND wi.current_node_visit_id = q.node_visit_id AND wi.domain_id = q.domain_id
+               AND c.workflow_instance_id = q.workflow_instance_id AND c.node_visit_id = q.node_visit_id
+               AND NOT wi.cancelled AND wi.archived_at IS NULL
              FOR UPDATE OF q, c, wi",
         )
         .bind(case_id)
@@ -978,6 +783,9 @@ pub async fn supersede_decision_question(
             "workflow state version mismatch",
         ));
     }
+    if let Some(view) = publication.revision(&mut tx, question_id, actor, current_rev).await? {
+        return Ok(view);
+    }
     if current_rev != req.expected_source_revision {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
@@ -992,23 +800,38 @@ pub async fn supersede_decision_question(
             "cannot supersede question on non-HUMAN_REQUIRED case",
         ));
     }
-    let desig: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT designation_epoch, active FROM workflow_decision_human_designations
-         WHERE domain_id = $1 AND human_principal_id = $2",
+
+    // CTR-ADH-002: use the original evidence authority, never the
+    // publisher's assertion about the value of a changed summary.
+    let proof = escalation::revision_proof(
+        &mut tx, actor, case_id, question_id, &draft, &req.evidence_summary,
     )
-    .bind(domain_id)
-    .bind(req.recipient_designation_ref)
-    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ApiError::from_assistance)?;
+    let fresh: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT FROM jsonb_array_elements($2::jsonb) candidate
+            WHERE NOT EXISTS (
+                SELECT FROM workflow_m5_escalation_witnesses w
+                WHERE w.question_id = $1 AND w.source_versions @> jsonb_build_array(candidate)
+            ) AND NOT EXISTS (
+                SELECT FROM workflow_decision_question_revisions r
+                WHERE r.question_id = $1 AND r.source_versions @> jsonb_build_array(candidate)
+            )
+        )",
+    )
+    .bind(question_id)
+    .bind(&proof.source_versions)
+    .fetch_one(&mut *tx)
     .await
     .map_err(storage_err)?;
-    let Some((desig_epoch, true)) = desig else {
+    if !fresh {
         return Err(ApiError::unprocessable(
-            "recipient_designation_inactive",
-            "designated human is not active in this domain",
+            "new_decision_basis_required",
+            "a successor must have new verified decision evidence",
         ));
-    };
+    }
 
-    // Retire previous revision without touching any committed answer on it.
     sqlx::query(
         "UPDATE workflow_decision_question_revisions
          SET active = FALSE
@@ -1021,38 +844,54 @@ pub async fn supersede_decision_question(
     .map_err(storage_err)?;
 
     let next_rev = current_rev + 1;
-    sqlx::query(
+    let published_at: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO workflow_decision_question_revisions
             (question_id, source_revision, active, prompt, options, evidence_summary,
-             question_draft_digest, designated_human_principal_id)
-         VALUES ($1, $2, TRUE, $3, $4, $5, $6, $7)",
+             question_draft_digest, designated_human_principal_id, published_by_principal_id,
+             source_versions, publication_key_hash, publication_request_hash, created_at)
+         VALUES ($1, $2, TRUE, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp())
+         RETURNING created_at",
     )
     .bind(question_id)
     .bind(next_rev)
     .bind(&req.prompt)
     .bind(&options_json)
     .bind(&req.evidence_summary)
-    .bind(&draft_digest)
+    .bind(&proof.draft_digest)
     .bind(req.recipient_designation_ref)
-    .execute(&mut *tx)
+    .bind(actor)
+    .bind(&proof.source_versions)
+    .bind(publication.key)
+    .bind(publication.request)
+    .fetch_one(&mut *tx)
     .await
     .map_err(storage_err)?;
 
-    sqlx::query(
+    let published = sqlx::query(
         "UPDATE workflow_decision_questions
          SET current_revision = $2,
              designated_human_principal_id = $3,
              designation_epoch = $4,
              updated_at = now()
-         WHERE question_id = $1",
+         WHERE question_id = $1 AND current_revision = $5
+           AND workflow_m5_witness_current($6, $7, clock_timestamp())",
     )
     .bind(question_id)
     .bind(next_rev)
     .bind(req.recipient_designation_ref)
-    .bind(desig_epoch)
+    .bind(proof.designation_epoch)
+    .bind(current_rev)
+    .bind(proof.issued_at)
+    .bind(proof.expires_at)
     .execute(&mut *tx)
     .await
     .map_err(storage_err)?;
+    if published.rows_affected() != 1 {
+        return Err(ApiError::unprocessable(
+            "decision_routing_guard_failed",
+            "the decision basis is no longer current",
+        ));
+    }
 
     tx.commit().await.map_err(storage_err)?;
     Ok(DecisionQuestionView {
@@ -1071,7 +910,7 @@ pub async fn supersede_decision_question(
         prompt: req.prompt,
         options: req.options,
         evidence_summary: req.evidence_summary,
-        verified_at: Utc::now(),
+        verified_at: published_at,
     })
 }
 
@@ -1235,6 +1074,7 @@ pub async fn submit_decision_answer(
     // 1. Check original requestId idempotency BEFORE mutability/status checks (CTR-ADH-004).
     #[derive(FromRow)]
     struct ExistingReq {
+        human_principal_id: Uuid,
         source_revision: i32,
         answer_digest: String,
         source_message_id: String,
@@ -1243,7 +1083,7 @@ pub async fn submit_decision_answer(
         verification_receipt_id: Option<Uuid>,
     }
     let existing_req: Option<ExistingReq> = sqlx::query_as(
-        "SELECT source_revision, answer_digest, source_message_id, channel, outcome, verification_receipt_id
+        "SELECT human_principal_id, source_revision, answer_digest, source_message_id, channel, outcome, verification_receipt_id
          FROM workflow_decision_answer_requests
          WHERE question_id = $1 AND request_id = $2",
     )
@@ -1253,7 +1093,8 @@ pub async fn submit_decision_answer(
     .await
     .map_err(storage_err)?;
     if let Some(prev) = existing_req {
-        let same_semantic = prev.source_revision == req.source_revision
+        let same_semantic = prev.human_principal_id == human_principal_id
+            && prev.source_revision == req.source_revision
             && prev.answer_digest == answer_digest
             && prev.source_message_id == req.source_message_id
             && prev.channel == req.channel;
@@ -1292,8 +1133,8 @@ pub async fn submit_decision_answer(
         ));
     }
 
-    let rev_row: Option<(bool, serde_json::Value)> = sqlx::query_as(
-        "SELECT active, options FROM workflow_decision_question_revisions
+    let rev_row: Option<sqlx::types::Json<Vec<DecisionOption>>> = sqlx::query_scalar(
+        "SELECT options FROM workflow_live_decision_questions
          WHERE question_id = $1 AND source_revision = $2",
     )
     .bind(question_id)
@@ -1301,14 +1142,13 @@ pub async fn submit_decision_answer(
     .fetch_optional(&mut *tx)
     .await
     .map_err(storage_err)?;
-    let Some((true, options_val)) = rev_row else {
+    let Some(sqlx::types::Json(options)) = rev_row else {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "question_revision_not_actionable",
             "question revision is retired",
         ));
     };
-    let options: Vec<DecisionOption> = serde_json::from_value(options_val).unwrap_or_default();
     if req.action == "CHOOSE" {
         let target = req.option_id.as_deref().unwrap_or("");
         if !options.iter().any(|o| o.option_id == target) {
@@ -1351,7 +1191,7 @@ pub async fn submit_decision_answer(
     .map_err(storage_err)?;
 
     if let Some(winner) = existing_slot {
-        if winner.answer_digest == answer_digest {
+        if winner.human_principal_id == human_principal_id && winner.answer_digest == answer_digest {
             // Identical semantic decision via a second requestId binds to the FIRST receipt.
             sqlx::query(
                 "INSERT INTO workflow_decision_answer_requests
@@ -1534,6 +1374,71 @@ async fn load_verified_answer_by_receipt(
     })
 }
 
+#[derive(FromRow)]
+struct OriginalRequest {
+    source_revision: i32,
+    answer_digest: String,
+    outcome: String,
+    verification_receipt_id: Option<Uuid>,
+}
+
+// The current designation allows a lookup. It never transfers an earlier
+// recipient's answer or resolution link. Keep authorization, request,
+// winning answer and link in one snapshot, including after a revision.
+async fn original_request(
+    tx: &mut Transaction<'_, Postgres>,
+    human: Uuid,
+    case_id: Uuid,
+    question_id: Uuid,
+    request_id: Uuid,
+) -> Result<Option<OriginalRequest>, ApiError> {
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut **tx)
+        .await
+        .map_err(storage_err)?;
+    let visible: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM workflow_decision_questions q
+             JOIN domains dm ON dm.domain_id = q.domain_id AND dm.enabled
+             JOIN workflow_decision_human_designations d
+               ON d.domain_id = q.domain_id AND d.human_principal_id = q.designated_human_principal_id
+             WHERE q.assistance_case_id = $1 AND q.question_id = $2
+               AND q.designated_human_principal_id = $3
+               AND d.active AND d.designation_epoch = q.designation_epoch
+         )",
+    )
+    .bind(case_id)
+    .bind(question_id)
+    .bind(human)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage_err)?;
+    if !visible {
+        return Err(ApiError::new(
+            axum::http::StatusCode::NOT_FOUND,
+            "decision_question_not_found",
+            "decision question not found",
+        ));
+    }
+    sqlx::query_as(
+        "SELECT r.source_revision, r.answer_digest, r.outcome, r.verification_receipt_id
+         FROM workflow_decision_answer_requests r
+         WHERE r.question_id = $1 AND r.request_id = $2 AND r.human_principal_id = $3
+           AND (r.outcome <> 'VERIFIED' OR EXISTS (
+               SELECT FROM workflow_decision_answers a
+               WHERE a.question_id = r.question_id AND a.source_revision = r.source_revision
+                 AND a.verification_receipt_id = r.verification_receipt_id
+                 AND a.human_principal_id = r.human_principal_id AND a.answer_digest = r.answer_digest
+           ))",
+    )
+    .bind(question_id)
+    .bind(request_id)
+    .bind(human)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage_err)
+}
+
 /// CTR-ADH-004: Original-key readback (`200 VERIFIED`, `409 CONFLICT`, or `202 UNKNOWN`).
 pub async fn readback_decision_answer(
     pool: &PgPool,
@@ -1543,45 +1448,7 @@ pub async fn readback_decision_answer(
     request_id: Uuid,
 ) -> Result<(axum::http::StatusCode, serde_json::Value), ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
-    let visible: Option<(Uuid, Uuid, i64)> = sqlx::query_as(
-        "SELECT q.domain_id, q.designated_human_principal_id, q.designation_epoch
-         FROM workflow_decision_questions q
-         JOIN workflow_decision_human_designations d
-           ON d.domain_id = q.domain_id AND d.human_principal_id = q.designated_human_principal_id
-         WHERE q.assistance_case_id = $1 AND q.question_id = $2
-           AND q.designated_human_principal_id = $3
-           AND d.active = TRUE AND d.designation_epoch = q.designation_epoch",
-    )
-    .bind(case_id)
-    .bind(question_id)
-    .bind(human_principal_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage_err)?;
-    if visible.is_none() {
-        return Err(ApiError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "decision_question_not_found",
-            "decision question not found",
-        ));
-    }
-    #[derive(FromRow)]
-    struct ReqRow {
-        source_revision: i32,
-        answer_digest: String,
-        outcome: String,
-        verification_receipt_id: Option<Uuid>,
-    }
-    let req_row: Option<ReqRow> = sqlx::query_as(
-        "SELECT source_revision, answer_digest, outcome, verification_receipt_id
-         FROM workflow_decision_answer_requests
-         WHERE question_id = $1 AND request_id = $2",
-    )
-    .bind(question_id)
-    .bind(request_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage_err)?;
+    let req_row = original_request(&mut tx, human_principal_id, case_id, question_id, request_id).await?;
     let Some(r) = req_row else {
         return Ok((
             axum::http::StatusCode::ACCEPTED,
@@ -1772,28 +1639,11 @@ pub async fn get_decision_resolution(
     question_id: Uuid,
     request_id: Uuid,
 ) -> Result<DecisionResolutionResponse, ApiError> {
-    let visible: Option<Uuid> = sqlx::query_scalar(
-        "SELECT q.question_id
-         FROM workflow_decision_questions q
-         JOIN workflow_decision_human_designations d
-           ON d.domain_id = q.domain_id AND d.human_principal_id = q.designated_human_principal_id
-         WHERE q.assistance_case_id = $1 AND q.question_id = $2
-           AND q.designated_human_principal_id = $3
-           AND d.active = TRUE AND d.designation_epoch = q.designation_epoch",
-    )
-    .bind(case_id)
-    .bind(question_id)
-    .bind(human_principal_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(storage_err)?;
-    if visible.is_none() {
-        return Err(ApiError::new(
-            axum::http::StatusCode::NOT_FOUND,
-            "decision_question_not_found",
-            "decision question not found",
-        ));
-    }
+    let mut tx = pool.begin().await.map_err(storage_err)?;
+    let receipt = original_request(&mut tx, human_principal_id, case_id, question_id, request_id)
+        .await?
+        .filter(|r| r.outcome == "VERIFIED")
+        .and_then(|r| r.verification_receipt_id);
 
     #[derive(FromRow)]
     struct LinkRow {
@@ -1808,14 +1658,13 @@ pub async fn get_decision_resolution(
     let link: Option<LinkRow> = sqlx::query_as(
         "SELECT l.question_id, l.verification_receipt_id, l.assistance_case_id,
                 l.resolve_command_id, l.resolve_event_id, l.resolved_by_principal_id, l.resolved_at
-         FROM workflow_decision_answer_requests r
-         JOIN workflow_decision_resolution_links l
-           ON l.question_id = r.question_id AND l.verification_receipt_id = r.verification_receipt_id
-         WHERE r.question_id = $1 AND r.request_id = $2 AND r.outcome = 'VERIFIED'",
+         FROM workflow_decision_resolution_links l
+         WHERE l.question_id = $1 AND l.verification_receipt_id = $2 AND l.assistance_case_id = $3",
     )
     .bind(question_id)
-    .bind(request_id)
-    .fetch_optional(pool)
+    .bind(receipt)
+    .bind(case_id)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(storage_err)?;
 

@@ -1,0 +1,139 @@
+{
+  "checks": [
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "query_defensive::context_chain_gaps_and_stale_heads_fail_before_the_first_page",
+      "suite": "17_workflow_runtime"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards",
+      "suite": "17_workflow_runtime"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "query_pagination_security::assigned_worklist_desc_keyset_has_no_duplicates_or_gaps",
+      "suite": "17_workflow_runtime"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "query_snapshot::detail_snapshot_is_wholly_before_or_after_a_concurrent_transition",
+      "suite": "17_workflow_runtime"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "query_worklists::creator_draft_desc_pagination_and_status_editability_are_stable",
+      "suite": "17_workflow_runtime"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "instance_pins_the_published_version_it_was_created_from",
+      "suite": "37_authoring_loop_e2e"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "upgrade::migration_refuses_invalid_preexisting_success_without_changing_history",
+      "suite": "45_workflow_prerequisites"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "upgrade::upgrade_preserves_actual_history_and_old_index_rollback_refuses_valid_pair",
+      "suite": "45_workflow_prerequisites"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "migration::migration_forward_preserves_real_old_history_and_old_unique_rollback_refuses_new_pair",
+      "suite": "46_owner_obligations"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "review::review_not_accepted_has_no_resolve_admission_and_escalates_then_finishes",
+      "suite": "46_owner_obligations"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "concurrent_canonical_replacements_use_actual_locked_preimage",
+      "suite": "47_owner_node_reference_authoring"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "concurrent_replace_and_publish_never_publish_unresolved_references",
+      "suite": "47_owner_node_reference_authoring"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "coverage_cleanup::retired_managed_cleanup_actor_is_projected_only_with_existing_full_visibility",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "guards::disabled_target_and_disabled_caller_fail_closed",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "guards::replaced_owner_loses_cancel_while_new_owner_gets_current_authority",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "linked::linked_child_resolve_requires_actual_accepted_terminal_proof",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "managed::managed_required_effect_and_real_waiting_producer_preserve_non_gate_return",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "managed::opted_in_source_ordinary_owner_actions_are_excluded_and_refused",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "matrix::scope_gate_priority_full_restricted_hidden_and_minimal2",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "preservation::successor_transition_permission_does_not_grant_raw_assignee_assistance",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "review::managed_review_nonterminal_and_terminal_preserve_effect_and_payload_boundaries",
+      "suite": "67_authorized_actions_r4"
+    },
+    {
+      "after": "PASSED",
+      "before": "FAILED",
+      "name": "snapshot::repeatable_read_authority_snapshot_is_pre_owner_replacement_then_rechecks",
+      "suite": "67_authorized_actions_r4"
+    }
+  ],
+  "history": "46da7fb159605b214252098efc03378c8d18fb28:formal/m5distributed/autonomy/round4/accepted/record/rechecks/census.json",
+  "history_sha256": "1cfb57081166effd59110a41c6715e5210833ff123bc6ee54e5a683e83630aa3",
+  "source": "d7a052b116635cfa75d818cc0addd5ad25141000"
+}

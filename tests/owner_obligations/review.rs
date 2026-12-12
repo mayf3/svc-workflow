@@ -2,13 +2,22 @@ use super::*;
 
 #[tokio::test]
 async fn review_real_terminal_singleton_without_wake_resolve_and_own_cleanup() {
-    review_roundtrip("ACCEPTED").await;
+    review_roundtrip("ACCEPTED", false).await;
 }
 #[tokio::test]
 async fn review_not_accepted_has_no_resolve_admission_and_escalates_then_finishes() {
-    review_roundtrip("NOT_ACCEPTED").await;
+    review_roundtrip("NOT_ACCEPTED", false).await;
 }
-async fn review_roundtrip(verdict: &str) {
+
+#[tokio::test]
+async fn review_rejects_conflicting_intent_reference_without_escalation() {
+    review_roundtrip("NOT_ACCEPTED", true).await;
+}
+
+// Owner V3 §386, ADH §13 and M5B-006. This fixture is a legacy birth,
+// outside the opt-in decision cohort. Managed REVIEW has an actual STARTED
+// effect. A conflicting intentCancelRef must still fail Guard-A.
+async fn review_roundtrip(verdict: &str, wrong_intent: bool) {
     let p = pool().await;
     let (owner, domain, pm, managed, supplier, _, source) = operation_fixture(&p).await;
     use svc_workflow::store::postgres::{
@@ -104,6 +113,20 @@ async fn review_roundtrip(verdict: &str) {
             json!({"assistanceCaseId":m["caseId"],"expectedWorkflowStateVersion":sv,"escalation":{"message":"Independent QA did not accept; human disposition required"}})
         },
     };
+    let mut b = b;
+    if !resolving {
+        let managed: bool = sqlx::query_scalar(
+            "SELECT managed FROM workflow_m5_case_births WHERE assistance_case_id=$1",
+        )
+        .bind(serde_json::from_value::<Uuid>(m["caseId"].clone()).unwrap())
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert!(!managed);
+    }
+    if wrong_intent {
+        b.arguments["escalation"]["supportingPayload"] = json!({"intentCancelRef":Uuid::new_v4()});
+    }
     let result = effects::execute(
         &p,
         owner,
@@ -115,9 +138,18 @@ async fn review_roundtrip(verdict: &str) {
         b.clone(),
     )
     .await;
-    if !resolving {
+    if wrong_intent {
         let error = result.unwrap_err();
         assert_eq!(error.code, "intent_active");
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM workflow_events WHERE workflow_instance_id=$1
+               AND event_type='ASSISTANCE_ESCALATED_TO_HUMAN'",
+        )
+        .bind(source)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(count, 0);
         return;
     }
     let result = result.unwrap();
@@ -136,6 +168,18 @@ async fn review_roundtrip(verdict: &str) {
     .unwrap();
     assert_eq!(replay["result"], result["result"]);
     assert_eq!(replay["replayed"], true);
+    if !resolving {
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM workflow_events WHERE workflow_instance_id=$1
+                      AND event_type='ASSISTANCE_ESCALATED_TO_HUMAN'),
+                    (SELECT count(*) FROM workflow_decision_questions WHERE workflow_instance_id=$1)",
+        ).bind(source).fetch_one(&p).await.unwrap();
+        assert_eq!(counts, (1, 0));
+        eprintln!(
+            "OBSERVE {}",
+            json!({"phase":"legacy_review","escalations":counts.0,"cards":counts.1})
+        );
+    }
     if resolving {
         let jwk = common::MockJwksServer::start().await;
         let app = http_support::app(&p, &jwk, pm).await;

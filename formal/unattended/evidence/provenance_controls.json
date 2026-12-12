@@ -1,0 +1,23 @@
+{
+  "rejected": [
+    "missing_step",
+    "foreign_actor",
+    "intervening_file_change",
+    "wrong_image",
+    "detached_delivery",
+    "detached_progress",
+    "mid_worker_root",
+    "detached_seed",
+    "wrong_executable_hash",
+    "partial_cursor_replaced",
+    "extra_injected_file",
+    "inconsistent_root",
+    "audit_replaced",
+    "changed_order"
+  ],
+  "summary_regression": {
+    "harness_tests": 1,
+    "protocol_vectors": 14,
+    "rejected": 4
+  }
+}

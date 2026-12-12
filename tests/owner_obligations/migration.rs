@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../common/predecessor.rs"]
+mod preload;
 
 #[tokio::test]
 async fn migration_exact_five_relations() {
@@ -34,19 +36,29 @@ async fn migration_auto_success_receipt_without_actual_facts_is_rejected_on_both
 #[tokio::test]
 async fn migration_forward_preserves_real_old_history_and_old_unique_rollback_refuses_new_pair() {
     let p = predecessor_pool().await;
-    let (owner, domain) = seed(&p).await;
-    let (v, _) = version(&p, domain, owner, json!({"type":"object"})).await;
-    publish(&p, owner, v, None, "old-publish").await.unwrap();
-    create(
-        &p,
-        owner,
-        domain,
-        v,
-        json!({"business":"real predecessor data"}),
-    )
-    .await
-    .unwrap();
+    // Rehydrate the real releases of publish and create from the last v30
+    // build. A contemporary publisher requires the v37 publication fence.
+    // Source f30d1bd33dcd2c5e32b31b49a468e7304893318f, isolated generator
+    // formal/unattended/predecessor.py. All constraints remain enabled.
+    let bytes = include_bytes!("fixtures/v30_predecessor.json");
+    assert_eq!(
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        "80e96bd520136e370e630776afdd2eb1919d544dda050b922aff2c08449aa5b3"
+    );
+    let fixture = preload::restore(&p, bytes).await;
     let before = history(&p).await;
+    for (label, table) in [
+        ("events", "workflow_events"),
+        ("receipts", "workflow_command_receipts"),
+        ("instances", "workflow_instances"),
+        ("contexts", "workflow_context_revisions"),
+        ("activations", "workflow_activations"),
+    ] {
+        let input = fixture[table].as_array().unwrap();
+        let restored = before[label].as_array().unwrap();
+        assert_eq!(restored.len(), input.len());
+        assert!(input.iter().all(|r| restored.contains(r)), "{table}");
+    }
     sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
         .await
         .unwrap()

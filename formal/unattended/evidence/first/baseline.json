@@ -1,0 +1,209 @@
+{
+  "46_owner_obligations": {
+    "binary_sha256": "c59c786506bc727050504e05058d29d345a6d25c88ac510bc6c595e8072afcf4",
+    "exit": 101,
+    "failed": 2,
+    "failures": [
+      "migration::migration_forward_preserves_real_old_history_and_old_unique_rollback_refuses_new_pair",
+      "review::review_not_accepted_has_no_resolve_admission_and_escalates_then_finishes"
+    ],
+    "ignored": 0,
+    "observations": [],
+    "passed": 0,
+    "postgres": "160016"
+  },
+  "49_assistance_decision_handoff_v1": {
+    "binary_sha256": "5a0e23341e60dc9d94c97fc65f7e708f1b9c26e22d9d51c20bdd4901d677573c",
+    "exit": 101,
+    "failed": 10,
+    "failures": [
+      "custody::accepted_survives_ack_loss_late_wait_and_revision_change",
+      "custody::conflicting_acceptances_serialize_and_one_receipt_survives_restart",
+      "custody::current_owner_and_designation_are_needed_even_for_the_exact_link",
+      "custody::later_opt_in_cannot_move_an_original_legacy_case_into_managed_work",
+      "custody::no_custody_after_a_real_owner_change_or_case_closure",
+      "custody::no_wait_without_condition_or_acceptance_for_a_different_person",
+      "custody::only_a_bound_local_offer_can_be_taken_or_registered_as_waiting",
+      "custody::routing_key_binds_the_request_and_recovery_preserves_actual_custody",
+      "end_to_end_assistance_decision_handoff_v1_contract",
+      "question_revision_supersede_preserves_prior_answer_and_24h_deadline"
+    ],
+    "ignored": 0,
+    "observations": [
+      {
+        "after": "WAITING",
+        "current": "PENDING_HANDOFF",
+        "late": 200,
+        "old": "WAITING",
+        "overwrite": 200,
+        "phase": "handoff",
+        "receipt_kept": false,
+        "stale": 200
+      },
+      {
+        "loser": 200,
+        "phase": "race_http",
+        "winner": 200
+      },
+      {
+        "exact": 1,
+        "list": 1,
+        "phase": "owner_current"
+      },
+      {
+        "exact": 1,
+        "list": 1,
+        "phase": "owner_changed"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "TECHNICAL",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EFFECT_UNKNOWN",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "THIRD_PARTY_WAIT",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EXISTING_DECISION",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "UNCLASSIFIED",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "code": 200,
+        "managed": false,
+        "phase": "legacy_enrollment",
+        "routes": 1,
+        "state": "OWNER_PENDING"
+      },
+      {
+        "closed_accepted": true,
+        "old_accepted": true,
+        "phase": "owner_replaced"
+      },
+      {
+        "no_condition": 200,
+        "other": 200,
+        "phase": "pending",
+        "state": "ACCEPTED"
+      },
+      {
+        "decisions": [
+          200,
+          200,
+          200,
+          200
+        ],
+        "pending": 0,
+        "phase": "source_offer"
+      },
+      {
+        "changed": 200,
+        "impersonated": 200,
+        "no_key": 409,
+        "phase": "routing_key",
+        "recovery": 409,
+        "replay": 409,
+        "revision": 2,
+        "same": false,
+        "self": 200,
+        "state": "PENDING_HANDOFF"
+      },
+      {
+        "exact": 1,
+        "list": 1,
+        "phase": "open"
+      },
+      {
+        "exact": 1,
+        "list": null,
+        "phase": "verified_pending_resolution"
+      },
+      {
+        "exact": 1,
+        "list": null,
+        "phase": "resolved"
+      },
+      {
+        "exact": 1,
+        "list": null,
+        "phase": "answered_v1"
+      },
+      {
+        "exact": 2,
+        "list": 2,
+        "phase": "renewed_v2"
+      },
+      {
+        "other_class": 400,
+        "phase": "renewal_key",
+        "retry": 409,
+        "same": false,
+        "wire": 400
+      },
+      {
+        "exact": 2,
+        "list": null,
+        "phase": "answered_v2"
+      },
+      {
+        "exact": 3,
+        "list": 3,
+        "phase": "reword_only"
+      },
+      {
+        "missing": 409,
+        "phase": "fresh_basis",
+        "reuse": 409,
+        "unsupported": 409
+      },
+      {
+        "answers": 2,
+        "phase": "unchanged_basis",
+        "revision": 3,
+        "same_deadline": true,
+        "status": 200
+      }
+    ],
+    "passed": 1,
+    "postgres": "160016"
+  },
+  "lib": {
+    "binary_sha256": "1225261def4e11ef6bd5fa58cbcd97e5c3cee35b9cee5d83d04104b80b4b9b6b",
+    "exit": 101,
+    "failed": 1,
+    "failures": [
+      "http::handlers::health::tests::expected_migration_version_matches_latest_migration_file"
+    ],
+    "ignored": 0,
+    "observations": [],
+    "passed": 0,
+    "postgres": "160016"
+  }
+}

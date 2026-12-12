@@ -85,7 +85,7 @@ async fn harness(admin_ids: Vec<Uuid>) -> Harness {
         &jwks.url,
         admin_ids.into_iter().chain([owner]).collect(),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind(crate::common::isolated_http_addr()).await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -221,6 +221,11 @@ impl Harness {
     }
 
     async fn create_instance(&self, version_id: Uuid) -> (u16, Value) {
+        let reference = format!("authoring-loop-e2e-{}", Uuid::new_v4());
+        self.create_at_reference(version_id, &reference).await
+    }
+
+    async fn create_at_reference(&self, version_id: Uuid, reference: &str) -> (u16, Value) {
         self.request(
             "POST",
             "/internal/v1/workflow-instances",
@@ -228,7 +233,7 @@ impl Harness {
                 "domainId": self.domain,
                 "definitionVersionId": version_id,
                 "executionClass": "BUSINESS",
-                "externalReference": "authoring-loop-e2e",
+                "externalReference": reference,
                 "metadata": {},
                 "contextPayload": {}
             }),
@@ -247,6 +252,23 @@ impl Harness {
         assert_eq!(status, 200, "{body}");
         body
     }
+}
+
+#[tokio::test]
+async fn duplicate_active_reference_is_denied_even_with_fresh_request_key() {
+    let h = harness(vec![]).await;
+    let (def, version) = h.author_draft("same-ticket").await;
+    let (status, body) = h.publish(def, version).await;
+    assert_eq!(status, 200, "{body}");
+    let reference = format!("same-ticket-{}", Uuid::new_v4());
+    let (status, first) = h.create_at_reference(version, &reference).await;
+    assert_eq!(status, 201, "{first}");
+    let id = serde_json::from_value(first["workflowInstanceId"].clone()).unwrap();
+    let before = h.instance_detail(id).await;
+    let (status, second) = h.create_at_reference(version, &reference).await;
+    assert_eq!(status, 409, "{second}");
+    assert_eq!(second["error"]["code"], "active_external_reference_conflict");
+    assert_eq!(before, h.instance_detail(id).await);
 }
 
 #[tokio::test]

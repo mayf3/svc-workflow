@@ -16,7 +16,49 @@ pub struct ActionCredential {
 #[serde(tag = "visibility", content = "detail", rename_all = "snake_case")]
 pub enum AuthorizedInstanceDetail {
     Full(Box<InstanceDetailWithAuthorizedActionsV1>),
-    HistoricalParticipant(ParticipantWorkflowInstanceDetail),
+    HistoricalParticipant(
+        #[serde(serialize_with = "serialize_participant")] ParticipantWorkflowInstanceDetail,
+    ),
+}
+
+// CTR-AA-008 / MAP-AA-04. The restricted wire contract is a closed set.
+// Extending the internal summary must never silently extend this read grant.
+// A public node's terminal flag alone cannot establish an active order.
+fn serialize_participant<S: serde::Serializer>(
+    detail: &ParticipantWorkflowInstanceDetail,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Restricted<'a> {
+        instance: Summary<'a>,
+    }
+    #[derive(Serialize)]
+    struct Summary<'a> {
+        workflow_instance_id: Uuid,
+        domain_id: Uuid,
+        definition_version_id: Uuid,
+        definition_version_status: &'a str,
+        workflow_state_version: i32,
+        created_at: &'a chrono::DateTime<chrono::Utc>,
+        domain_enabled: bool,
+        is_terminal: bool,
+        current_node: &'a super::query_types::PublicNodeSummary,
+    }
+    let row = &detail.instance;
+    Restricted {
+        instance: Summary {
+            workflow_instance_id: row.workflow_instance_id,
+            domain_id: row.domain_id,
+            definition_version_id: row.definition_version_id,
+            definition_version_status: &row.definition_version_status,
+            workflow_state_version: row.workflow_state_version,
+            created_at: &row.created_at,
+            domain_enabled: row.domain_enabled,
+            is_terminal: row.is_terminal,
+            current_node: &row.current_node,
+        },
+    }
+    .serialize(serializer)
 }
 
 #[derive(Debug, Serialize)]

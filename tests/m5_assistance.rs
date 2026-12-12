@@ -27,44 +27,30 @@ use axum::{
 };
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 use svc_workflow::store::postgres::decision_handoff as adh;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-struct Oracle(PathBuf);
+#[path = "m5_assistance/fixture_path.rs"]
+mod fixture_path;
+
+struct Oracle(Option<OsString>);
 impl Oracle {
     fn install() -> Self {
-        // One process-local fixture, installed before worker tasks are started.
-        let base = std::env::var_os("CARGO_TARGET_DIR").expect("explicit test target dir");
-        let dir = PathBuf::from(base).join(format!("m5-t7-{}", Uuid::new_v4()));
-        std::fs::create_dir(&dir).unwrap();
-        let bin = dir.join("t7");
-        std::fs::write(
-            &bin,
-            r#"#!/bin/sh
-case "$1:$2:$3" in
-  check-escalate:--node-key:external)
-    echo '{"allowed":true,"effect":"external"}'
-    exit 0 ;;
-  check-escalate:--node-key:task)
-    echo '{"allowed":false,"effect":"pureInternal","code":"t3_escalation_locked"}'
-    exit 2 ;;
-  *) exit 3 ;;
-esac
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::env::set_var("T7_ORACLE_BIN", bin);
-        Self(dir)
+        // The fixture is a frozen test input. Do not create a new executable
+        // and race its first start against every 500 ms business invocation.
+        let old = std::env::var_os("T7_ORACLE_BIN");
+        std::env::set_var("T7_ORACLE_BIN", fixture_path::checked());
+        Self(old)
     }
 }
 impl Drop for Oracle {
     fn drop(&mut self) {
-        std::env::remove_var("T7_ORACLE_BIN");
-        std::fs::remove_file(self.0.join("t7")).unwrap();
-        std::fs::remove_dir(&self.0).unwrap();
+        match &self.0 {
+            Some(value) => std::env::set_var("T7_ORACLE_BIN", value),
+            None => std::env::remove_var("T7_ORACLE_BIN"),
+        }
     }
 }
 

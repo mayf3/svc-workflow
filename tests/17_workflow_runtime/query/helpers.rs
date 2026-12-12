@@ -304,13 +304,22 @@ pub(crate) async fn create_query_instance(
     pool: &PgPool,
     seed: &QueryFixture,
 ) -> CreateWorkflowInstanceResult {
+    create_query_instance_with_reference(pool, seed, format!("QUERY-42-{}", Uuid::new_v4())).await
+}
+
+pub(crate) async fn create_query_instance_with_reference(
+    pool: &PgPool,
+    seed: &QueryFixture,
+    reference: String,
+) -> CreateWorkflowInstanceResult {
     let mut command = make_command(seed.creator, seed.domain, seed.version);
-    command.external_reference = Some("QUERY-42".to_string());
+    command.external_reference = Some(reference);
     command.external_url = Some("https://example.test/work/42".to_string());
     command.metadata = serde_json::json!({"source": "query-test"});
     command.context_payload = serde_json::json!({"title": "initial"});
-    create_workflow_instance(pool,
-crate::common::admitting_gate(), command).await.unwrap()
+    create_workflow_instance(pool, crate::common::admitting_gate(), command)
+        .await
+        .unwrap()
 }
 
 pub(crate) async fn complete_query_instance(pool: &PgPool) -> CompletedFixture {

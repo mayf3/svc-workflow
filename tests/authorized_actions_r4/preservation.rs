@@ -31,14 +31,25 @@ async fn exact_fixture_shared_reads_and_cti_bytes_remain_unchanged() {
     }
     let after=read_all_facts(&pool).await;assert_eq!(before,after,"all shared reads write zero facts");
     let db:String=sqlx::query_scalar("SELECT current_database()").fetch_one(&pool).await.unwrap();
-    let record=json!({"dsn":format!("postgres://swaar4@127.0.0.1:55483/{db}"),"instance":instance,"agent":agent,"owner":owner,"shared":shared,"facts":before});
+    let record=json!({"dsn":format!("{}/{db}",common::test_database_base()),"instance":instance,"agent":agent,"owner":owner,"shared":shared,"facts":before});
     persist_probe("shared-read-record",&record);
     if let Some(b)=baseline {assert_eq!(record["shared"],b["shared"],"candidate altered exact baseline shared responses/body bytes/digest");assert_eq!(record["facts"],b["facts"],"candidate changed durable fixture");}
 }
 
 #[tokio::test]
 async fn successor_transition_permission_does_not_grant_raw_assignee_assistance() {
-    let pool=fresh_pool("successor").await;let f=fixture::setup(&pool,1).await;let instance=fixture::create(&pool,f).await;
+    // Run the same identity relation against both potential destinations.
+    // A valid fixed assignment can advance. An inherited legacy creator
+    // stays inadmissible and neither grant confers raw assistance rights.
+    for fixed_work_owner in [true, false] {
+        check_successor(fixed_work_owner).await;
+    }
+}
+
+async fn check_successor(fixed_work_owner: bool) {
+    let pool = fresh_pool("successor").await;
+    let f = fixture::setup_variant(&pool, 1, fixed_work_owner).await;
+    let instance = fixture::create(&pool, f).await;
     sqlx::query("INSERT INTO workflow_identity_successor_lines(id,source_principal_id,successor_principal_id,legacy_agent_id,canonical_agent_id,classification,evidence,repair_reason) VALUES($1,$2,$3,'legacy-aa-r4','canonical-aa-r4','STALE_PRINCIPAL_WITH_UNIQUE_REPAIR','\"isolated evidence\"','\"isolated evidence\"')").bind(Uuid::new_v4()).bind(f.agent).bind(f.outsider).execute(&pool).await.unwrap();
     let jwks=common::MockJwksServer::start().await;let app=app(&pool,&jwks,true);let successor=token(&jwks,f.outsider,"workflow.execute workflow.read");
     let d=observed_detail(&pool,&app,instance,&successor,"successor-full").await;
@@ -46,6 +57,21 @@ async fn successor_transition_permission_does_not_grant_raw_assignee_assistance(
     let refused=require_http(&app,"POST",&format!("{}/assistance-cases",path(instance)),&successor,json!({"currentNodeVisitId":d["current_node_visit_id"],"expectedWorkflowStateVersion":1,"request":{"message":"canonical successor is not raw assignee"}}),403,"successor-assistance-refusal").await;
     let after=raw_probe_facts(&pool,instance,&[f.agent,f.outsider]).await;for k in ["instance","events","visits","submissions"] {assert_eq!(before[k],after[k]);}
     persist_probe("successor-assistance-facts",&json!({"before":before,"after":after,"refusal":refused}));
-    require_http(&app,"POST",&format!("{}/transitions",path(instance)),&successor,transition_body(f.advance,1,json!({})),200,"successor-legitimate-transition").await;
+    let result = require_http(
+        &app,
+        "POST",
+        &format!("{}/transitions", path(instance)),
+        &successor,
+        transition_body(f.advance, 1, json!({})),
+        if fixed_work_owner { 200 } else { 422 },
+        if fixed_work_owner { "successor-legitimate-transition" } else { "successor-legacy-input" },
+    ).await;
+    if !fixed_work_owner {
+        assert_eq!(result["error"]["code"], "admission_legacy_input");
+        let denied = raw_probe_facts(&pool, instance, &[f.agent, f.outsider]).await;
+        for k in ["instance", "events", "visits", "submissions"] {
+            assert_eq!(before[k], denied[k]);
+        }
+    }
     assert_actions(&d,"AVAILABLE",edge_set(&[(f.advance,"ADVANCE")],&[]));
 }

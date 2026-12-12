@@ -1,0 +1,754 @@
+{
+  "direct_spawn_and_wait_ms": [
+    [
+      [
+        1.6,
+        201.3
+      ],
+      [
+        1.5,
+        6.3
+      ],
+      [
+        2.1,
+        6.4
+      ]
+    ],
+    [
+      [
+        1.9,
+        203.0
+      ],
+      [
+        2.4,
+        6.5
+      ],
+      [
+        1.9,
+        5.9
+      ]
+    ],
+    [
+      [
+        1.9,
+        266.5
+      ],
+      [
+        3.5,
+        6.6
+      ],
+      [
+        2.0,
+        7.6
+      ]
+    ],
+    [
+      [
+        1.8,
+        212.1
+      ],
+      [
+        2.1,
+        7.6
+      ],
+      [
+        1.9,
+        6.2
+      ]
+    ],
+    [
+      [
+        2.0,
+        203.7
+      ],
+      [
+        1.7,
+        4.9
+      ],
+      [
+        1.4,
+        4.8
+      ]
+    ],
+    [
+      [
+        1.5,
+        196.7
+      ],
+      [
+        1.4,
+        6.7
+      ],
+      [
+        2.1,
+        7.2
+      ]
+    ],
+    [
+      [
+        2.7,
+        208.7
+      ],
+      [
+        1.9,
+        7.0
+      ],
+      [
+        1.8,
+        5.5
+      ]
+    ],
+    [
+      [
+        1.5,
+        208.1
+      ],
+      [
+        5.0,
+        7.1
+      ],
+      [
+        3.4,
+        12.7
+      ]
+    ],
+    [
+      [
+        4.0,
+        218.9
+      ],
+      [
+        1.3,
+        7.2
+      ],
+      [
+        1.7,
+        8.0
+      ]
+    ],
+    [
+      [
+        1.9,
+        223.2
+      ],
+      [
+        3.7,
+        9.7
+      ],
+      [
+        1.9,
+        6.4
+      ]
+    ],
+    [
+      [
+        1.9,
+        265.7
+      ],
+      [
+        4.2,
+        17.6
+      ],
+      [
+        3.3,
+        10.6
+      ]
+    ],
+    [
+      [
+        14.8,
+        254.0
+      ],
+      [
+        3.3,
+        7.7
+      ],
+      [
+        11.1,
+        52.4
+      ]
+    ],
+    [
+      [
+        14.7,
+        217.4
+      ],
+      [
+        1.7,
+        6.4
+      ],
+      [
+        1.6,
+        7.6
+      ]
+    ],
+    [
+      [
+        2.9,
+        213.2
+      ],
+      [
+        1.6,
+        7.3
+      ],
+      [
+        1.9,
+        8.4
+      ]
+    ],
+    [
+      [
+        3.9,
+        285.4
+      ],
+      [
+        2.9,
+        6.6
+      ],
+      [
+        1.6,
+        7.2
+      ]
+    ],
+    [
+      [
+        1.9,
+        220.7
+      ],
+      [
+        1.9,
+        6.7
+      ],
+      [
+        2.3,
+        6.2
+      ]
+    ],
+    [
+      [
+        1.7,
+        303.6
+      ],
+      [
+        3.9,
+        11.5
+      ],
+      [
+        2.5,
+        9.2
+      ]
+    ],
+    [
+      [
+        2.6,
+        241.2
+      ],
+      [
+        2.0,
+        7.8
+      ],
+      [
+        1.9,
+        8.0
+      ]
+    ],
+    [
+      [
+        1.9,
+        383.7
+      ],
+      [
+        3.9,
+        6.4
+      ],
+      [
+        1.8,
+        6.1
+      ]
+    ],
+    [
+      [
+        1.5,
+        208.8
+      ],
+      [
+        5.3,
+        13.3
+      ],
+      [
+        2.0,
+        9.1
+      ]
+    ],
+    [
+      [
+        1.4,
+        263.2
+      ],
+      [
+        2.7,
+        8.9
+      ],
+      [
+        1.7,
+        5.0
+      ]
+    ],
+    [
+      [
+        2.7,
+        196.1
+      ],
+      [
+        1.5,
+        6.1
+      ],
+      [
+        1.5,
+        6.0
+      ]
+    ],
+    [
+      [
+        1.6,
+        190.0
+      ],
+      [
+        1.5,
+        7.0
+      ],
+      [
+        2.2,
+        7.4
+      ]
+    ],
+    [
+      [
+        2.1,
+        202.5
+      ],
+      [
+        2.1,
+        5.1
+      ],
+      [
+        1.6,
+        5.4
+      ]
+    ],
+    [
+      [
+        1.8,
+        234.0
+      ],
+      [
+        1.5,
+        5.0
+      ],
+      [
+        3.1,
+        7.2
+      ]
+    ]
+  ],
+  "fixed_probe_not_production": true,
+  "mode": "each row is one private fresh script, three sequential calls",
+  "native_control": {
+    "binary_sha256": "aed86bd17d65c2cdbc3551f9c3d743d09c7fd022520cd9f37c1ba3bf6b60cdb5",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [],
+    "passed": 1,
+    "postgres": "160016"
+  },
+  "precheck_only": true,
+  "script_bytes": 280,
+  "script_sha256": "e8764a8efec666fe24867205f0fb9a5638cecd6882f840a62ca83df0ce40d4cb",
+  "source": "3b69b13:tests/m5_assistance.rs",
+  "timing": {
+    "binary_sha256": "f6fd6eb681a0c9650d124637f367a0c13798944323ad8b272242a74e2dda1244",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "completed_at_return": false,
+        "completed_later": true,
+        "delayed": {
+          "result": "timeout",
+          "us": 502540
+        },
+        "observed_completion": true,
+        "pairs": [
+          {
+            "first": {
+              "result": "allow",
+              "us": 210864
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 383151
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 9113
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 215817
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7222
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6618
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 238735
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 8029
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 9124
+            }
+          },
+          {
+            "first": {
+              "result": "timeout",
+              "us": 501090
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 12279
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 221738
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 223962
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6999
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 8488
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 268991
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 14075
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 8195
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 232246
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7207
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 7652
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 274280
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 8547
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 8039
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 220093
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7400
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6952
+            }
+          },
+          {
+            "first": {
+              "result": "timeout",
+              "us": 502553
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 13018
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 199122
+            }
+          },
+          {
+            "first": {
+              "result": "timeout",
+              "us": 502950
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 8664
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 205383
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 410716
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7583
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 8805
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 432042
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7110
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 7688
+            }
+          },
+          {
+            "first": {
+              "result": "timeout",
+              "us": 502924
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 8606
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 153308
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 429922
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 13952
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6846
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 424041
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 5831
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 7179
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 436576
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6031
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 15125
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 237426
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 8577
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 12187
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 225175
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 9424
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 8925
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 241122
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7415
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6813
+            }
+          },
+          {
+            "first": {
+              "result": "timeout",
+              "us": 503429
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 10445
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 100280
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 258744
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 10457
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 13210
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 254963
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 14437
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 9521
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 234962
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7620
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 8784
+            }
+          }
+        ],
+        "phase": "paired-oracle",
+        "timeout_ms": 500
+      }
+    ],
+    "passed": 1,
+    "postgres": "160016"
+  }
+}

@@ -97,15 +97,18 @@ pub(crate) async fn put_decision_routing(
     State(state): State<AppState>,
     principal: AuthenticatedPrincipal,
     Path(case_id): Path<String>,
+    headers: HeaderMap,
     payload: Result<Json<PutDecisionRoutingRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_scope(&principal, "workflow.execute")?;
     let case_id = parse_uuid(&case_id)?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
-    let result = decision_handoff::put_decision_routing(
+    let key = idempotency_key(&headers)?;
+    let result = decision_handoff::put_decision_routing_with_key(
         &state.pool,
         principal.principal_id.into_uuid(),
         case_id,
+        &key,
         body,
     )
     .await?;
@@ -193,17 +196,20 @@ pub(crate) async fn supersede_decision_question(
     State(state): State<AppState>,
     principal: AuthenticatedPrincipal,
     Path((case_id, question_id)): Path<(String, String)>,
+    headers: HeaderMap,
     payload: Result<Json<SupersedeQuestionRequest>, JsonRejection>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_scope(&principal, "workflow.execute")?;
     let case_id = parse_uuid(&case_id)?;
     let question_id = parse_uuid(&question_id)?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
+    let key = idempotency_key(&headers)?;
     let view = decision_handoff::supersede_decision_question(
         &state.pool,
         principal.principal_id.into_uuid(),
         case_id,
         question_id,
+        &key,
         body,
     )
     .await?;

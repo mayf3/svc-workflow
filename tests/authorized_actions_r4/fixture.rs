@@ -19,7 +19,7 @@ fn edge(key:&str,source:&str,target:&str,effect:&str)->RawTransitionDefinition {
 }
 pub async fn setup(pool:&PgPool,model:i16)->Fixture { setup_variant(pool,model,false).await }
 pub async fn setup_variant(pool:&PgPool,model:i16,work_owner:bool)->Fixture {
-    setup_with_gate(pool,model,work_owner,AdmissionGate::disabled()).await
+    setup_with_gate(pool,model,work_owner,crate::common::admitting_gate()).await
 }
 pub async fn setup_with_gate(pool:&PgPool,model:i16,work_owner:bool,gate:AdmissionGate<'_>)->Fixture {
     let agent=Uuid::new_v4();let owner=Uuid::new_v4();let outsider=Uuid::new_v4();let coordinator=Uuid::new_v4();let domain=Uuid::new_v4();

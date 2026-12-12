@@ -106,6 +106,55 @@ async fn current_proof(
            AND r.disposition->>'responsiblePrincipalId'=d.human_principal_id::text
            AND w.current_node_visit_id=b.node_visit_id AND NOT w.cancelled AND w.archived_at IS NULL {lock}"
     )).bind(case_id).bind(actor).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or_else(denied)?;
+    verify_evidence(tx, actor, case_id, writing, routing).await
+}
+
+/// A successor stays on the original Case and classification revision. Its
+/// current version, actual draft, publisher and recipient need a fresh match.
+/// This checks facts only. It creates no second escalation or authority.
+pub(super) async fn revision_proof(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    case_id: Uuid,
+    question_id: Uuid,
+    draft: &QuestionDraft,
+    refs: &Value,
+) -> Result<ApprovedEscalationDraft, AssistanceError> {
+    let digest = compute_question_draft_digest(draft).map_err(|_| denied())?;
+    let routing = sqlx::query_as::<_, Routing>(
+        "SELECT q.source_decision_revision AS decision_revision, $3::jsonb AS evidence_refs,
+                $4::jsonb AS question_draft, $5::text AS question_draft_digest,
+                w.workflow_state_version, d.designation_epoch, d.human_principal_id AS recipient
+         FROM workflow_decision_questions q
+         JOIN workflow_m5_case_births b USING(assistance_case_id, domain_id, workflow_instance_id, node_visit_id)
+         JOIN workflow_instances w USING(workflow_instance_id, domain_id)
+         JOIN workflow_decision_human_designations d ON d.domain_id=q.domain_id
+             AND d.human_principal_id=$6 AND d.active
+         WHERE q.assistance_case_id=$1 AND q.question_id=$2 AND b.managed
+           AND q.source_decision_revision IS NOT NULL AND w.current_node_visit_id=q.node_visit_id
+           AND NOT w.cancelled AND w.archived_at IS NULL
+         FOR SHARE OF d",
+    )
+    .bind(case_id)
+    .bind(question_id)
+    .bind(refs)
+    .bind(sqlx::types::Json(draft))
+    .bind(digest)
+    .bind(draft.recipient_designation_ref)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?
+    .ok_or_else(denied)?;
+    verify_evidence(tx, actor, case_id, true, routing).await
+}
+
+async fn verify_evidence(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    case_id: Uuid,
+    writing: bool,
+    routing: Routing,
+) -> Result<ApprovedEscalationDraft, AssistanceError> {
     let draft: QuestionDraft =
         serde_json::from_value(routing.question_draft).map_err(|_| denied())?;
     if draft.prompt.trim().is_empty()

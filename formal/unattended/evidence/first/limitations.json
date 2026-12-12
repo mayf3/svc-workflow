@@ -1,0 +1,14 @@
+{
+  "run_commit": "0ab1418b5a53e9d54de2444f0e50ae3b01232374",
+  "index_sha256": "687349dd2aaac33e7c88a04815d9a95a1ebaf8edccac5f8e6cdb110321eb2c8d",
+  "result": "Passed original controls on the recorded run. Not qualified under stronger admission.",
+  "scope": "Detached copies only after exit. The first run's actual facts were not edited.",
+  "gate": "differential.compare_exercise at 0ab1418",
+  "invalid_records_accepted": [
+    "delivery_sha256 changed to 64 copies of a",
+    "first ticks_after_restarts changed from 3 to 0",
+    "root.json digest changed to zero after delivery and the chain recomputed",
+    "seed increased by one"
+  ],
+  "external_post_exit_database_check": "NOT_IN_FIRST_RUN"
+}

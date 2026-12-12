@@ -309,6 +309,30 @@ pub fn test_database_url() -> String {
     std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| TEST_DATABASE_URL.to_string())
 }
 
+/// Allow the isolated UDS only when the explicit fixture role, socket
+/// directory and port agree. Never fall back to a user database.
+#[allow(dead_code)]
+pub fn isolated_socket(options: &sqlx::postgres::PgConnectOptions) -> bool {
+    let Some(socket) = options.get_socket() else { return false };
+    let pg_host = std::env::var_os("PGHOST").map(std::path::PathBuf::from);
+    socket.is_absolute()
+        && pg_host.as_ref() == Some(socket)
+        && std::env::temp_dir().parent() == Some(socket.as_path())
+        && std::env::var("PGPORT").ok().as_deref() == Some(&options.get_port().to_string())
+        && socket.join(format!(".s.PGSQL.{}", options.get_port())).exists()
+        && options.get_username() == "unattended_fixture"
+}
+
+/// Optional pre-allocated test port when the sandbox permits only named
+/// fixture listeners. Other integration environments still use an ephemeral one.
+#[allow(dead_code)]
+pub fn isolated_http_addr() -> (&'static str, u16) {
+    let port = std::env::var("M503B_STUB_PORT_4")
+        .map(|p| p.parse::<u16>().expect("isolated test service port"))
+        .unwrap_or(0);
+    ("127.0.0.1", port)
+}
+
 /// Scheme + credentials + host portion of the test database URL (without
 /// the database name), e.g. `postgres://postgres:postgres@localhost:55432`.
 pub fn test_database_base() -> String {

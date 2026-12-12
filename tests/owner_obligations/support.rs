@@ -4,11 +4,13 @@ pub async fn pool() -> PgPool {
         .with_env_filter("error")
         .try_init();
     let base = common::test_database_base();
-    assert!(
-        base.contains("@127.0.0.1:") || base.contains("@localhost:"),
-        "only explicit loopback isolated PG"
-    );
     let configured_url = common::test_database_url();
+    let options: sqlx::postgres::PgConnectOptions = configured_url.parse().unwrap();
+    let local = match options.get_socket() {
+        Some(_) => common::isolated_socket(&options),
+        None => base.contains("@127.0.0.1:") || base.contains("@localhost:"),
+    };
+    assert!(local, "only explicit loopback or private socket isolated PG");
     let configured_database = configured_url.rsplit('/').next().unwrap_or_default();
     assert!(
         configured_database == "svc_obl_20261029_impl"

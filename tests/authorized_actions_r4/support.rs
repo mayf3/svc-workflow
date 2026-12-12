@@ -137,10 +137,15 @@ pub fn persist_probe(name: &str, value: &Value) {
     eprintln!("RAW_PROBE_RECORD path={path}");
 }
 
-/// Every matrix case owns a new database on the one delegated loopback cluster.
+/// Each case owns a fresh DB, on the original loopback fixture or the
+/// separately verified private UDS fixture used by the offline review.
 pub async fn fresh_pool(label:&str)->PgPool {
     let dsn=std::env::var("TEST_DATABASE_URL").expect("explicit isolated DSN");
-    assert!(dsn.starts_with("postgres://swaar4@127.0.0.1:55483/"));
+    let options: sqlx::postgres::PgConnectOptions = dsn.parse().unwrap();
+    assert!(dsn.starts_with("postgres://swaar4@127.0.0.1:55483/") ||
+        (dsn.starts_with("postgres://unattended_fixture@") &&
+         dsn.ends_with("/svc_prereq_20261029_impl_unattended") &&
+         crate::common::isolated_socket(&options)));
     let base=dsn.rsplit_once('/').unwrap().0;
     let db=format!("aa_r4_{}_{}",label,Uuid::new_v4().simple());
     let admin=PgPool::connect(&format!("{base}/postgres")).await.unwrap();
@@ -148,7 +153,7 @@ pub async fn fresh_pool(label:&str)->PgPool {
     admin.close().await;
     let p=PgPool::connect(&format!("{base}/{db}")).await.unwrap();
     sqlx::migrate::Migrator::new(std::path::Path::new("migrations")).await.unwrap().run(&p).await.unwrap();
-    persist_probe(&format!("database-{db}"),&json!({"database":db,"label":label,"port":55483}));
+    persist_probe(&format!("database-{db}"),&json!({"database":db,"label":label,"port":options.get_port()}));
     p
 }
 /// Independent full-table read proves detail does not reserve receipts or change side effects.

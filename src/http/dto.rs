@@ -397,10 +397,10 @@ pub fn detail_response(detail: WorkflowInstanceDetail) -> serde_json::Value {
         WorkflowInstanceDetail::Full(detail) => {
             serde_json::json!({ "visibility": "full", "detail": detail })
         }
-        WorkflowInstanceDetail::HistoricalParticipant(detail) => serde_json::json!({
-            "visibility": "historical_participant",
-            "detail": detail
-        }),
+        WorkflowInstanceDetail::HistoricalParticipant(detail) => {
+            use crate::application::workflow_instance::authorized_actions::AuthorizedInstanceDetail;
+            serde_json::json!(AuthorizedInstanceDetail::HistoricalParticipant(detail))
+        }
     }
 }
 
