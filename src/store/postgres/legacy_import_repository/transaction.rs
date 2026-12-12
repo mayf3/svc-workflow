@@ -192,6 +192,10 @@ pub async fn import(
         .bind_statement_deadline(&mut tx)
         .await
         .map_err(|error| LegacyImportError::StorageError(error.to_string()))?;
+    // Validation locks principals for update. Acquire the identity barrier
+    // before the receipt can reference a principal.
+    super::super::publication::global(&mut tx)
+        .await.map_err(|error| LegacyImportError::StorageError(error.to_string()))?;
     let acquired = receipt::acquire(&mut tx, actor, &key, COMMAND_TYPE, request_hash).await?;
     let access = match validation::validate_access(&mut tx, &command).await {
         Ok(value) => value,

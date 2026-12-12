@@ -26,6 +26,8 @@ pub(crate) async fn create_on_tx(
         };
     }
     validation_result!(validation_helpers::validate_request_sizes(&cmd));
+    crate::store::postgres::publication::version(tx, definition_version_uuid)
+        .await.map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
     let version_info = validation_result!(
         lock_and_validate_version(tx, definition_version_uuid, domain_uuid).await
     );

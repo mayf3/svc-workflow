@@ -16,6 +16,8 @@ mod source_controls;
 #[path = "owner_obligations/support.rs"]
 #[allow(dead_code)]
 mod support;
+#[path = "m5_assistance/writer_order.rs"]
+mod writer_order;
 
 use axum::{
     body::{to_bytes, Body},
@@ -465,6 +467,7 @@ async fn m5_assistance_contract() {
     for (name, row) in rows() {
         compare(&p, &m, name, &row).await;
     }
+    writer_order::run(&p, &m).await;
     source_controls::run(&p, &m).await;
     boundaries::first_enrollment(&p).await;
     boundaries::temporal(&p, &m).await;

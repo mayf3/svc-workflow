@@ -135,6 +135,7 @@ async fn admit_create(
     .await
     .map_err(storage)?
     .ok_or(AssistanceError::AssistanceCaseNotFoundOrNotVisible)?;
+    crate::store::postgres::publication::instance(tx, source).await.map_err(storage)?;
     let src = lock_instance(tx, source).await?;
     if effective_owner(tx, src.domain_id).await? != actor {
         return Err(AssistanceError::NotDomainOwner);

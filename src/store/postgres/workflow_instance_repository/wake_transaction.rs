@@ -394,6 +394,8 @@ pub async fn wake_dispatch_intent_atomically(
     }
 
     // ---------------------------------------------------------------
+    super::super::publication::instance(&mut tx, instance_uuid)
+        .await.map_err(|e| WakeDispatchIntentError::StorageError(e.to_string()))?;
     // Step 4: Lock the instance and read projections.
     // ---------------------------------------------------------------
     let instance_row: Option<(

@@ -326,6 +326,9 @@ pub async fn rewind_original_eligibility(
     command_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
+    sqlx::query("SELECT workflow_m5_writer(w.domain_id) FROM workflow_responsibility_records r
+                 JOIN workflow_instances w USING(workflow_instance_id) WHERE r.responsibility_id=$1")
+        .bind(responsibility_id).execute(&mut *tx).await?;
     let row: Option<(String, Option<Uuid>, Uuid, String)> = sqlx::query_as(
         "SELECT effect_evidence, node_visit_id, workflow_instance_id, status
            FROM workflow_responsibility_records

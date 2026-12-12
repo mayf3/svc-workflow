@@ -70,6 +70,8 @@ pub(crate) async fn admit(
     if source == child {
         return Err(conflict());
     }
+    // An invalid cross-domain pair must not invert the two scope locks either.
+    crate::store::postgres::publication::pair(tx, source, child).await.map_err(storage)?;
     // All competing binders lock both instances in a deterministic UUID order.
     let mut ids = [source, child];
     ids.sort();

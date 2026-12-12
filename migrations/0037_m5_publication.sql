@@ -21,6 +21,18 @@ BEGIN
     END IF;
 END $$;
 
+-- Receipt acquisition references the actor. Enter the shared side *before*
+-- the FK can take KEY SHARE on principals. Identity writers take the global
+-- exclusive barrier before locking a principal, never by upgrading afterwards.
+-- This neither locks the target instance nor changes receipt-first semantics.
+CREATE FUNCTION workflow_m5_receipt_entry() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(51303, 1);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER m5_before_receipt BEFORE INSERT ON workflow_command_receipts
+FOR EACH STATEMENT EXECUTE FUNCTION workflow_m5_receipt_entry();
+
 CREATE FUNCTION workflow_m5_invalidate(target UUID, expire_grants boolean DEFAULT false)
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN

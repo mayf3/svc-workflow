@@ -190,6 +190,7 @@ impl PgDefinitionRepository {
         policy_command: Option<uuid::Uuid>,
         policy_actor: Option<uuid::Uuid>,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        super::super::publication::version(tx, version_id).await.map_err(map_db_error)?;
         sqlx::query("SELECT d.domain_id FROM workflow_definitions f JOIN workflow_definition_versions v USING(workflow_definition_id) JOIN domains d USING(domain_id) WHERE v.definition_version_id=$1 FOR UPDATE OF d").bind(version_id).fetch_optional(&mut **tx).await.map_err(map_db_error)?;
         let actor_enabled: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM principals WHERE principal_id=$1 AND enabled)",
@@ -387,6 +388,7 @@ impl PgDefinitionRepository {
         deprecation_reason: Option<&str>,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
         let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        super::super::publication::version(&mut tx, version_id).await.map_err(map_db_error)?;
 
         // Lock + verify PUBLISHED status
         let version: Option<WorkflowDefinitionVersion> =
@@ -479,6 +481,7 @@ impl PgDefinitionRepository {
         actor_principal_id: uuid::Uuid,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
         let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        super::super::publication::version(&mut tx, version_id).await.map_err(map_db_error)?;
 
         // Lock + verify PUBLISHED or DEPRECATED status
         let version: Option<WorkflowDefinitionVersion> =

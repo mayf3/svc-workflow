@@ -109,6 +109,8 @@ pub async fn rebuild_projection(
     )
     .await?;
 
+    super::super::publication::instance(&mut tx, instance_id)
+        .await.map_err(|error| RecoveryError::StorageError(error.to_string()))?;
     let instance = match snapshot::lock_instance(&mut tx, instance_id).await {
         Ok(instance) => instance,
         Err(RecoveryError::InstanceNotFound) => {

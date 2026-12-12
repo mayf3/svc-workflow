@@ -37,6 +37,7 @@ impl PgDefinitionRepository {
     ) -> Result<(), DefinitionError> {
         let mut tx = self.pool.begin().await.map_err(map_db_error)?;
 
+        super::super::publication::version(&mut tx, version_id).await.map_err(map_db_error)?;
         // Lock version and verify DRAFT
         let version: Option<(String, i16, Option<serde_json::Value>)> = sqlx::query_as(
             "SELECT version_status::TEXT, semantic_model_version, context_schema FROM workflow_definition_versions WHERE definition_version_id = $1 FOR UPDATE",

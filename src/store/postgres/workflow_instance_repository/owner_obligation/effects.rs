@@ -81,10 +81,8 @@ pub async fn execute(
     body: Execute,
 ) -> Result<Value, OwnerError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    if body.operation.key == "workflow.assistance.escalate_to_human" {
-        crate::store::postgres::decision_handoff::escalation::lock_instance_domain(&mut tx, instance)
-            .await.map_err(storage)?;
-    }
+    crate::store::postgres::publication::instance(&mut tx, instance)
+        .await.map_err(storage)?;
     // Lock mutable authority and invocation coordinates before claim; no model identity in body.
     sqlx::query("SELECT d.domain_id FROM workflow_instances w JOIN domains d USING(domain_id) WHERE w.workflow_instance_id=$1 FOR UPDATE OF d").bind(instance).fetch_optional(&mut *tx).await.map_err(storage)?;
     let ids:Vec<Uuid>=sqlx::query_scalar("SELECT w.workflow_instance_id FROM workflow_instances w WHERE w.workflow_instance_id=$1 OR w.workflow_instance_id=(SELECT c.workflow_instance_id FROM workflow_owner_managed_instances m JOIN workflow_assistance_cases c ON c.assistance_case_id=m.case_id WHERE m.workflow_instance_id=$1) ORDER BY w.workflow_instance_id FOR UPDATE").bind(instance).fetch_all(&mut *tx).await.map_err(storage)?;

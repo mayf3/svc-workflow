@@ -26,7 +26,6 @@ pub(crate) async fn request_assistance(
         Ok(owned) => owned,
         Err(result) => return result,
     };
-    escalation::lock_instance_domain(&mut tx, instance_id).await.map_err(storage)?;
     let payload = match validate_payload(&command.request) {
         Ok(payload) => payload,
         Err(error) => return deterministic_failure(tx, command_id, error).await,
@@ -243,11 +242,9 @@ async fn owner_action(
     }
     let acquired =
         acquire_receipt(&mut tx, actor, idempotency_key, command_type, request_hash).await?;
-    if escalating {
-        escalation::lock_case_domain(&mut tx, case_id).await.map_err(storage)?;
-        if !matches!(acquired, ReceiptAcquire::Owned(_)) {
-            require_case_readback(&mut tx, case_id, actor).await?;
-        }
+    if escalating && !matches!(acquired, ReceiptAcquire::Owned(_)) {
+        crate::store::postgres::publication::case(&mut tx, case_id).await.map_err(storage)?;
+        require_case_readback(&mut tx, case_id, actor).await?;
     }
     let (mut tx, command_id) = match replay_or_ownership(tx, acquired).await {
         Ok(owned) => owned,
@@ -610,6 +607,7 @@ pub(crate) async fn adopt_stock_owner_intake(
         Ok(v) => v,
         Err(v) => return v,
     };
+    crate::store::postgres::publication::case(&mut tx, case_id).await.map_err(storage)?;
     let row: Option<(Uuid, Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT assistance_case_id, workflow_instance_id, node_visit_id, status, created_at
          FROM workflow_assistance_cases WHERE assistance_case_id=$1 FOR UPDATE",

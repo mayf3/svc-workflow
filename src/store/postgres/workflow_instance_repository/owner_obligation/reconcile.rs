@@ -284,6 +284,8 @@ async fn materialize(
     intent: Uuid,
 ) -> Result<Option<Value>, OwnerError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    crate::store::postgres::publication::intent(&mut tx, intent)
+        .await.map_err(storage)?;
     // Same Domain fence as actual Owner replacement, before taking responsibility.
     let domain:Uuid=sqlx::query_scalar("SELECT d.domain_id FROM workflow_owner_obligation_intents i JOIN workflow_instances w ON w.workflow_instance_id=i.source_instance_id JOIN domains d USING(domain_id) WHERE i.intent_id=$1 FOR UPDATE OF d").bind(intent).fetch_one(&mut *tx).await.map_err(storage)?;
     let i: Value = sqlx::query_scalar(

@@ -322,8 +322,7 @@ pub async fn set_domain_cohort(
     actor: Uuid,
 ) -> Result<serde_json::Value, ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
-    sqlx::query("SELECT workflow_m5_writer($1)").bind(domain_id)
-        .execute(&mut *tx).await.map_err(storage_err)?;
+    super::publication::domain(&mut tx, domain_id).await.map_err(storage_err)?;
     require_domain_owner(&mut tx, domain_id, actor).await?;
     sqlx::query(
         "INSERT INTO workflow_decision_cohorts (domain_id, enabled, updated_by_principal_id, updated_at)
@@ -349,8 +348,7 @@ pub async fn set_human_designation(
     actor: Uuid,
 ) -> Result<serde_json::Value, ApiError> {
     let mut tx = pool.begin().await.map_err(storage_err)?;
-    sqlx::query("SELECT workflow_m5_writer($1)").bind(domain_id)
-        .execute(&mut *tx).await.map_err(storage_err)?;
+    super::publication::domain(&mut tx, domain_id).await.map_err(storage_err)?;
     require_domain_owner(&mut tx, domain_id, actor).await?;
     let epoch: i64 = sqlx::query_scalar(
         "INSERT INTO workflow_decision_human_designations
@@ -426,7 +424,7 @@ pub async fn put_decision_routing(
     };
 
     let mut tx = pool.begin().await.map_err(storage_err)?;
-    escalation::lock_case_domain(&mut tx, case_id).await.map_err(storage_err)?;
+    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
     let case_row: Option<(Uuid, Uuid, Uuid, String, i32)> = sqlx::query_as(
         "SELECT wi.domain_id, c.workflow_instance_id, c.node_visit_id, c.status, wi.workflow_state_version
          FROM workflow_assistance_cases c
@@ -613,6 +611,7 @@ pub async fn put_custody(
         ));
     }
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
     let receipt = req
         .receipt_ref
         .unwrap_or_else(|| format!("custody:{request_id}"));
@@ -947,6 +946,7 @@ pub async fn supersede_decision_question(
         .map_err(|_| ApiError::unprocessable("invalid_question", "invalid options"))?;
 
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
     let row: Option<(Uuid, Uuid, Uuid, i32, i32, String, DateTime<Utc>, DateTime<Utc>)> =
         sqlx::query_as(
             "SELECT q.domain_id, q.workflow_instance_id, q.node_visit_id, q.current_revision,
@@ -1164,6 +1164,7 @@ pub async fn submit_decision_answer(
     }
 
     let mut tx = pool.begin().await.map_err(storage_err)?;
+    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
 
     #[derive(FromRow)]
     struct QLock {

@@ -49,6 +49,7 @@ pub(crate) async fn upsert_principal_projection(
     // A constant lock serialises all self-projections, which is acceptable
     // since this is not a hot path.
     let mut tx = pool.begin().await.map_err(storage)?;
+    super::publication::global(&mut tx).await.map_err(storage)?;
     sqlx::query("SELECT pg_advisory_xact_lock(8601117002)")
         .execute(&mut *tx)
         .await

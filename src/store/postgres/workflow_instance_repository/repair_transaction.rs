@@ -167,6 +167,8 @@ pub async fn repair_context_atomically(
         .map_err(|e| RepairContextError::StorageError(e.to_string()))?;
 
     // ------------------------------------------------------------------
+    super::super::publication::instance(&mut tx, cmd.workflow_instance_id)
+        .await.map_err(|e| RepairContextError::StorageError(e.to_string()))?;
     // 1. Lock and read the instance (guards: not cancelled / not archived)
     // ------------------------------------------------------------------
     let instance: Option<(

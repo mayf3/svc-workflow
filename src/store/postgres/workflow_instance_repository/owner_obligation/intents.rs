@@ -289,11 +289,13 @@ pub(crate) async fn policy_escalation(
     .await?;
     Ok(true)
 }
-/// Match the actual Owner-replacement Domain fence before instance locks.
+/// Publication precedes the conditional Owner-replacement Domain fence
+/// and the instance lock, even for instances outside managed policy.
 pub(crate) async fn fence(
     tx: &mut Transaction<'_, Postgres>,
     instance: Uuid,
 ) -> Result<(), sqlx::Error> {
+    crate::store::postgres::publication::instance(tx, instance).await?;
     sqlx::query("SELECT d.domain_id FROM workflow_instances w JOIN domains d USING(domain_id) WHERE w.workflow_instance_id=$1 AND (EXISTS(SELECT 1 FROM workflow_owner_policy_approvals p WHERE p.source_definition_version_id=w.definition_version_id) OR EXISTS(SELECT 1 FROM workflow_owner_managed_instances m WHERE m.workflow_instance_id=w.workflow_instance_id) OR EXISTS(SELECT 1 FROM workflow_owner_dependency_origins o WHERE o.created_instance_id=w.workflow_instance_id)) FOR UPDATE OF d").bind(instance).fetch_optional(&mut **tx).await?;
     Ok(())
 }

@@ -11,31 +11,6 @@ fn denied() -> AssistanceError {
     AssistanceError::DecisionRoutingGuardFailed("decision routing guard failed".into())
 }
 
-// Enter the same serialization domain as the configuration and invalidation
-// writers *before* taking business locks. Scope is rechecked on locked facts.
-pub(crate) async fn lock_instance_domain(
-    tx: &mut Transaction<'_, Postgres>,
-    instance: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT workflow_m5_writer(domain_id) FROM workflow_instances WHERE workflow_instance_id=$1")
-        .bind(instance).execute(&mut **tx).await?;
-    Ok(())
-}
-
-pub(crate) async fn lock_case_domain(
-    tx: &mut Transaction<'_, Postgres>,
-    case_id: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "SELECT workflow_m5_writer(w.domain_id) FROM workflow_assistance_cases c
-         JOIN workflow_instances w USING(workflow_instance_id) WHERE c.assistance_case_id=$1",
-    )
-    .bind(case_id)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
 pub(crate) async fn birth(
     tx: &mut Transaction<'_, Postgres>,
     case_id: Uuid,

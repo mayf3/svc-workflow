@@ -12,6 +12,7 @@ pub mod migrations;
 pub mod outbox;
 pub mod pool;
 pub mod provisioning_repository;
+pub(crate) mod publication;
 pub mod repository_rows;
 pub mod responsibility_chain;
 pub mod responsibility_worker;
