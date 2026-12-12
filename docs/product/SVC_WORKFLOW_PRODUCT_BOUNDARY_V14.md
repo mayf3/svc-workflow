@@ -1,6 +1,6 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V14
-status: accepted
+status: superseded
 accepted_by: Root
 accepted_date: "2026-12-12"
 accepted_proposal_head: 7e2fc2477c58b8896554b8db757175cbcea87caa
@@ -12,7 +12,7 @@ implementation_authority: none
 production_apply_authority: none
 supersedes:
   - SVC_WORKFLOW_PRODUCT_BOUNDARY_V13
-superseded_by: null
+superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V15
 owners:
   - mayf3
 date: 2026-12-12
