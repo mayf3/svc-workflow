@@ -88,3 +88,32 @@ SELF_ISSUED_BY_ACTING_AGENT = NO
 2. 开发 Agent 在单独工作树定位默认值风险并增加回归，检查已释放、无风险、未知、正反转存和异键。只在隔离端创建合成尝试和不含业务材料的代次直方图。校验源码与安装字节，禁用网络与原服务目录写入。按高水、原键读回、前后版本及原单可重入逐项比较。不得把测试的肯定答复交回生产。
 3. Lean 4 复查压力前提、反例和必要条件。独立读回核查测试分布、每次观测、反例和验收结论。用已接受的同一权威重跑原九组隔离验收和升级恢复，检查作业、回执、故障、欠账和无干预证据。错误须在新隔离运行中复核，不能修改封存结果。
 4. 变更仅覆盖本仓本地组件和验证面。执行完成后清退私有试验进程，保留可审查记录。以精确头独立审查、固定主干、重读合并结果收尾。遇到未决条件保持关闭。此处不授予第三方写权、线上启用或人工接管。
+
+## 补充前置复核
+
+两位独立审查者在实施头 `0342e87d52b9e6860b5a51b7d7bef9822081e669` 均给出 REVISE。显式无损可能盖过同键反证，旧读回可以复用于另一次重启。对照只有状态时还可能把终态内部不同结果投影到同一值。这些反例都落在原有正面验证与冲突拒绝义务内。重新核实受控范围、前述权威对象与委托不变。该头的通过结果只用作负对照。
+
+```text
+SPEC_GOVERNANCE_MODE = PREFLIGHT
+TASK_ID = OC-PIN-20261213
+TARGET_REPOSITORY = mayf3/svc-workflow
+BASE_HEAD = bac87deb34f6a3c2ba800cdf750134c46d5fa3d0
+CURRENT_BASE_HEAD = bac87deb34f6a3c2ba800cdf750134c46d5fa3d0
+REVIEW_TARGET_HEAD = 0342e87d52b9e6860b5a51b7d7bef9822081e669
+AUTHORITY_ACTION = REUSE
+PRIMARY_AUTHORITY = SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1 @ 1d4ccbe2229ec6d118b482d7d5866a7f65430902
+AUTHORITY_ACCEPTED_IN_BASE = YES
+IMPLEMENTATION_AUTHORITY = contracts
+PLAN_LEVEL = EXEC_PLAN
+ASSURANCE_LEVEL = CONTROLLED
+EXECUTION_MANDATE = VALID
+MUTATION_AUTHORIZATION = VALID
+SPEC_GAP_DEPENDENCY = NONE
+BASE_IMPACT = BOUNDED
+IMPLEMENTATION_ALLOWED = YES
+MERGE_READY = NO
+OPERATION_ALLOWED = NO
+NEXT_ACTION = CONTINUE
+```
+
+前述未变字段和 OC-PIN-20261213-RUN 继续适用。核验未释放尝试的冲突，绑定候选、本次重启和其后原生读回。增加重启前、同刻、错候选、错重启、整组重用和同状态异结果对照。在私有演练内把本地修复发起者的原生执行记录带过实际版本读回，核对原键和原判词。不得更换真实存储或创建新权威。

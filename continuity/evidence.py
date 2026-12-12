@@ -437,6 +437,23 @@ class Continuity(Fact):
 
 
 @record
+class Restart(Fact):
+    """Host-pinned candidate, unique intent/generation token and restart completion time."""
+
+    candidate: Ref
+    token: Ref
+    at: int
+
+
+@record
+class RestartRead(Fact):
+    """Original authority's answer obtained for this particular restart."""
+
+    restart: Restart
+    result: Termination
+
+
+@record
 class Reader(Fact):
     candidate: Ref
     recovered: Continuity
@@ -447,6 +464,7 @@ class Reader(Fact):
     # generation or a retained archive alone leaves the risk unclassified.
     would_discard: bool | None = None
     pre_restart: tuple[Termination, ...] = ()
+    restart: Restart | None = None
 
 
 @record
