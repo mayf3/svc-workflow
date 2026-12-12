@@ -108,3 +108,26 @@ NEXT_ACTION = CONTINUE
 ```
 
 本地实测只保留固定实验夹具。原始材料、接收授权和声明由既有权威分别拥有。原生引用的兼容性探针不能充当带有工作台和域承诺的真实收据。各域分开记账，验证器只能依据该域本次恢复的原始观察确证本次结果。不同域需要核对同一发布版本时，独立的特定读权缺失只阻断依赖该读权的单据。
+
+## 原任务送达条件的差分
+
+2026-12-13 02:19 +08，在 `f643dbbfa146c10cb6f76531a274bce4db5695f2` 重新对照原任务的三个验收项。已发布、通过预检、调度交回成功与通知有其独立事实。此前选择不要求通知的受控例只能证明绑定和执行，不能用来评价要求验证通知或实际消费升级图的原任务。扩充隔离探针，不变更组件、真实作业或角色。沿用前述同一基线、执行计划与委托。已有 CTR-OC-001、004、005、007、008 覆盖此处的承诺、真实版本、收件与原键约束，无新增业务语义。
+
+```text
+SPEC_GOVERNANCE_MODE = PREFLIGHT
+TASK_ID = OC-20261213-IMPL
+REVIEW_TARGET_HEAD = f643dbbfa146c10cb6f76531a274bce4db5695f2
+BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+CURRENT_BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+AUTHORITY_ACTION = REUSE
+PRIMARY_AUTHORITY = SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1 @ BASE_HEAD
+SPEC_GAP_DEPENDENCY = NONE
+BASE_IMPACT = NONE
+IMPLEMENTATION_ALLOWED = YES
+MERGE_READY = NO
+OPERATION_ALLOWED = NO
+NEXT_REAL_ACTION = 加入隔离新图试点、原生调度投递记录与回执丢失对照
+NEXT_ACTION = CONTINUE
+```
+
+在独立私库中运行升级图的唯一试点，不能把试点本身计为原单或原稿交付。调度器的投递函数只接入本地记录器。受控接收端独立持有落盘结果。对照落盘前失败和落盘后丢失应答。仍需从原单所在私库复核其实际结果。任何场景均禁止真实消息或外部写入。

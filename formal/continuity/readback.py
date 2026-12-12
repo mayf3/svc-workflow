@@ -9,7 +9,7 @@ import stat
 from bindings import attempt_key, context, e, ref, root_key
 from contract import promise_set
 from continuity.bundle import Private, digest, load
-from partition import ABSENT, partitions
+from partition import ABSENT, NO_PLATFORM, partitions
 from receivers import coordinates
 from recovery import catalog
 from sources import encode, require, sha
@@ -316,6 +316,63 @@ def read_site(site, batch, group, report, inventory, diff):
     )
 
 
+def read_provider(local, batch, inventory):
+    group = partitions(batch["opened"], batch["scenario"])[-1]
+    ctx = context(group)
+    roster = promise_set(group, inventory, batch["planned"] if group[0]["slot"] == 0 else None)
+    permitted = batch["scenario"] not in NO_PLATFORM
+    handles = (
+        sorted(ref("operation", p.root, k) for p in roster.promises for k in p.operations)
+        if permitted
+        else []
+    )
+    file = local / "lab-provider.sqlite3"
+    info = file.lstat()
+    require(
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and info.st_uid == os.geteuid()
+        and stat.S_IMODE(info.st_mode) == 0o600
+        and 0 < info.st_size < 1_000_000,
+        "invalid private provider",
+    )
+    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fd:
+        require(os.path.samestat(os.fstat(fd.fileno()), info), "store swapped")
+        image = fd.read()
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute("PRAGMA temp_store=MEMORY")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.deserialize(image)
+        db.execute("PRAGMA query_only=ON")
+        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "incomplete effect store")
+        readers = db.execute(
+            "SELECT op,subject,epoch,issued,expires FROM readers ORDER BY op"
+        ).fetchall()
+        grants = db.execute("SELECT op,subject,epoch,issued,expires FROM grants ORDER BY op").fetchall()
+        results = db.execute("SELECT op,receipt FROM applied ORDER BY op").fetchall()
+
+    def expected(delta):
+        return [
+            (key, ctx.scope.principal, ctx.scope.epoch, ctx.now - 1, ctx.now + delta) for key in handles
+        ]
+
+    require(
+        set(batch["probed"]) == set(handles)
+        and readers == expected(80)
+        and grants == expected(50)
+        and results == [(k, ref("lab-commit", k)) for k in handles]
+        and batch["provider"] == [[*g, v[1]] for g, v in zip(grants, results, strict=True)],
+        "different original provider ledger or unauthorized lookup",
+    )
+    return dict(
+        image=sha(image),
+        authority=len(grants),
+        checks=len(batch["probed"]),
+        results=len(results),
+        effectDigest=sha(encode(results)),
+    )
+
+
 def read_sites(local, batch, inventory, diff):
     groups = partitions(batch["opened"], batch["scenario"])
     sites = [] if batch["scenario"] in ABSENT else groups
@@ -324,7 +381,8 @@ def read_sites(local, batch, inventory, diff):
         stat.S_ISDIR(info.st_mode)
         and info.st_uid == os.geteuid()
         and stat.S_IMODE(info.st_mode) == 0o700
-        and {x.name for x in local.iterdir()} == {f"site-{i}" for i in range(len(sites))},
+        and {x.name for x in local.iterdir()}
+        == {"scheduler", "lab-provider.sqlite3", *(f"site-{i}" for i in range(len(sites)))},
         "unexpected local recovery sites",
     )
     receipts = [

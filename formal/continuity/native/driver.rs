@@ -110,7 +110,7 @@ async fn connect_private(phase: &str) -> PgPool {
     .await
     .unwrap();
     assert!(private);
-    if matches!(phase, "prepare" | "human" | "fork") {
+    if matches!(phase, "prepare" | "human" | "fork" | "v10-plan") {
         sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
             .await
             .unwrap()
@@ -747,6 +747,8 @@ async fn native_session() {
         "open" => open_cases(&pool, &graphs).await,
         "human" => rows.push(census(&pool, &graphs).await),
         "upgrade" => rows.push(publish_upgrade(&pool, &graphs).await),
+        "v10-plan" => rows.push(plan_canary(&pool, &graphs).await),
+        "v10-apply" => rows.push(apply_canary(&pool).await),
         "split-check" => rows = split_denials(&pool).await,
         "read" => {
             let q = WorkflowQueryService::new(pool.clone());

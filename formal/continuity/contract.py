@@ -13,7 +13,12 @@ SOURCE = e.SourceTarget(
     ref("tree", "continuity", TREE),
     ref("proposed-source", URL, COMMIT, TREE),
 )
-GOALS = ("tested-upgrade", "article-through-reader-test", "test-effect", "test-effect")
+GOALS = (
+    "tested-upgrade-consumed-delivered-once",
+    "article-through-reader-test",
+    "test-effect",
+    "test-effect",
+)
 
 
 def revision(inventory):

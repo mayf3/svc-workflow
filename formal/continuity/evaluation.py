@@ -21,6 +21,7 @@ from bindings import (
 )
 from contract import SOURCE, outcome, promise_set, signed_step, verify_source
 from mission import SCENARIOS
+from dispatch import FAIL, proof_of_test, valid_run
 from partition import ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
 from native import PLANS
 from recovery import catalog, optimize
@@ -126,7 +127,7 @@ def check_configuration(batch, rows, inventory, diff):
             "unexpected scheduler activity",
         )
         return
-    check_schedule(batch, schedule)
+    check_schedule(batch, schedule, inventory)
 
 
 def check_recovery(report, inventory, diff, batch, group):
@@ -184,20 +185,14 @@ def check_publication(version, rows, inventory):
     )
 
 
-def check_schedule(batch, schedule):
+def check_schedule(batch, schedule, inventory):
+    receipt = proof_of_test(batch, inventory)
+    delivery = valid_run(schedule, batch["planned"], receipt, batch["scenario"])
     require(
-        schedule["phase"] == "complete"
-        and schedule["state"] == "succeeded"
-        and schedule["revisions"] == [1, 2, 3, 4]
-        and schedule["call"] == batch["planned"]
-        and schedule["call"]["revision"] == 4
-        and schedule["accepted"] == outcome(repair_cut(batch["after"], batch["scenario"]))
-        and schedule["deliveries"] == 0
-        and schedule["staleRejected"]
-        and schedule["foreignRejected"]
-        and schedule["commit"] == batch["modules"]["head"],
+        schedule["commit"] == batch["modules"]["head"] and delivery == (batch["scenario"] != FAIL),
         "no bound natural scheduler receipt",
     )
+    return delivery
 
 
 def check_native(batch, ctx, i):
@@ -317,6 +312,7 @@ def inspect_edges(batch, i, p):
             sha(encode(batch["recovery"]["audit"][-1])),
             sha(encode(batch["public"])),
             sha(encode(batch["planned"])),
+            sha(encode(batch["schedule"])),
             sha(encode(batch["source"])),
             sha(encode(batch["inventory"])),
         ]
@@ -370,6 +366,13 @@ def version_proofs(ctx, p, batch, inventory):
     source = batch["source"]
     published = batch["public"]
     execution = sha(encode(job))
+    confirmed = check_schedule(batch, job, inventory)
+    require(
+        confirmed
+        and batch["after"][0]["node"] == batch["opened"][0]["goal"]
+        and batch["after"][0]["origin_submissions"] == 1,
+        "disconnected from original repair",
+    )
     target = e.Target(manifests(inventory)[1], *batch["recovery"]["post"][1:])
     readings = manifest_reads(ctx, root, inventory)
     ev = d.VersionEvidence(
@@ -406,7 +409,7 @@ def version_proofs(ctx, p, batch, inventory):
                 plan.task,
                 execution,
                 outcome(repair_cut(batch["after"], batch["scenario"])),
-                job["accepted"] == outcome(repair_cut(batch["after"], batch["scenario"])),
+                confirmed,
             ),
         ),
         (
@@ -598,6 +601,7 @@ def audit(batch, inventory, diff, observation):
         "split-held": [False] * 4,
         "partial": [True, True, False, False],
         "split-no-read": [False, True, True, True],
+        FAIL: [False, True, True, True],
     }.get(batch["scenario"], [True] * 4)
     require(accepted == expected, "wrong original results")
     # This is an isolated observer's arithmetic only. No cross-domain account,
@@ -618,6 +622,8 @@ def audit(batch, inventory, diff, observation):
         executionProbes=sum(len(run) for run in batch["calls"]),
         effects=len(batch["provider"]),
         scheduler=batch["schedule"]["phase"],
+        notification=batch["schedule"].get("deliveryStatus"),
+        received=batch["schedule"].get("deliveries", 0),
         predicates=[
             dict(gap=g.value, source=[s.value for s in g.producers], recheck=g.recheck)
             for g in d.Gap

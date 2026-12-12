@@ -49,13 +49,20 @@ async fn seed(pool: &PgPool, graph: Value, version: i32) -> Task {
 }
 """
     seed = seed.replace("async fn seed(", "async fn seed_local(", 1)
+    # Use the pinned template's setup only. The v10 canary must start with
+    # no instances, so the v9 create command is deliberately excluded.
+    start = seed.index("async fn seed_local(")
+    end = seed.index('    let mut ctx = g["fixtureContext"]', start)
+    blueprint = seed[start:end].replace("seed_local(", "seed_blueprint(").replace(
+        "-> Task {", "-> (Uuid, Uuid, Uuid) {")
+    seed += blueprint + "    (owner, def, dv)\n}\n"
     reads = (OLD / "resume.rs").read_text().split("async fn capture(", 1)[0]
     # The historical projection fork is run only as a separate private
     # control on its own PG. It never sees the enrolled cohort.
     fork = (OLD / "duplicates.rs").read_text().replace(
         'include_str!("all.json")', 'include_str!("fixture/all.json")').replace(
         "common::create_pool().await", 'connect_private("fork").await')
-    return seed + reads + fork + "".join((HERE / f).read_text() for f in ("driver.rs", "controls.rs", "upgrade.rs"))
+    return seed + reads + fork + "".join((HERE / f).read_text() for f in ("driver.rs", "controls.rs", "upgrade.rs", "canary.rs"))
 
 
 def main():
@@ -85,6 +92,7 @@ def main():
                               fixture_sha256=PINS["definitions.json"], crate_sha256=digest(test),
                               driver_sha256=digest(HERE / "driver.rs"), controls_sha256=digest(HERE / "controls.rs"),
                               upgrade_sha256=digest(HERE / "upgrade.rs"),
+                              canary_sha256=digest(HERE / "canary.rs"),
                               migrations={p.name: digest(p) for p in sorted((source / "migrations").glob("*.sql"))})))
 
 

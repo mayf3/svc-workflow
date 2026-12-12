@@ -58,7 +58,7 @@ def _isolate():
 
 
 @lru_cache(maxsize=1)
-def _compile(driver_sha, controls_sha, upgrade_sha, build_sha):
+def _compile(driver_sha, controls_sha, upgrade_sha, canary_sha, build_sha):
     # No ambient database, Git, HTTP or Cargo configuration enters the build.
     env = dict(HOME=str(Path.home()), TMPDIR=str(WORK),
                PATH=f"{Path.home()}/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
@@ -68,7 +68,8 @@ def _compile(driver_sha, controls_sha, upgrade_sha, build_sha):
     info = json.loads(run.stdout)
     _require(info["svc"] == BASE and info["graph_sha256"] == INPUT and
              info["driver_sha256"] == driver_sha and info["controls_sha256"] == controls_sha and
-             info["upgrade_sha256"] == upgrade_sha and digest(HERE / "build.py") == build_sha,
+             info["upgrade_sha256"] == upgrade_sha and info["canary_sha256"] == canary_sha
+             and digest(HERE / "build.py") == build_sha,
              "compiled input drift")
     binary = (WORK / "bin/oc_native_oc_native").read_bytes()
     _require(sha256(binary).hexdigest() == info["binary_sha256"], "compiled binary mismatch")
@@ -84,7 +85,8 @@ def _binary(temp):
             if d.exists() or d.is_symlink():
                 _private(d)
         info, content = _compile(digest(HERE / "driver.rs"), digest(HERE / "controls.rs"),
-                                 digest(HERE / "upgrade.rs"), digest(HERE / "build.py"))
+                                 digest(HERE / "upgrade.rs"), digest(HERE / "canary.rs"),
+                                 digest(HERE / "build.py"))
         record = info.copy()
         binary = temp / "driver"
         with binary.open("xb") as handle:
@@ -234,7 +236,7 @@ class _Lab:
             _require(digest(self._binary) == self._info["binary_sha256"], "changed binary")
             command = [self._binary, "--test-threads=1", "--nocapture", "--exact",
                        "lifecycle_fork" if phase == "fork" else "native_session"]
-            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade"):
+            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade", "v10-plan", "v10-apply"):
                 # The real admission client has only this process's built-in
                 # synthetic directory stub. Nothing else on TCP is available.
                 with socket.socket() as lease:

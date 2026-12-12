@@ -6,6 +6,7 @@ from bindings import context, e
 from contract import promise_set
 from evaluation import check_configuration, version_proofs
 from partition import ABSENT, SPLIT, partitions
+from dispatch import proof_of_test, valid_run
 from readback import check_trace
 from receivers import compare_delivery
 from sources import encode, require, sha
@@ -64,6 +65,53 @@ def probe(facts, inventory, diff):
             "same-content-other-domain",
             lambda: compare_delivery(original, groups[0], inventory, blocked),
         )
+    if facts["schedule"]["phase"] == "withheld":
+        require(facts["trial"] is None, "test without permission")
+    else:
+        expected = proof_of_test(facts, inventory)
+        for key, value in (
+            ("queued", 0),
+            ("attempted", 1),
+            ("instances", 2),
+            ("sent", 1),
+            ("execution_class", "BUSINESS"),
+            ("goal", "sourcing"),
+        ):
+            bad = deepcopy(facts)
+            bad["trial"]["raw"]["article"][key] = value
+            denied("trial-" + key, lambda bad=bad: proof_of_test(bad, inventory))
+        changed = deepcopy(facts)
+        changed["planned"]["run"] += "x"
+        denied("different-trial", lambda: proof_of_test(changed, inventory))
+        for key, value in (
+            ("occurrences", 2),
+            ("version", 9),
+            ("jobRevision", 1),
+            ("artifactSha256", sha(b"wrong")),
+        ):
+            altered = deepcopy(facts["schedule"])
+            altered["durable"][key] = value
+            denied(
+                "durable-" + key,
+                lambda altered=altered: valid_run(
+                    altered, facts["planned"], expected, facts["scenario"]
+                ),
+            )
+        for key, value in (
+            ("deliveryAttempts", 2),
+            ("deliveryTarget", {}),
+            ("deliveryStatus", "unknown"),
+            ("deliveries", 2),
+            ("accepted", sha(b"substituted")),
+        ):
+            altered = deepcopy(facts["schedule"])
+            altered[key] = value
+            denied(
+                "job-" + key,
+                lambda altered=altered: valid_run(
+                    altered, facts["planned"], expected, facts["scenario"]
+                ),
+            )
     if blocked:
         return checks
     for i, group in enumerate(groups):

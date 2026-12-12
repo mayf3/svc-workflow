@@ -14,9 +14,10 @@ import tempfile
 from time import monotonic
 
 from bindings import native_run
+from dispatch import read_actual
 from evaluation import audit, check_configuration, check_start
 from mission import SCENARIOS
-from readback import read_sites
+from readback import read_sites, read_provider
 from origin_checks import probe
 from registry import registry
 from sources import GIT_ENV, HERE, HOME, ROOT, encode, git, require, sha
@@ -131,6 +132,8 @@ def observe(name, folder, pins, inventory, diff):
         seconds=round(monotonic() - tick, 3),
     )
     record["stores"] = read_sites(local, facts, inventory, diff)
+    record["scheduler"] = read_actual(local, facts, inventory)
+    record["provider"] = read_provider(local, facts, inventory)
     record["originChecks"] = probe(facts, inventory, diff)
     controls(facts, inventory, diff)
     assessment = audit(facts, inventory, diff, record)

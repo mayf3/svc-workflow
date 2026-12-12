@@ -10,11 +10,12 @@ import sys
 
 from attest import COMMIT, URL, attest
 from bindings import assistance, collected, context, d, e, manifest_reads, native_run, ref, root_key
-from contract import outcome, promise_set, signed_step, start, verify_source
+from contract import promise_set, signed_step, start, verify_source
+from dispatch import FAIL, LOST, delivery_case, operation, trial_result, valid_run
 from ledger import Core
 from native import laboratory
 from provider import Effects
-from partition import SPLIT, ABSENT, NO_PLATFORM, partitions, publication, repair_cut
+from partition import SPLIT, ABSENT, NO_PLATFORM, partitions, publication
 from recovery import catalog, exchange, install, recover
 from registry import registry
 from schedules import scheduled
@@ -24,6 +25,8 @@ import archive
 SCENARIOS = {
     "held": "installed",
     "partial": "installed",
+    FAIL: "installed",
+    LOST: "upstream",
     "installed": "installed",
     "upstream": "upstream",
     **{name: "installed" for name in sorted(SPLIT)},
@@ -57,6 +60,8 @@ class Mission:
         self.release = None
         self.material = None
         self.call = None
+        self.trial = None
+        self.verified_run = None
         self.decisions = []
         self.resolved = {}
         self.completed = {}
@@ -117,7 +122,17 @@ class Mission:
             start(self.groups[0], self.inventory),
             self.receive,
             admit=self.admit,
+            delivery_case=delivery_case(self.scenario),
+            evidence=self.archive / "scheduler",
         )
+        if self.call is not None:
+            key = operation(self.groups[0], self.inventory, self.call, self.public)
+            receipt = trial_result(self.trial, key, self.public)
+            if valid_run(run, self.call, receipt, self.scenario):
+                self.verified_run = sha(encode(run))
+            # The test transaction and private delivery are over before
+            # considering any request to resolve the original repair.
+            self.consume(self.groups[0])
         after = lab.read()
         require(
             after == lab.read()
@@ -140,6 +155,7 @@ class Mission:
             secondary=self.secondary,
             admission=self.basis,
             schedule=run,
+            trial=self.trial,
             release=self.release,
             recovery=self.recovery,
             material=self.material,
@@ -150,6 +166,7 @@ class Mission:
             after=after,
             effects=self.results,
             provider=self.provider.observe(),
+            probed=list(self.provider.probed),
         )
 
     def local_recovery(self, index):
@@ -187,7 +204,7 @@ class Mission:
             for row, p in zip(group, roster.promises, strict=True)
         }
         self.provider = Effects(
-            self.folder,
+            self.archive,
             self.hosts[-1],
             self.rosters[-1],
             fixture_grants=self.scenario not in NO_PLATFORM,
@@ -227,7 +244,12 @@ class Mission:
     def reason(self, i):
         promise = self.promises[i]
         if i == 0:
-            if self.recovery is None or self.public is None or self.call != self.planned:
+            if (
+                self.recovery is None
+                or self.public is None
+                or self.call != self.planned
+                or self.verified_run is None
+            ):
                 return None
             inventory = registry()
             reads = manifest_reads(self.ctx[i], promise.root, inventory)
@@ -243,6 +265,7 @@ class Mission:
                 sha(encode(self.recovery["audit"][-1])),
                 sha(encode(self.public)),
                 sha(encode(self.call)),
+                self.verified_run,
                 sha(encode(self.tests)),
                 sha(encode(inventory)),
             ]
@@ -345,9 +368,18 @@ class Mission:
             and self.promises[0].versions.chain == (native_run(call),),
             "unexpected scheduler run",
         )
+        from native.canary import run_canary
+
         self.call = call
-        self.consume(self.groups[0])
-        return outcome(repair_cut(self.lab.read(), self.scenario))
+        key = operation(self.groups[0], self.inventory, call, self.public)
+        before = self.lab.read()
+        self.trial = run_canary(key)
+        receipt = trial_result(self.trial, key, self.public)
+        require(
+            self.lab.read() == before and self.lab.upgrade_read() == self.release,
+            "version trial touched original cohort",
+        )
+        return receipt
 
     def consume(self, group):
         for row in group:

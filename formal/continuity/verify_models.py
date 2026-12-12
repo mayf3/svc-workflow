@@ -26,6 +26,7 @@ SECTIONS = {
     "Coherence",
     "CommitBoundary",
     "Origin",
+    "Dispatch",
 }
 
 
@@ -173,6 +174,7 @@ def local_vectors():
         yield "agent-pool", "Assurance.hr " + args, d.hr_agent(l, s, a)
     yield from reviewed_vectors()
     yield from recovery_rights()
+    yield from observation_rights()
     yield from account_vectors()
     yield from authority_vectors()
     for raw in ("a" * 64, "f" * 63, "A" * 64, "1" * 65, "0" * 64, "x" * 64, "0" * 63 + "1"):
@@ -396,11 +398,99 @@ def origin_vectors(batch):
             yield "original-post", f"Origin.verified {expected} {case} {post['old']}", accepted
 
 
+def observation_rights():
+    from provider import Effects
+    from contextlib import closing
+    import sqlite3
+
+    ctx = test_context()
+    key = e.Operation(*(ref("op", i) for i in range(6)))
+    root = ref("root", "provider")
+    p = e.Promise(
+        root, ref("goal", 1), ref("item", 1), ref("v", 1), (ref("out", 1),), operations=(key,)
+    )
+    cohort = e.Roster(ref("cutoff", 1), ref("v", 1), (p,))
+    for read, write, applied in product((True, False), repeat=3):
+        with scratch() as tmp:
+            lab = Effects(tmp, ctx, cohort, fixture_grants=True)
+            if applied:
+                require(lab.apply_once(p), "no first effect")
+            with closing(sqlite3.connect(lab.path)) as db, db:
+                if not read:
+                    db.execute("DELETE FROM readers")
+                if not write:
+                    db.execute("UPDATE grants SET expires=?", (ctx.now,))
+            before = len(lab.probed)
+            report, _ = lab.read(p)
+            require(
+                len(lab.probed) == before + int(read)
+                and (report.effect == e.Outcome.UNKNOWN) == (not read),
+                "lookup before authorization",
+            )
+            condition = f"{flag(read)} {flag(write)} {flag(applied)}"
+            yield "write-grant", "Dispatch.permitted " + condition, report.native_check
+            yield "write-once", "Dispatch.permitted " + condition, lab.apply_once(p)
+            yield (
+                "observe-first",
+                f"Dispatch.visible {flag(read)} {flag(applied)} == some true",
+                (report.effect == e.Outcome.APPLIED),
+            )
+            require(not lab.apply_once(p), "repeated effect")
+
+
+def dispatch_vectors(batch, inventory):
+    from dispatch import FAIL, LOST, arrived, proof_of_test, valid_run
+    from native.canary import verify_canary
+    from dispatch import operation
+    from partition import partitions
+
+    job = batch["schedule"]
+    name = batch["scenario"]
+    if job["phase"] == "withheld":
+        require(batch["trial"] is None and batch["opened"][0] == batch["after"][0], "unearned delivery")
+        return
+    group = partitions(batch["opened"], name)[0]
+    call = batch["planned"]
+    public = batch["public"]
+    trial = verify_canary(batch["trial"], operation(group, inventory, call, public))
+    receipt = proof_of_test(batch, inventory)
+    valid = valid_run(job, call, receipt, name)
+    observed = arrived(call, receipt, job)
+    require(valid == observed == (batch["after"][0]["node"] == "done"), "out-of-order resolution")
+    require(
+        trial["root"] not in {r["root"] for r in batch["opened"]}, "test instance in original roster"
+    )
+    point = {FAIL: "beforeStore", LOST: "afterStore"}.get(name, "afterAck")
+    yield "ack", f"Dispatch.ack .{point}", job["deliveryStatus"] == "delivered"
+    yield "inbox", f"Dispatch.stored .{point}", observed
+    yield (
+        "notify-count",
+        f"decide ((if Dispatch.stored .{point} then 1 else 0) = {job['deliveries']})",
+        True,
+    )
+    yield (
+        "original-gate",
+        (
+            "Dispatch.canClose ⟨1,2,3,4⟩ "
+            f"⟨⟨1,2,3,4⟩,{trial['graph_version']},{trial['instances']},"
+            f"{flag(e.is_ref(job['durable']['artifactSha256']))},{flag(job['state'] == 'succeeded')},"
+            f"{flag(observed)}⟩"
+        ),
+        batch["after"][0]["origin_submissions"] == 1,
+    )
+    yield (
+        "non-business",
+        (f"Dispatch.due ⟨{trial['queued']},{trial['attempted']},{trial['delivered']},false⟩ true"),
+        trial["business_due"] != 0,
+    )
+
+
 def native_vectors(folder):
     from evaluation import audit
     from exercise import measured
+    from dispatch import read_actual
     from origin_checks import probe
-    from readback import read_sites
+    from readback import read_sites, read_provider
     from registry import registry
     import archive
 
@@ -414,7 +504,17 @@ def native_vectors(folder):
         report["full"]
         and report["inputs"] == sha(encode(pins))
         and set(report["runs"])
-        == {"installed", "upstream", "held", "partial", "split", "split-no-read", "split-held"},
+        == {
+            "installed",
+            "upstream",
+            "held",
+            "partial",
+            "split",
+            "split-no-read",
+            "split-held",
+            "fail-before",
+            "lost-ack",
+        },
         "a complete run is required",
     )
     for name, entry in report["runs"].items():
@@ -427,10 +527,13 @@ def native_vectors(folder):
             and (folder / (name + "-checked.json")).read_bytes() == encode(entry) + b"\n"
             and entry["run"]["stores"] == read_sites(folder / ("local-" + name), run, inventory, diff)
             and entry["run"]["originChecks"] == probe(run, inventory, diff)
+            and entry["run"]["scheduler"] == read_actual(folder / ("local-" + name), run, inventory)
+            and entry["run"]["provider"] == read_provider(folder / ("local-" + name), run, inventory)
             and encode(entry["result"]) == encode(audit(run, inventory, diff, entry["run"])),
             "independent post-run validation failed",
         )
         yield from origin_vectors(run)
+        yield from dispatch_vectors(run, inventory)
         schedule = run["schedule"]
         for sample in schedule.get("boundary", ()):
             slot = schedule["call"]["slot"]

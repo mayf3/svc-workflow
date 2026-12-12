@@ -1,13 +1,6 @@
 // Same definition and Owner as the registered article. The original v9 was
 // seeded, but every v10 write goes through Svc definition governance.
 async fn publish_upgrade(pool: &PgPool, graphs: &Value) -> Value {
-    use svc_workflow::application::{
-        definition::commands::{RawNodeDefinition, RawTransitionDefinition},
-        definition_governance::{
-            governance_create_draft_version, governance_publish_version,
-            governance_replace_draft_graph,
-        },
-    };
     let o = Origin::load(pool, 1).await;
     let (domain, def, key, old): (Uuid, Uuid, String, Uuid) = sqlx::query_as(
         "SELECT o.domain_id, d.workflow_definition_id, d.definition_key, o.definition_version
@@ -29,6 +22,25 @@ async fn publish_upgrade(pool: &PgPool, graphs: &Value) -> Value {
         expected,
         json!([o.root, o.case_id, o.owner_id, domain, def, old])
     );
+    publish_article_version(pool, graphs, old, def, key, o.owner_id).await
+}
+
+// Shared definition path for the separate, unbound NON_BUSINESS_TEST exercise.
+async fn publish_article_version(
+    pool: &PgPool,
+    graphs: &Value,
+    old: Uuid,
+    def: Uuid,
+    key: String,
+    owner: Uuid,
+) -> Value {
+    use svc_workflow::application::{
+        definition::commands::{RawNodeDefinition, RawTransitionDefinition},
+        definition_governance::{
+            governance_create_draft_version, governance_publish_version,
+            governance_replace_draft_graph,
+        },
+    };
     let graph = &graphs["article10"];
     // Reuse the exact synthetic principal for each fixed v9 assignment.
     // Empty metadata and permitted actors are properties of this pinned graph.
@@ -83,7 +95,6 @@ async fn publish_upgrade(pool: &PgPool, graphs: &Value) -> Value {
     }))
     .unwrap();
     let context = Some(graph["context"].clone());
-    let owner = o.owner_id;
     let draft = governance_create_draft_version(
         pool,
         owner,
