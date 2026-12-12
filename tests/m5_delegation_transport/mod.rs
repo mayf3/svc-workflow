@@ -35,6 +35,53 @@ pub struct Server {
     no_cert: Client,
     // Dropping the set aborts all three accept loops, including on test panic.
     _listeners: JoinSet<std::io::Result<()>>,
+    replica_task: tokio::task::AbortHandle,
+    replica_config: HttpConfig,
+    tls: m5_channel::TlsConfig,
+    replica_pool: PgPool,
+}
+
+impl Server {
+    #[allow(dead_code)]
+    pub async fn restart_replica(&mut self, read_only: bool) {
+        self.replica_task.abort();
+        assert!(self
+            ._listeners
+            .join_next()
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled());
+        let options = self.replica_pool.connect_options().as_ref().clone();
+        self.replica_pool.close().await;
+        let listener = TcpListener::bind(self.replica)
+            .await
+            .expect("rebind isolated service");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .after_connect(move |conn, _| {
+                Box::pin(async move {
+                    if read_only {
+                        sqlx::query("SET default_transaction_read_only=on")
+                            .execute(conn)
+                            .await?;
+                    }
+                    Ok(())
+                })
+            })
+            .connect_with(options)
+            .await
+            .unwrap();
+        let state = AppState::new(pool.clone(), &self.replica_config);
+        assert!(state.auth_verifier.is_ready().await);
+        let app = http::router(state, &self.replica_config);
+        self.replica_task = self._listeners.spawn(m5_channel::serve(
+            listener,
+            app,
+            pool.clone(),
+            self.tls.clone(),
+        ));
+        self.replica_pool = pool;
+    }
 }
 
 struct Peer {
@@ -135,6 +182,11 @@ fn address(var: &str) -> SocketAddr {
 }
 
 pub async fn start(pool: &PgPool) -> Server {
+    start_mode(pool, false).await
+}
+
+#[allow(dead_code)]
+pub async fn start_mode(pool: &PgPool, repair: bool) -> Server {
     assert_eq!(env::var("M503B_STUB_HOST").unwrap(), "127.0.0.1");
     let addr = address("M503B_STUB_PORT_1");
     let jwks_addr = address("M503B_STUB_PORT_2");
@@ -183,6 +235,7 @@ pub async fn start(pool: &PgPool) -> Server {
     listeners.spawn(async move { axum::serve(keys, key_server).await });
 
     let auth = AuthV1CanaryConfig {
+        write_enabled: repair,
         enabled: true,
         allowed_client_id: CLIENT_ID.into(),
         jwks_url: format!("http://{jwks_addr}{JWKS_PATH}"),
@@ -202,7 +255,11 @@ pub async fn start(pool: &PgPool) -> Server {
             clock_skew_seconds: auth.clock_skew_seconds,
         },
         auth_v1_canary_config: auth,
-        admission: AdmissionConfig::disabled(),
+        admission: if repair {
+            super::common::admitting_config()
+        } else {
+            AdmissionConfig::disabled()
+        },
         provisioning_config: ProvisioningConfig::new(vec![]),
         execution_control: ExecutionControlConfig {
             max_returns_per_edge: 3,
@@ -240,8 +297,17 @@ pub async fn start(pool: &PgPool) -> Server {
         pool.clone(),
         tls.clone(),
     ));
-    listeners.spawn(m5_channel::serve(second, second_app, second_pool, tls));
+    let replica_task = listeners.spawn(m5_channel::serve(
+        second,
+        second_app,
+        second_pool.clone(),
+        tls.clone(),
+    ));
     Server {
+        replica_task,
+        replica_config: second_config,
+        replica_pool: second_pool,
+        tls,
         native: app,
         addr,
         replica,

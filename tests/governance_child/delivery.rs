@@ -34,7 +34,13 @@ async fn drain(
         .route("/oauth/token", post(token))
         .route("/wake", post(wake))
         .with_state(capture);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Allow the isolated test runner to reserve a single loopback port.
+    let port = std::env::var("M503B_STUB_PORT_1")
+        .map(|value| value.parse::<u16>().expect("isolated review port"))
+        .unwrap_or(0);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let config = svc_workflow::forum_sync::OutboxReconcilerConfig {
