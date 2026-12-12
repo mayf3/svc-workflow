@@ -19,7 +19,7 @@ pub(super) struct RunningServer {
 impl RunningServer {
     pub(super) async fn start(pool: sqlx::PgPool, body_limit: usize, allowed_sub: &str) -> Self {
         let mock = common::MockJwksServer::start().await;
-        let listener = TcpListener::bind("127.0.0.1:0")
+        let listener = TcpListener::bind(crate::common::isolated_http_addr())
             .await
             .expect("bind real E2E TCP listener");
         let address = listener.local_addr().expect("listener address");

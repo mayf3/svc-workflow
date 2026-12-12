@@ -1,0 +1,86 @@
+{
+  "46_owner_obligations": {
+    "binary_sha256": "fec372d0139f99f5d41e9a573d9ead3c28d471955c07c1f38e9edd5e8f79841c",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "cards": 0,
+        "escalations": 1,
+        "phase": "legacy_review"
+      }
+    ],
+    "oracle_unavailable_calls": 1,
+    "passed": 1,
+    "postgres": "160016"
+  },
+  "49_assistance_decision_handoff_v1": {
+    "binary_sha256": "86f0d83c902ef468f01b0d6c2914f70be73f84b59861da71a0c54e02da10132c",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "TECHNICAL",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EFFECT_UNKNOWN",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "THIRD_PARTY_WAIT",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EXISTING_DECISION",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "UNCLASSIFIED",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "exact": 1,
+        "list": 1,
+        "phase": "open"
+      },
+      {
+        "exact": null,
+        "list": null,
+        "phase": "verified_pending_resolution"
+      },
+      {
+        "exact": null,
+        "list": null,
+        "phase": "resolved"
+      }
+    ],
+    "oracle_unavailable_calls": 0,
+    "passed": 2,
+    "postgres": "160016"
+  }
+}

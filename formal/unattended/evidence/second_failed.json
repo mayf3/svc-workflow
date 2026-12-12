@@ -1,0 +1,37 @@
+{
+  "commit": "3b69b139645f9abc5b7324dd80a938fbd6f1b4eb",
+  "exit": 1,
+  "failed": 1,
+  "failures": [
+    {
+      "binary_sha256": "6728be20fb98288994c2ee4547f60ecd5a8d92a831489083c7ebbaaf44e7b118",
+      "exit": 101,
+      "failed": 1,
+      "failures": [
+        "m5_assistance_contract"
+      ],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 0,
+      "postgres": "160016",
+      "suite": "m5_assistance",
+      "tls_fixture": true
+    }
+  ],
+  "input_sha256": {
+    "baseline.json": "ee732f445e8ae97d451eace376c1fe47f57d48a9f4b9ea40e3363054b7a4c860",
+    "controls.json": "8d4627c2d63082abacdf3f8c0e155f069903c3977dc338862b04b47dce23a7b2",
+    "original_proof.json": "d73b082de64cef0f4dd225ec86b7196a76c64fc08537b6e8bc701b25a2e0c257",
+    "proof.json": "790f41efa8769886a2e551d3a8d3901b79e3e62f1f651265442266f1fae8d439",
+    "source.json": "d67db7140685e20597c9608321b3549b3403b573efcb915ea3c76577b2d2a0da"
+  },
+  "log_sha256": "ec78db527003b3fec3e14bd282143ff44ab9d1034f77d309a73fe2d808b07ddc",
+  "no_index": true,
+  "no_mission": true,
+  "partition_sha256": "ffcc17fa42e581f607847a2577af255d3b2f66f93b6ccdac020791f6838e1dcc",
+  "passed": 450,
+  "phase": "candidate native tests before exercise",
+  "reason": "bad T7 fixture: Unavailable(\"oracle timed out after 500ms\")",
+  "source_sha256": "24e6971a162a915306f88b04184badae106cc545e39413ea2930319f5237869f"
+}

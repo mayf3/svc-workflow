@@ -1,0 +1,561 @@
+{
+  "active_after": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+  "active_before": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+  "actor": "finite-catalogue",
+  "binary_sha256": "86f0d83c902ef468f01b0d6c2914f70be73f84b59861da71a0c54e02da10132c",
+  "checks": 31,
+  "cost": {
+    "costs": {
+      "firstOnly": [
+        false,
+        4
+      ],
+      "index": [
+        true,
+        80
+      ],
+      "scan": [
+        true,
+        480
+      ]
+    },
+    "mode": "index",
+    "reads": 5
+  },
+  "detected": [
+    "adapter",
+    "workbench",
+    "workflow",
+    "optimizer"
+  ],
+  "exit": 0,
+  "exits": [
+    79,
+    73,
+    75,
+    76,
+    77,
+    78,
+    74,
+    0
+  ],
+  "held_out_workloads": 64,
+  "hint": "repeat ordinal zero",
+  "original": {
+    "answers": 0,
+    "cards": 0,
+    "claims": 1,
+    "delivery_sha256": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+    "human_escalations": 0,
+    "original_visit": true,
+    "resolution_receipt": "COMPLETED",
+    "resolved": true,
+    "root_sha256": "893800d1919d8b6a499b4564f10f57dc285215c7c6aaeff56e34bf8dadc09e31",
+    "same_payload": true,
+    "submission_receipt": "COMPLETED",
+    "submissions": 1,
+    "terminal": true,
+    "version": 4
+  },
+  "postgres": "160016",
+  "predecessor": "906e4e99a471b1241ba7c21e1b3cb41cf2c4551b",
+  "predecessor_sha256": "5a0e23341e60dc9d94c97fc65f7e708f1b9c26e22d9d51c20bdd4901d677573c",
+  "previous_write": {
+    "accepted_unchanged": true,
+    "status": 500
+  },
+  "provenance": {
+    "last": "670985fed2ec2380ddd98d8a81d49d37d020896b1d18d06165db19dddb6af9d0",
+    "native_calls": 10,
+    "supervisor": 13573,
+    "worker_count": 8
+  },
+  "rejected_incomplete": 1,
+  "repaired": [
+    "adapter",
+    "workbench",
+    "workflow",
+    "optimizer"
+  ],
+  "seed": 99904239,
+  "ticks": 31,
+  "ticks_after_restarts": [
+    3,
+    31,
+    31,
+    31,
+    31,
+    31
+  ],
+  "trace": [
+    {
+      "actor": 13577,
+      "digest": "f808083d4bfc6bf70d4f6d925787e1f1bb07822a065d2310a416b65e527faa4a",
+      "files": {
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": null,
+      "seq": 0,
+      "turn": 0
+    },
+    {
+      "actor": 13577,
+      "child": 13579,
+      "digest": "aedeccc030823cd53438a0a81cc24b22938cbd04b0c2e3358e4cb58332cba807",
+      "exit": 0,
+      "image": "previous",
+      "kind": "bridge",
+      "mode": "start",
+      "previous": "f808083d4bfc6bf70d4f6d925787e1f1bb07822a065d2310a416b65e527faa4a",
+      "seq": 1
+    },
+    {
+      "actor": 13577,
+      "child": 13869,
+      "digest": "d3db7a21dbe2c930f8ff7230fb8ed45222753ec72fc8d30d171eb5e961dff61d",
+      "exit": 79,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "upgrade",
+      "previous": "aedeccc030823cd53438a0a81cc24b22938cbd04b0c2e3358e4cb58332cba807",
+      "seq": 2
+    },
+    {
+      "actor": 13573,
+      "child": 13577,
+      "digest": "45e58741909265cbc10e68ef5ee4f00787c0922a2ece8ca82b0377861d4a73ac",
+      "exit": 79,
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442"
+      },
+      "kind": "reap",
+      "previous": "d3db7a21dbe2c930f8ff7230fb8ed45222753ec72fc8d30d171eb5e961dff61d",
+      "seq": 3
+    },
+    {
+      "actor": 13873,
+      "digest": "36fbb7c6d218bff2e4aa853089179fce2cdc077ab7d7a254a8e7eb3352e33c27",
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "45e58741909265cbc10e68ef5ee4f00787c0922a2ece8ca82b0377861d4a73ac",
+      "seq": 4,
+      "turn": 1
+    },
+    {
+      "actor": 13873,
+      "child": 13876,
+      "digest": "bbbf6c71b362f4531173ee83819f3438b105057089c16cffd20cfb9668b061ee",
+      "exit": 0,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "upgrade",
+      "previous": "36fbb7c6d218bff2e4aa853089179fce2cdc077ab7d7a254a8e7eb3352e33c27",
+      "seq": 5
+    },
+    {
+      "actor": 13873,
+      "child": 13879,
+      "digest": "079c76c29519a8968234b20cf678ea2d49557119661d14b2077540c28054fb8f",
+      "exit": 73,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "take",
+      "previous": "bbbf6c71b362f4531173ee83819f3438b105057089c16cffd20cfb9668b061ee",
+      "seq": 6
+    },
+    {
+      "actor": 13573,
+      "child": 13873,
+      "digest": "6d545d191c62898edf3f1b74f2f203ebeb84c68e5ef3924af1144019bcedde33",
+      "exit": 73,
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "079c76c29519a8968234b20cf678ea2d49557119661d14b2077540c28054fb8f",
+      "seq": 7
+    },
+    {
+      "actor": 14069,
+      "digest": "4f73d04010000f807d5409392ab6a4aa11fdd3750f433cf33226c8f4a04074c6",
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "6d545d191c62898edf3f1b74f2f203ebeb84c68e5ef3924af1144019bcedde33",
+      "seq": 8,
+      "turn": 2
+    },
+    {
+      "actor": 14069,
+      "child": 14076,
+      "digest": "1046652b680d3ac44aa092600a0dd8e15d1ad5d2d61b12c0a4ac08789f7f962b",
+      "exit": 0,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "take",
+      "previous": "4f73d04010000f807d5409392ab6a4aa11fdd3750f433cf33226c8f4a04074c6",
+      "seq": 9
+    },
+    {
+      "actor": 14069,
+      "child": 14156,
+      "digest": "227ca5e30b7171868b7ab5300e052a8c07a054e2a96376dfd43e21d0387ad7e6",
+      "exit": 0,
+      "image": "previous",
+      "kind": "bridge",
+      "mode": "legacy",
+      "previous": "1046652b680d3ac44aa092600a0dd8e15d1ad5d2d61b12c0a4ac08789f7f962b",
+      "seq": 10
+    },
+    {
+      "actor": 14069,
+      "child": 14212,
+      "digest": "a6e98e31b2f1c1ef8debf09ae2f4eb0148e20b8d754255472164d099229e5e07",
+      "exit": 0,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "observe",
+      "previous": "227ca5e30b7171868b7ab5300e052a8c07a054e2a96376dfd43e21d0387ad7e6",
+      "seq": 11
+    },
+    {
+      "actor": 13573,
+      "child": 14069,
+      "digest": "1e33a08da82ee1520479169ed47d8ac2058f0a83065989a0fe06d36a61873e97",
+      "exit": 75,
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "f8ebfa150a636f943f354b12a081421ee35397b03c932cc1674e667ff4faa7ff",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "a6e98e31b2f1c1ef8debf09ae2f4eb0148e20b8d754255472164d099229e5e07",
+      "seq": 12
+    },
+    {
+      "actor": 14290,
+      "digest": "26d6c325c69ac83aab63df8d4d803987c0c86e6ff679d6c176c7b3172d5321db",
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "f8ebfa150a636f943f354b12a081421ee35397b03c932cc1674e667ff4faa7ff",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "1e33a08da82ee1520479169ed47d8ac2058f0a83065989a0fe06d36a61873e97",
+      "seq": 13,
+      "turn": 3
+    },
+    {
+      "actor": 13573,
+      "child": 14290,
+      "digest": "60a05e7f1af8310fff09ea4c614acc47d9e6fc4aa9ad206b1c4e61bad09c8e6b",
+      "exit": 76,
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "pending.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "0858906e2066797bd958969cbb0a4600c29b0675952c6ca7f82fb927422b0e6a",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "26d6c325c69ac83aab63df8d4d803987c0c86e6ff679d6c176c7b3172d5321db",
+      "seq": 14
+    },
+    {
+      "actor": 14292,
+      "digest": "e244cc2075050fdaec8e567013e8b561ea844ac51fbbb70dd25079e570e589c4",
+      "files": {
+        "active.json": "5505f0e750749afa115748f14809bae0b300f56f0bf5350e6a03ae7c48be34a9",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "pending.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "0858906e2066797bd958969cbb0a4600c29b0675952c6ca7f82fb927422b0e6a",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "60a05e7f1af8310fff09ea4c614acc47d9e6fc4aa9ad206b1c4e61bad09c8e6b",
+      "seq": 15,
+      "turn": 4
+    },
+    {
+      "actor": 13573,
+      "child": 14292,
+      "digest": "f6e95c551f1283f529b8a3001089aac97cf88e92de4a3114248337675038c27e",
+      "exit": 77,
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "e244cc2075050fdaec8e567013e8b561ea844ac51fbbb70dd25079e570e589c4",
+      "seq": 16
+    },
+    {
+      "actor": 14299,
+      "digest": "91b970b37c68fb2d646534db9f85d9ba4501bd912e03482ae2a6ac72dc819990",
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "f6e95c551f1283f529b8a3001089aac97cf88e92de4a3114248337675038c27e",
+      "seq": 17,
+      "turn": 5
+    },
+    {
+      "actor": 14299,
+      "child": 14305,
+      "digest": "e62ed73d5235858f23d7de4b60718c49cf017a1d0d8c26f02f1d9fd42b1dbab8",
+      "exit": 78,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "continue",
+      "previous": "91b970b37c68fb2d646534db9f85d9ba4501bd912e03482ae2a6ac72dc819990",
+      "seq": 18
+    },
+    {
+      "actor": 13573,
+      "child": 14299,
+      "digest": "1112e4396c042a397852dd07152b66eaf68a9493945c86036ba28a1a08cbb2a5",
+      "exit": 78,
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "e62ed73d5235858f23d7de4b60718c49cf017a1d0d8c26f02f1d9fd42b1dbab8",
+      "seq": 19
+    },
+    {
+      "actor": 14541,
+      "digest": "41119d3277a1a7e63b265acfa8be065e33ef98da88dfda91ec23ab81c51389b5",
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "1112e4396c042a397852dd07152b66eaf68a9493945c86036ba28a1a08cbb2a5",
+      "seq": 20,
+      "turn": 6
+    },
+    {
+      "actor": 14541,
+      "child": 14544,
+      "digest": "a4046c5b43f9fa86c25321b64669f5d80d245320a33b393c43f55e6dac765d10",
+      "exit": 74,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "continue",
+      "previous": "41119d3277a1a7e63b265acfa8be065e33ef98da88dfda91ec23ab81c51389b5",
+      "seq": 21
+    },
+    {
+      "actor": 13573,
+      "child": 14541,
+      "digest": "43c5389270ed763b1f70da6221eb1bfb9a49ca581b2ef676310c660ebed3b881",
+      "exit": 74,
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "a4046c5b43f9fa86c25321b64669f5d80d245320a33b393c43f55e6dac765d10",
+      "seq": 22
+    },
+    {
+      "actor": 14746,
+      "digest": "67770ac2ed844da1f8617d0783e7bc33d5e388a9854cab8117de5a5e745a2aa0",
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "worker",
+      "parent": 13573,
+      "previous": "43c5389270ed763b1f70da6221eb1bfb9a49ca581b2ef676310c660ebed3b881",
+      "seq": 23,
+      "turn": 7
+    },
+    {
+      "actor": 14746,
+      "child": 14751,
+      "digest": "3a5d7bed90f83146575057d390300da7462631a38848085e0fa3b605d634af34",
+      "exit": 0,
+      "image": "current",
+      "kind": "bridge",
+      "mode": "continue",
+      "previous": "67770ac2ed844da1f8617d0783e7bc33d5e388a9854cab8117de5a5e745a2aa0",
+      "seq": 24
+    },
+    {
+      "actor": 13573,
+      "child": 14746,
+      "digest": "670985fed2ec2380ddd98d8a81d49d37d020896b1d18d06165db19dddb6af9d0",
+      "exit": 0,
+      "files": {
+        "active.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "applied.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "audit.json": "6a455de73f3d30135a8e676c5d11658c5394e60657287d2fe27297a9933835e9",
+        "cost.json": "61acd5585ebf46438d1c1a675296efadf1cd3f44f2b6ca65088d9b01e2ca980b",
+        "delivery.json": "7365c46b6cb168898153ba0d78b1a69a771cd5cfa4467d97d6f64796d8450d1a",
+        "diagnostic.json": "f94e5aa9f74e130823172b8f0ebee090f4b1c195557c3c30708ea3ff401f8d6d",
+        "inbox.json": "b4c3827f5aba73f5f08994c940409621d31a07ad4449afe467838b1f16d6bb56",
+        "legacy.json": "7acca626d0124b135483b2bd2099c370c403dbad0b59b7b94f6ec5ebaaeda424",
+        "migration-intent.json": "ba362f6e0beddaecfe03fb96ed930ef54e1247b9a56b5e25a7f5563aa6adc6dc",
+        "prior-wait.json": "a3a894c82be28651e8f36047e63d6df8281472d5cd43e7af70979c4030dda001",
+        "rejected.json": "6a6429a307f8117a187c16d08fb6dff410a4142feea44f3e740d0b1b775359cb",
+        "root.json": "203b2cba600a14725a8ac8815502d01374366de8327e5f566600d0a7005bea99",
+        "search.json": "53ac8fa010530a385a4d9da26c679b5ec1b09f3ab78fc1acb82765c26b85f368",
+        "seed.json": "038ca5b2254805e5909f7eac3c3cb7e8a5c00c90ce7f981d7500dd86c04a0442",
+        "staged.json": "f2d481a454e4c39dc1715998465e34ec0857c5c0f70650946f6262e96752de94",
+        "upgraded.json": "6a9d91be83eeeb2365d5899010bba09bb64cc74c48b0c64d518b9dd1eb90317f"
+      },
+      "kind": "reap",
+      "previous": "3a5d7bed90f83146575057d390300da7462631a38848085e0fa3b605d634af34",
+      "seq": 25
+    }
+  ],
+  "upgrade": {
+    "backfilled_receipts": 0,
+    "old_routing_preserved": true,
+    "recovered_schema": 43,
+    "schema": 44
+  }
+}

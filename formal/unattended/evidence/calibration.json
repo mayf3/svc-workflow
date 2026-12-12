@@ -1,0 +1,152 @@
+{
+  "development_scope": [
+    "Codex inspected source and wrote fixes, fixtures, proofs, supervisor and assertions.",
+    "No prior development or calibration is credited to the tested controller.",
+    "The original failing suite and isolated rerun are counted separately."
+  ],
+  "fixture_timeout": {
+    "diagnostic": "T7 fixture unavailable after 500ms",
+    "failed": {
+      "binary_sha256": "b7d6b9549f3681a241d38d5553566363fcbef85035288d6dd359dcf8fcab3b5b",
+      "exit": 101,
+      "failed": 1,
+      "failures": [
+        "m5_assistance_contract"
+      ],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 0,
+      "postgres": "160016",
+      "suite": "m5_assistance",
+      "tls_fixture": true
+    },
+    "first_native_failed": 1,
+    "first_native_passed": 450,
+    "unmodified_rerun": {
+      "binary_sha256": "b7d6b9549f3681a241d38d5553566363fcbef85035288d6dd359dcf8fcab3b5b",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016"
+    }
+  },
+  "note": "Exploratory development runs only. Tests and binaries differ. A 409 after issuance of revision 3 does not prove that a missing source was checked. No data from outside disposable PG.",
+  "provenance_instrumentation": {
+    "change": "renamed the input rows variable after terminating the run, started again on fresh PG",
+    "error": "UnboundLocalError: snapshot",
+    "phase": "entry before native start",
+    "status": "FAILED"
+  },
+  "references_nonempty_only": {
+    "binary_sha256": "01d660a3adfb4fbfd7a52ea40875ed5c9c445b31cd058c20c53790842c0bb078",
+    "exit": 101,
+    "failed": 1,
+    "failures": [
+      "custody::only_a_bound_local_offer_can_be_taken_or_registered_as_waiting"
+    ],
+    "ignored": 0,
+    "observations": [
+      {
+        "decisions": [
+          200,
+          200,
+          200,
+          200
+        ],
+        "pending": 0,
+        "phase": "source_offer"
+      }
+    ],
+    "passed": 0,
+    "postgres": "160016"
+  },
+  "repeat_original_basis": {
+    "binary_sha256": "100e1fa192a72a7c00085a916cae836b066f0442cbbaf0772c1a040723f90e9b",
+    "exit": 101,
+    "failed": 1,
+    "failures": [
+      "question_revision_supersede_preserves_prior_answer_and_24h_deadline"
+    ],
+    "ignored": 0,
+    "observations": [
+      {
+        "answers": 2,
+        "phase": "unchanged_basis",
+        "revision": 3,
+        "same_deadline": true,
+        "status": 200
+      }
+    ],
+    "passed": 0,
+    "postgres": "160016"
+  },
+  "summary_equality_only": {
+    "binary_sha256": "bee8d85b671def320f5272d2c0c212b88cd6c0d1aaa42bbdcf44ac2e07f2b009",
+    "exit": 101,
+    "failed": 1,
+    "failures": [
+      "question_revision_supersede_preserves_prior_answer_and_24h_deadline"
+    ],
+    "ignored": 0,
+    "observations": [
+      {
+        "missing": 409,
+        "phase": "fresh_basis",
+        "reuse": 422,
+        "unsupported": 200
+      },
+      {
+        "answers": 2,
+        "phase": "unchanged_basis",
+        "revision": 3,
+        "same_deadline": true,
+        "status": 422
+      }
+    ],
+    "passed": 0,
+    "postgres": "160016"
+  },
+  "v30": {
+    "evidence": {
+      "binary_sha256": "60498fe0148d1ad679e8e0c3955d91c76f1ec03bd037f64af0f4ddbba2c9f863",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016"
+    },
+    "fixture_sha256": "80e96bd520136e370e630776afdd2eb1919d544dda050b922aff2c08449aa5b3",
+    "git": "f30d1bd33dcd2c5e32b31b49a468e7304893318f",
+    "synthetic_nonempty_tables": 16
+  },
+  "verified_basis": {
+    "binary_sha256": "f7ca4b971807387e3a2d31f8666fbc3f4cb736bb233f3416749551f435911a22",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "missing": 422,
+        "phase": "fresh_basis",
+        "reuse": 422,
+        "unsupported": 422
+      },
+      {
+        "answers": 2,
+        "phase": "unchanged_basis",
+        "revision": 2,
+        "same_deadline": true,
+        "status": 422
+      }
+    ],
+    "passed": 1,
+    "postgres": "160016"
+  }
+}

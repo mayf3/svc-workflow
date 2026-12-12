@@ -1,0 +1,8 @@
+{
+  "rejected": [
+    "missing_step",
+    "foreign_actor",
+    "intervening_file_change",
+    "wrong_image"
+  ]
+}

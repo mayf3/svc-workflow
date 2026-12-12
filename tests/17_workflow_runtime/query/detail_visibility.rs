@@ -13,7 +13,8 @@ fn detail_query(actor: Uuid, instance: Uuid) -> GetWorkflowInstanceDetail {
 async fn detail_visibility_priority_and_full_dto_are_authoritative() {
     let pool = create_pool().await;
     let seed = seed_query_fixture(&pool).await;
-    let created = create_query_instance(&pool, &seed).await;
+    let reference = format!("QUERY-42-{}", Uuid::new_v4());
+    let created = create_query_instance_with_reference(&pool, &seed, reference.clone()).await;
     let service = query_service(&pool);
 
     for actor in [seed.owner, seed.creator] {
@@ -35,7 +36,7 @@ async fn detail_visibility_priority_and_full_dto_are_authoritative() {
         assert_eq!(detail.instance.workflow_state_version, 1);
         assert_eq!(
             detail.instance.external_reference.as_deref(),
-            Some("QUERY-42")
+            Some(reference.as_str())
         );
         assert_eq!(
             detail.instance.metadata,

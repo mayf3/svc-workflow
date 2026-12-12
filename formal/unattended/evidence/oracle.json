@@ -1,0 +1,470 @@
+{
+  "46_owner_obligations": {
+    "binary_sha256": "75246dc39dd9c72714ee51b452abd67ca3751a9e8aa7e6bd2f44fb91cf6eb092",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "cards": 0,
+        "escalations": 1,
+        "phase": "legacy_review"
+      }
+    ],
+    "oracle_unavailable_calls": 1,
+    "passed": 1,
+    "postgres": "160016"
+  },
+  "49_assistance_decision_handoff_v1": {
+    "binary_sha256": "9d14e7aef8a84a3e03ed9b40504923dc94c95f4c6715a01ceb1e9cf4b0fa2c6d",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "TECHNICAL",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EFFECT_UNKNOWN",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "THIRD_PARTY_WAIT",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "EXISTING_DECISION",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "attempts": 2,
+        "cards": 0,
+        "escalations": 0,
+        "kind": "UNCLASSIFIED",
+        "phase": "route",
+        "status": "OWNER_PENDING"
+      },
+      {
+        "exact": 1,
+        "list": 1,
+        "phase": "open"
+      },
+      {
+        "exact": null,
+        "list": null,
+        "phase": "verified_pending_resolution"
+      },
+      {
+        "exact": null,
+        "list": null,
+        "phase": "resolved"
+      }
+    ],
+    "oracle_unavailable_calls": 0,
+    "passed": 2,
+    "postgres": "160016"
+  },
+  "m5_t7_execution_probe": {
+    "binary_sha256": "f6fd6eb681a0c9650d124637f367a0c13798944323ad8b272242a74e2dda1244",
+    "exit": 0,
+    "failed": 0,
+    "failures": [],
+    "ignored": 0,
+    "observations": [
+      {
+        "completed_at_return": false,
+        "completed_later": true,
+        "delayed": {
+          "result": "timeout",
+          "us": 502859
+        },
+        "observed_completion": true,
+        "pairs": [
+          {
+            "first": {
+              "result": "allow",
+              "us": 368139
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7362
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 4899
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 198210
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6515
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6551
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 251380
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 6218
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 4949
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 187326
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 4533
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5066
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 188951
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 5627
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 5890
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 233093
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6214
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 5940
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 188972
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 5932
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5668
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 197585
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 5326
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5302
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 196147
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 5551
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 5927
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 203652
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6469
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 7046
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 226274
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 12965
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6061
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 205156
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 6431
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 7195
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 217594
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6518
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6472
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 206531
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7406
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6761
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 227035
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 6874
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5900
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 206924
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 5884
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5991
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 269166
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6213
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 7566
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 207329
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6352
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6698
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 210718
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 5873
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6526
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 207284
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7592
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6380
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 216041
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 7795
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 6972
+            }
+          },
+          {
+            "first": {
+              "result": "allow",
+              "us": 218647
+            },
+            "fixed": {
+              "result": "allow",
+              "us": 6812
+            },
+            "node": "external",
+            "repeat": {
+              "result": "allow",
+              "us": 7495
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 215606
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7309
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 6708
+            }
+          },
+          {
+            "first": {
+              "result": "locked",
+              "us": 427594
+            },
+            "fixed": {
+              "result": "locked",
+              "us": 7258
+            },
+            "node": "task",
+            "repeat": {
+              "result": "locked",
+              "us": 5765
+            }
+          }
+        ],
+        "phase": "paired-oracle",
+        "timeout_ms": 500
+      }
+    ],
+    "passed": 1,
+    "postgres": "160016"
+  }
+}

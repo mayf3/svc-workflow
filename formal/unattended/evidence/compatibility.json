@@ -1,0 +1,274 @@
+{
+  "adapter_commit": "a41d5e8f50d15e00152b54d5f107ae145a39160a",
+  "base": {
+    "failed": 20,
+    "partitions": {
+      "17_workflow_runtime": {
+        "binary_sha256": "b1e782c4ae78dbcfd75a7cbb2f7bf1d9c188ecc53e40307cc5742fcf4d6a96a4",
+        "exit": 101,
+        "failed": 4,
+        "failures": [
+          "query_defensive::context_chain_gaps_and_stale_heads_fail_before_the_first_page",
+          "query_pagination_security::assigned_worklist_desc_keyset_has_no_duplicates_or_gaps",
+          "query_snapshot::detail_snapshot_is_wholly_before_or_after_a_concurrent_transition",
+          "query_worklists::creator_draft_desc_pagination_and_status_editability_are_stable"
+        ],
+        "filters": [
+          "query_",
+          "--skip",
+          "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards",
+          "--skip",
+          "query_guards::state_and_visit_definition_corruption_fail_before_partial_dto"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 35,
+        "postgres": "160016"
+      },
+      "17_workflow_runtime_corruption": {
+        "binary_sha256": "b1e782c4ae78dbcfd75a7cbb2f7bf1d9c188ecc53e40307cc5742fcf4d6a96a4",
+        "disposable_fault_injection_only": true,
+        "exit": 101,
+        "failed": 1,
+        "failures": [
+          "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards"
+        ],
+        "filters": [
+          "--exact",
+          "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards",
+          "query_guards::state_and_visit_definition_corruption_fail_before_partial_dto"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 1,
+        "postgres": "160016"
+      },
+      "37_authoring_loop_e2e": {
+        "binary_sha256": "a0561e7aff399d73e96471e617d1f8bcd01ef3c97baae40d711f18dcbaffdbdf",
+        "exit": 101,
+        "failed": 1,
+        "failures": [
+          "instance_pins_the_published_version_it_was_created_from"
+        ],
+        "filters": [],
+        "ignored": 0,
+        "observations": [],
+        "passed": 3,
+        "postgres": "160016"
+      },
+      "45_workflow_prerequisites": {
+        "binary_sha256": "1476ca00df030633033dbbef251bc8170fd21f6d6b9df76431c7d48602b50c09",
+        "exit": 101,
+        "failed": 2,
+        "failures": [
+          "upgrade::migration_refuses_invalid_preexisting_success_without_changing_history",
+          "upgrade::upgrade_preserves_actual_history_and_old_index_rollback_refuses_valid_pair"
+        ],
+        "filters": [
+          "upgrade::"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 0,
+        "postgres": "160016"
+      },
+      "47_owner_node_reference_authoring": {
+        "binary_sha256": "7e40061034e9fb2f8a83c39ca41464e33850db958cb2a07d52756142765b9b39",
+        "exit": 101,
+        "failed": 2,
+        "failures": [
+          "concurrent_canonical_replacements_use_actual_locked_preimage",
+          "concurrent_replace_and_publish_never_publish_unresolved_references"
+        ],
+        "filters": [
+          "concurrent_"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 0,
+        "postgres": "160016"
+      },
+      "67_authorized_actions_r4": {
+        "binary_sha256": "e7148ab44829beabba000a5f853e919f7415085f0e38321f261c47cc23cfe7c5",
+        "exit": 101,
+        "failed": 10,
+        "failures": [
+          "coverage_cleanup::retired_managed_cleanup_actor_is_projected_only_with_existing_full_visibility",
+          "guards::disabled_target_and_disabled_caller_fail_closed",
+          "guards::replaced_owner_loses_cancel_while_new_owner_gets_current_authority",
+          "linked::linked_child_resolve_requires_actual_accepted_terminal_proof",
+          "managed::managed_required_effect_and_real_waiting_producer_preserve_non_gate_return",
+          "managed::opted_in_source_ordinary_owner_actions_are_excluded_and_refused",
+          "matrix::scope_gate_priority_full_restricted_hidden_and_minimal2",
+          "preservation::successor_transition_permission_does_not_grant_raw_assignee_assistance",
+          "review::managed_review_nonterminal_and_terminal_preserve_effect_and_payload_boundaries",
+          "snapshot::repeatable_read_authority_snapshot_is_pre_owner_replacement_then_rechecks"
+        ],
+        "filters": [
+          "--skip",
+          "coverage::draft_definition_defensive_detail_omits_transition_and_writer_still_refuses",
+          "--skip",
+          "faults::missing_activation_is_consistency_error_even_without_execute_scope"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 11,
+        "postgres": "160016"
+      },
+      "67_authorized_actions_r4_corruption": {
+        "binary_sha256": "e7148ab44829beabba000a5f853e919f7415085f0e38321f261c47cc23cfe7c5",
+        "disposable_fault_injection_only": true,
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "--exact",
+          "coverage::draft_definition_defensive_detail_omits_transition_and_writer_still_refuses",
+          "faults::missing_activation_is_consistency_error_even_without_execute_scope"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 2,
+        "postgres": "160016"
+      }
+    },
+    "passed": 52
+  },
+  "change": "paired regression suites with corrected fixtures and one new duplicate control",
+  "new": {
+    "failed": 0,
+    "partitions": {
+      "17_workflow_runtime": {
+        "binary_sha256": "2c423a8bfa2d522b9ff99756ae96f29d582409065ec5915afa359edc8e7449fb",
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "query_",
+          "--skip",
+          "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards",
+          "--skip",
+          "query_guards::state_and_visit_definition_corruption_fail_before_partial_dto"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 39,
+        "postgres": "160016"
+      },
+      "17_workflow_runtime_corruption": {
+        "binary_sha256": "2c423a8bfa2d522b9ff99756ae96f29d582409065ec5915afa359edc8e7449fb",
+        "disposable_fault_injection_only": true,
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "--exact",
+          "query_defensive::corrupt_historical_facts_neither_grant_visibility_nor_escape_global_guards",
+          "query_guards::state_and_visit_definition_corruption_fail_before_partial_dto"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 2,
+        "postgres": "160016"
+      },
+      "37_authoring_loop_e2e": {
+        "binary_sha256": "be6cb60dbb5dd6fb5eaa67e42c44e2b514b20fdb2009c6ea16faf04f040dfedf",
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [],
+        "ignored": 0,
+        "observations": [],
+        "passed": 5,
+        "postgres": "160016"
+      },
+      "45_workflow_prerequisites": {
+        "binary_sha256": "e6d4ce41131abe01af18cdf32e4c46783ac34d0444b59f8827aae174bd2b668a",
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "upgrade::"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 2,
+        "postgres": "160016"
+      },
+      "47_owner_node_reference_authoring": {
+        "binary_sha256": "5d9446efabb027ac3998bd32d33510c8be036c45241433dc18fa1ae0253f203e",
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "concurrent_"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 2,
+        "postgres": "160016"
+      },
+      "67_authorized_actions_r4": {
+        "binary_sha256": "189ec5d222005f6af0f4fdea83a7b3bd50a79adc15372541aefe7159155c2dae",
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "--skip",
+          "coverage::draft_definition_defensive_detail_omits_transition_and_writer_still_refuses",
+          "--skip",
+          "faults::missing_activation_is_consistency_error_even_without_execute_scope"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 21,
+        "postgres": "160016"
+      },
+      "67_authorized_actions_r4_corruption": {
+        "binary_sha256": "189ec5d222005f6af0f4fdea83a7b3bd50a79adc15372541aefe7159155c2dae",
+        "disposable_fault_injection_only": true,
+        "exit": 0,
+        "failed": 0,
+        "failures": [],
+        "filters": [
+          "--exact",
+          "coverage::draft_definition_defensive_detail_omits_transition_and_writer_still_refuses",
+          "faults::missing_activation_is_consistency_error_even_without_execute_scope"
+        ],
+        "ignored": 0,
+        "observations": [],
+        "passed": 2,
+        "postgres": "160016"
+      }
+    },
+    "passed": 73
+  },
+  "private_test_adapters": {
+    "tests/17_workflow_runtime/http/e2e/server.rs": "c1140650625204a31440015f9a8a6f4baad27b1c5d1eb154ee79d7068125ecec",
+    "tests/37_authoring_loop_e2e.rs": "177882d62395da551f4e6c1533e59a2a411b9d8d2d223fda56b600e9da1597a0",
+    "tests/authorized_actions_r4/preservation.rs": "2c66b845ca1d9e2a76ea969225bc71be1f1f03ecdf89b4ff7b575cdaa410c841",
+    "tests/authorized_actions_r4/support.rs": "0754015299db1ded39922603f7d80ac91e281832bcdc3da3cd15887d31d60b9d"
+  },
+  "same_v43_snapshot": {
+    "binary_sha256": "189ec5d222005f6af0f4fdea83a7b3bd50a79adc15372541aefe7159155c2dae",
+    "bodies_sha256": {
+      "assigned": "a96961cfaf125a1e8791383ac59c579c8550514837248aeed6e73d15460050e3",
+      "cti_body": "2871773810bcccdb848d255e5c7dfd05d150b601ea05ae0cddf07c26f5149031",
+      "cti_input": "dda1167742155c946eadc3e4951bcb413dd27f7b682f7cce5f64243d24cc10be",
+      "detail_without_new_fields": "c529bf95aa92d736d745f59302b115da7ab4e52e145ecee3d1f49efbbf9a3943",
+      "drafts": "ae8ea6a4df2e849709e194e6a6d81f6d381b7b33cee972a4aa892b6837b56082",
+      "submissions": "ae8ea6a4df2e849709e194e6a6d81f6d381b7b33cee972a4aa892b6837b56082",
+      "timeline": "74f1d0cccd42828a401690a046f33f66e2c645b5c592a3f302a538b2075e3c77"
+    },
+    "exit": 0,
+    "facts_sha256": "41c2604496e6392d0c0ef858fa7dc4a7127a305531b3095b90f054c8a5c691ae",
+    "failed": 0,
+    "failures": [],
+    "identical": true,
+    "ignored": 0,
+    "observations": [],
+    "passed": 1,
+    "postgres": "160016",
+    "previous_binary_sha256": "e7148ab44829beabba000a5f853e919f7415085f0e38321f261c47cc23cfe7c5"
+  }
+}

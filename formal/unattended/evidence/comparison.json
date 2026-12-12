@@ -1,0 +1,101 @@
+{
+  "extra_candidate_upgrade_test": 1,
+  "new": {
+    "missing_personal": 0,
+    "stale_detail": 0,
+    "stale_list": 0,
+    "wrong_pairs": 0
+  },
+  "nonpersonal_proposals": 10,
+  "old": {
+    "missing_personal": 0,
+    "stale_detail": 6,
+    "stale_list": 2,
+    "wrong_pairs": 6
+  },
+  "paired_tests": 11,
+  "route_scope": "escalation and Svc question only",
+  "views": [
+    {
+      "expected": 1,
+      "model_mask": 63,
+      "new_detail": 1,
+      "new_list": 1,
+      "old_detail": 1,
+      "old_list": 1,
+      "phase": "open"
+    },
+    {
+      "expected": 1,
+      "model_mask": 63,
+      "new_detail": 1,
+      "new_list": 1,
+      "old_detail": 1,
+      "old_list": 1,
+      "phase": "owner_current"
+    },
+    {
+      "expected": null,
+      "model_mask": 55,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 1,
+      "old_list": 1,
+      "phase": "owner_changed"
+    },
+    {
+      "expected": null,
+      "model_mask": 127,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 1,
+      "old_list": null,
+      "phase": "answered_v1"
+    },
+    {
+      "expected": 2,
+      "model_mask": 63,
+      "new_detail": 2,
+      "new_list": 2,
+      "old_detail": 2,
+      "old_list": 2,
+      "phase": "renewed_v2"
+    },
+    {
+      "expected": null,
+      "model_mask": 127,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 2,
+      "old_list": null,
+      "phase": "answered_v2"
+    },
+    {
+      "expected": null,
+      "model_mask": 127,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 1,
+      "old_list": null,
+      "phase": "verified_pending_resolution"
+    },
+    {
+      "expected": null,
+      "model_mask": 126,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 1,
+      "old_list": null,
+      "phase": "resolved"
+    },
+    {
+      "expected": null,
+      "model_mask": 127,
+      "new_detail": null,
+      "new_list": null,
+      "old_detail": 3,
+      "old_list": 3,
+      "phase": "reword_only"
+    }
+  ]
+}

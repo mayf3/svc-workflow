@@ -1,0 +1,589 @@
+{
+  "elapsed_seconds": 496.99,
+  "partitions": {
+    "01_migration_tests": {
+      "binary_sha256": "2450c6eb811344cff2818666093b157b7ce1cd870e2fe995360c04279fe85345",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 18,
+      "postgres": "160016",
+      "suite": "01_migration_tests",
+      "tls_fixture": false
+    },
+    "25_workflow_assistance": {
+      "binary_sha256": "902bab6d4e5ef923ffbdce3cdf8400d54716cd807c7cfbb18dc6b86922337008",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 33,
+      "postgres": "160016",
+      "suite": "25_workflow_assistance",
+      "tls_fixture": false
+    },
+    "26_workflow_assistance_http": {
+      "binary_sha256": "06848b38e2f786ee802cd35989d8b97ee39069dc15e20ac5e733eae0ad137f8a",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "26_workflow_assistance_http",
+      "tls_fixture": false
+    },
+    "37_assistance_a_max_limit": {
+      "binary_sha256": "1e52fa04a412415c8d2c1a66c6b51c58695401af2a0cd1feb3dcb9e255ae098c",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "37_assistance_a_max_limit",
+      "tls_fixture": false
+    },
+    "46_owner_obligations": {
+      "binary_sha256": "fec372d0139f99f5d41e9a573d9ead3c28d471955c07c1f38e9edd5e8f79841c",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [
+        {
+          "cards": 0,
+          "escalations": 1,
+          "phase": "legacy_review"
+        }
+      ],
+      "passed": 54,
+      "postgres": "160016",
+      "suite": "46_owner_obligations",
+      "tls_fixture": true
+    },
+    "49_assistance_decision_handoff_v1": {
+      "binary_sha256": "86f0d83c902ef468f01b0d6c2914f70be73f84b59861da71a0c54e02da10132c",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--skip",
+        "mission::worker"
+      ],
+      "ignored": 0,
+      "observations": [
+        {
+          "after": "ACCEPTED",
+          "current": "PENDING_HANDOFF",
+          "late": 409,
+          "old": "ACCEPTED",
+          "overwrite": 409,
+          "phase": "handoff",
+          "receipt_kept": true,
+          "stale": 409
+        },
+        {
+          "loser": 409,
+          "phase": "race_http",
+          "winner": 200
+        },
+        {
+          "commits": 1,
+          "loser": 409,
+          "new_pool_same": true,
+          "phase": "competing_accepts",
+          "winner": 200
+        },
+        {
+          "exact": 1,
+          "list": 1,
+          "phase": "owner_current"
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "owner_changed"
+        },
+        {
+          "attempts": 2,
+          "cards": 0,
+          "escalations": 0,
+          "kind": "TECHNICAL",
+          "phase": "route",
+          "status": "OWNER_PENDING"
+        },
+        {
+          "attempts": 2,
+          "cards": 0,
+          "escalations": 0,
+          "kind": "EFFECT_UNKNOWN",
+          "phase": "route",
+          "status": "OWNER_PENDING"
+        },
+        {
+          "attempts": 2,
+          "cards": 0,
+          "escalations": 0,
+          "kind": "THIRD_PARTY_WAIT",
+          "phase": "route",
+          "status": "OWNER_PENDING"
+        },
+        {
+          "attempts": 2,
+          "cards": 0,
+          "escalations": 0,
+          "kind": "EXISTING_DECISION",
+          "phase": "route",
+          "status": "OWNER_PENDING"
+        },
+        {
+          "attempts": 2,
+          "cards": 0,
+          "escalations": 0,
+          "kind": "UNCLASSIFIED",
+          "phase": "route",
+          "status": "OWNER_PENDING"
+        },
+        {
+          "code": 409,
+          "managed": false,
+          "phase": "legacy_enrollment",
+          "routes": 0,
+          "state": "OWNER_PENDING"
+        },
+        {
+          "closed_accepted": false,
+          "old_accepted": false,
+          "phase": "owner_replaced"
+        },
+        {
+          "no_condition": 422,
+          "other": 403,
+          "phase": "pending",
+          "state": "PENDING_HANDOFF"
+        },
+        {
+          "decisions": [
+            422,
+            422,
+            422,
+            403
+          ],
+          "pending": 4,
+          "phase": "source_offer"
+        },
+        {
+          "changed": 409,
+          "impersonated": 403,
+          "no_key": 400,
+          "phase": "routing_key",
+          "recovery": 200,
+          "replay": 200,
+          "revision": 1,
+          "same": true,
+          "self": 200,
+          "state": "ACCEPTED"
+        },
+        {
+          "after": 44,
+          "before": 43,
+          "failed_ddl_rolled_back": true,
+          "false_backfills": 0,
+          "legacy_write": "23514",
+          "new_revision": 2,
+          "orphan_receipts": 0,
+          "phase": "upgrade",
+          "projection_failure": 500,
+          "ready_after": 200,
+          "ready_before": 503,
+          "receipt_edit": "23514"
+        },
+        {
+          "exact": 1,
+          "list": 1,
+          "phase": "open"
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "verified_pending_resolution"
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "resolved"
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "answered_v1"
+        },
+        {
+          "exact": 2,
+          "list": 2,
+          "phase": "renewed_v2"
+        },
+        {
+          "other_class": 422,
+          "phase": "renewal_key",
+          "retry": 200,
+          "same": true,
+          "wire": 200
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "answered_v2"
+        },
+        {
+          "exact": null,
+          "list": null,
+          "phase": "reword_only"
+        },
+        {
+          "missing": 422,
+          "phase": "fresh_basis",
+          "reuse": 422,
+          "unsupported": 422
+        },
+        {
+          "answers": 2,
+          "phase": "unchanged_basis",
+          "revision": 2,
+          "same_deadline": true,
+          "status": 422
+        }
+      ],
+      "passed": 12,
+      "postgres": "160016",
+      "suite": "49_assistance_decision_handoff_v1",
+      "tls_fixture": false
+    },
+    "ledger_00": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::closed_history_seven_to_eight_requires_independent_settlement"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_01": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::coordinates_authority_stale_alias_and_channel"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_02": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::audit_required_before_disclosure_and_pruned_at_365_days"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_03": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::replacement_proof_cannot_revive_revoked_succession_decision"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_04": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::restart_preserves_held_ticket_and_read_only_replica_cannot_write"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_05": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::restored_membership_requires_new_grant_and_new_order"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_06": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::same_actor_and_key_in_two_authorized_domains_have_one_effect"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_07": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::guard::sealed_adoption_requires_empty_family"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_08": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::oracle::ledger_model_against_real_service"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_09": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::races::all_failure_points_preserve_original_exit_and_atomic_settlement"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_10": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::races::native_dual_receipt_order_before_domain_and_processing_is_not_adopted"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_11": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::races::reverse_native_arrival_waits_on_receipts_without_domain_lock"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_12": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::races::review_order::retired_review_and_owner_replacement_take_publication_before_business"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_13": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::races::stop_serializes_new_root_and_configuration_registration"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "ledger_14": {
+      "binary_sha256": "d89f3486f78c38108542e35968f48ca8d88b5702281dc1972b62ee8d896ed8a7",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--exact",
+        "ledger::sealed_budget_and_original_key_survive_restarts"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_repair",
+      "tls_fixture": true
+    },
+    "lib_loopback": {
+      "binary_sha256": "70de5045cbee7de5d6ba711ab88389b280ff8a642ce4035816fc256d461614e3",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "auth::admission::tests::",
+        "forum_sync::owner_assistance_wake_tests::",
+        "--include-ignored"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 49,
+      "postgres": "160016",
+      "suite": "lib",
+      "tls_fixture": false
+    },
+    "lib_other": {
+      "binary_sha256": "70de5045cbee7de5d6ba711ab88389b280ff8a642ce4035816fc256d461614e3",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [
+        "--skip",
+        "auth::admission::tests::",
+        "--skip",
+        "forum_sync::owner_assistance_wake_tests::"
+      ],
+      "ignored": 0,
+      "observations": [],
+      "passed": 265,
+      "postgres": "160016",
+      "suite": "lib",
+      "tls_fixture": true
+    },
+    "m5_assistance": {
+      "binary_sha256": "f6b6f68be33af7cf02ed5616aaf20dee9732b4cb9c4020cf14046f6a972ef037",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_assistance",
+      "tls_fixture": true
+    },
+    "m5_delegation": {
+      "binary_sha256": "f58613f74f69047412d0de4b10d5c4974cffb5bc0609c3e9a1d893cd9ae19e1c",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_delegation",
+      "tls_fixture": true
+    },
+    "m5_publication": {
+      "binary_sha256": "0ae74267483ca73bb8c688d652938b03fd1cd3e4829f3a4602f968347a259629",
+      "exit": 0,
+      "failed": 0,
+      "failures": [],
+      "filters": [],
+      "ignored": 0,
+      "observations": [],
+      "passed": 1,
+      "postgres": "160016",
+      "suite": "m5_publication",
+      "tls_fixture": true
+    }
+  },
+  "passed": 451
+}

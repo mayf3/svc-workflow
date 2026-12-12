@@ -1,0 +1,39 @@
+diff --git a/tests/17_workflow_runtime/http/e2e/server.rs b/tests/17_workflow_runtime/http/e2e/server.rs
+index 200070f..c34590e 100644
+--- a/tests/17_workflow_runtime/http/e2e/server.rs
++++ b/tests/17_workflow_runtime/http/e2e/server.rs
+@@ -22 +22 @@ impl RunningServer {
+-        let listener = TcpListener::bind("127.0.0.1:0")
++        let listener = TcpListener::bind(crate::common::isolated_http_addr())
+diff --git a/tests/37_authoring_loop_e2e.rs b/tests/37_authoring_loop_e2e.rs
+index 7e8a2f7..1851567 100644
+--- a/tests/37_authoring_loop_e2e.rs
++++ b/tests/37_authoring_loop_e2e.rs
+@@ -88 +88 @@ async fn harness(admin_ids: Vec<Uuid>) -> Harness {
+-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let listener = tokio::net::TcpListener::bind(crate::common::isolated_http_addr()).await.unwrap();
+diff --git a/tests/authorized_actions_r4/preservation.rs b/tests/authorized_actions_r4/preservation.rs
+index 683c4d2..0c9b302 100644
+--- a/tests/authorized_actions_r4/preservation.rs
++++ b/tests/authorized_actions_r4/preservation.rs
+@@ -34 +34 @@ async fn exact_fixture_shared_reads_and_cti_bytes_remain_unchanged() {
+-    let record=json!({"dsn":format!("postgres://swaar4@127.0.0.1:55483/{db}"),"instance":instance,"agent":agent,"owner":owner,"shared":shared,"facts":before});
++    let record=json!({"dsn":format!("{}/{db}",common::test_database_base()),"instance":instance,"agent":agent,"owner":owner,"shared":shared,"facts":before});
+diff --git a/tests/authorized_actions_r4/support.rs b/tests/authorized_actions_r4/support.rs
+index 10d3bd3..00f4c32 100644
+--- a/tests/authorized_actions_r4/support.rs
++++ b/tests/authorized_actions_r4/support.rs
+@@ -140 +140,2 @@ pub fn persist_probe(name: &str, value: &Value) {
+-/// Every matrix case owns a new database on the one delegated loopback cluster.
++/// Each case owns a fresh DB, on the original loopback fixture or the
++/// separately verified private UDS fixture used by the offline review.
+@@ -143 +144,5 @@ pub async fn fresh_pool(label:&str)->PgPool {
+-    assert!(dsn.starts_with("postgres://swaar4@127.0.0.1:55483/"));
++    let options: sqlx::postgres::PgConnectOptions = dsn.parse().unwrap();
++    assert!(dsn.starts_with("postgres://swaar4@127.0.0.1:55483/") ||
++        (dsn.starts_with("postgres://unattended_fixture@") &&
++         dsn.ends_with("/svc_prereq_20261029_impl_unattended") &&
++         crate::common::isolated_socket(&options)));
+@@ -151 +156 @@ pub async fn fresh_pool(label:&str)->PgPool {
+-    persist_probe(&format!("database-{db}"),&json!({"database":db,"label":label,"port":55483}));
++    persist_probe(&format!("database-{db}"),&json!({"database":db,"label":label,"port":options.get_port()}));

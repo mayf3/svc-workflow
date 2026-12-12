@@ -1,0 +1,338 @@
+{
+  "domain_role_bindings": [
+    {
+      "binding_id": "d319049c-a001-49bb-9569-80e356e73b4c",
+      "created_at": "2026-12-12T08:25:18.690051+00:00",
+      "disabled_at": null,
+      "domain_id": "127b5e33-0aad-4550-8321-c4f13eaca61b",
+      "enabled": true,
+      "principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "role_key": "DOMAIN_OWNER"
+    }
+  ],
+  "domains": [
+    {
+      "created_at": "2026-12-12T08:25:18.689437+00:00",
+      "display_name": "isolated",
+      "domain_id": "127b5e33-0aad-4550-8321-c4f13eaca61b",
+      "domain_key": "127b5e33-0aad-4550-8321-c4f13eaca61b",
+      "enabled": true,
+      "metadata": null,
+      "updated_at": "2026-12-12T08:25:18.689437+00:00"
+    }
+  ],
+  "principals": [
+    {
+      "created_at": "2026-12-12T08:25:18.688526+00:00",
+      "display_name": "owner",
+      "email": null,
+      "enabled": true,
+      "metadata": null,
+      "principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "principal_type": "AGENT",
+      "updated_at": "2026-12-12T08:25:18.688526+00:00"
+    }
+  ],
+  "workflow_activations": [
+    {
+      "activation_at": "2026-12-12T08:25:18.727657+00:00",
+      "activation_id": "9a73c525-416a-408b-8ee3-7462cbeea2ed",
+      "activation_kind": "DISPATCH_INTENT",
+      "command_id": "53e95799-26aa-4b01-8531-29fefd143a1c",
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "initial_next_eligible_at": "2026-12-12T08:25:18.727657+00:00",
+      "node_visit_id": "e60d0064-37ba-4a30-b482-7b9917710c66",
+      "owner_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_command_receipts": [
+    {
+      "command_id": "85d10117-7ded-4ba1-bd1d-50b1dcc2e2d5",
+      "command_type": "DEFINITION_PUBLISH",
+      "completed_at": "2026-12-12T08:25:18.699932+00:00",
+      "created_at": "2026-12-12T08:25:18.699932+00:00",
+      "idempotency_key": "old-publish",
+      "principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "receipt_status": "COMPLETED",
+      "request_hash": "c46df3ed9190aeefaf7b7ede0c88bccf3b09f8a1cae45faac6ee6c14e4f59296",
+      "response_body": {
+        "context_schema": {
+          "type": "object"
+        },
+        "created_at": "2026-12-12T08:25:18.693727Z",
+        "definition_digest": "de5875473eec47f635e66b3c77a539a6a6a0be109581e7ae5417e6b5f679793b",
+        "deprecated_at": null,
+        "deprecated_by_principal_id": null,
+        "id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+        "json_schema_dialect": null,
+        "metadata": null,
+        "published_at": "2026-12-12T08:25:18.719470Z",
+        "published_by_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+        "revoked_at": null,
+        "revoked_by_principal_id": null,
+        "semantic_model_version": 3,
+        "submission_schema": null,
+        "updated_at": "2026-12-12T08:25:18.719470Z",
+        "validator_version": null,
+        "version_number": 1,
+        "version_status": "PUBLISHED",
+        "workflow_definition_id": "c9a9dae2-ca04-4fe4-9d4b-51c6223f244a"
+      },
+      "response_digest": "5028ad197d96603802113246b0cb6f676adf25841ea5a9a0b4d44b820652f8fe",
+      "response_status": 200
+    },
+    {
+      "command_id": "53e95799-26aa-4b01-8531-29fefd143a1c",
+      "command_type": "CREATE_WORKFLOW_INSTANCE",
+      "completed_at": "2026-12-12T08:25:18.727657+00:00",
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "idempotency_key": "9296915d-320f-490b-ac54-102aa45543b6",
+      "principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "receipt_status": "COMPLETED",
+      "request_hash": "ea697427baad577ff8be402243f0d3df1aa1f3e18863568c9398800fbafa9ea4",
+      "response_body": {
+        "currentContextRevisionId": "49ba2e70-a6b9-4f33-b443-97d936dae488",
+        "currentNodeVisitId": "e60d0064-37ba-4a30-b482-7b9917710c66",
+        "eventSequence": 1,
+        "workflowInstanceId": "4e1b24e2-df39-4fe8-9a38-0af00b111a85",
+        "workflowStateVersion": 1
+      },
+      "response_digest": "ab96731ed37ba684b8181b13594b3a4efbfc1a664b49e62e4b3f4a9356648690",
+      "response_status": 200
+    }
+  ],
+  "workflow_context_revisions": [
+    {
+      "context_revision_id": "49ba2e70-a6b9-4f33-b443-97d936dae488",
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "created_by_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "payload": {
+        "business": "real predecessor data"
+      },
+      "payload_digest": "011f6b4e2279b574dda78a10e6eeb7f31ec72c2ab4980158b6fbb4d2dc30ea3b",
+      "previous_revision_id": null,
+      "revision_number": 1,
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_definition_versions": [
+    {
+      "context_schema": {
+        "type": "object"
+      },
+      "created_at": "2026-12-12T08:25:18.693727+00:00",
+      "definition_digest": "de5875473eec47f635e66b3c77a539a6a6a0be109581e7ae5417e6b5f679793b",
+      "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+      "deprecated_at": null,
+      "deprecated_by_principal_id": null,
+      "deprecation_reason": null,
+      "json_schema_dialect": null,
+      "metadata": null,
+      "published_at": "2026-12-12T08:25:18.71947+00:00",
+      "published_by_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "revoked_at": null,
+      "revoked_by_principal_id": null,
+      "semantic_model_version": 3,
+      "submission_schema": null,
+      "updated_at": "2026-12-12T08:25:18.71947+00:00",
+      "validator_version": null,
+      "version_number": 1,
+      "version_status": "PUBLISHED",
+      "workflow_definition_id": "c9a9dae2-ca04-4fe4-9d4b-51c6223f244a"
+    }
+  ],
+  "workflow_definitions": [
+    {
+      "archived": false,
+      "archived_at": null,
+      "archived_by_principal_id": null,
+      "created_at": "2026-12-12T08:25:18.69181+00:00",
+      "definition_key": "c9a9dae2-ca04-4fe4-9d4b-51c6223f244a",
+      "description": null,
+      "display_name": "Owner test",
+      "domain_id": "127b5e33-0aad-4550-8321-c4f13eaca61b",
+      "metadata": null,
+      "updated_at": "2026-12-12T08:25:18.69181+00:00",
+      "workflow_definition_id": "c9a9dae2-ca04-4fe4-9d4b-51c6223f244a"
+    }
+  ],
+  "workflow_events": [
+    {
+      "actor_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "causation_id": null,
+      "command_event_slot": 0,
+      "command_id": "53e95799-26aa-4b01-8531-29fefd143a1c",
+      "context_revision_id": "49ba2e70-a6b9-4f33-b443-97d936dae488",
+      "correlation_id": null,
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "event_data": {
+        "assignee_resolution_type": "FIXED_PRINCIPAL",
+        "definition_digest": "de5875473eec47f635e66b3c77a539a6a6a0be109581e7ae5417e6b5f679793b",
+        "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+        "initial_node_id": "8355ad1f-3f0b-4a75-8fbc-18b1470437c7"
+      },
+      "event_data_digest": "7a4bfa96c3262e272fcb09111d57a162c2498721da07aa301ea3423874913cd8",
+      "event_id": "402806f8-1b37-49ba-96b0-b5c951d949ae",
+      "event_schema_version": "v1",
+      "event_sequence": 1,
+      "event_type": "INSTANCE_CREATED",
+      "from_node_id": null,
+      "new_workflow_state_version": 1,
+      "old_workflow_state_version": 0,
+      "source_node_visit_id": null,
+      "submission_id": null,
+      "target_node_visit_id": "e60d0064-37ba-4a30-b482-7b9917710c66",
+      "to_node_id": null,
+      "transition_effect": null,
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_forum_bindings": [
+    {
+      "binding_state": "PENDING",
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "forum_thread_id": null,
+      "updated_at": "2026-12-12T08:25:18.727657+00:00",
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_instances": [
+    {
+      "archive_reason": null,
+      "archived_at": null,
+      "archived_by_principal_id": null,
+      "artifact_digest": null,
+      "artifact_id": null,
+      "artifact_version": null,
+      "cancel_reason": null,
+      "cancelled": false,
+      "cancelled_at": null,
+      "cancelled_by_principal_id": null,
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "created_by_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "current_context_revision_id": "49ba2e70-a6b9-4f33-b443-97d936dae488",
+      "current_node_visit_id": "e60d0064-37ba-4a30-b482-7b9917710c66",
+      "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+      "domain_id": "127b5e33-0aad-4550-8321-c4f13eaca61b",
+      "execution_class": "BUSINESS",
+      "external_reference": null,
+      "external_url": null,
+      "metadata": {},
+      "require_artifact_binding": false,
+      "require_explicit_node_assignees": false,
+      "semantic_model_version": 3,
+      "subject_id": null,
+      "updated_at": "2026-12-12T08:25:18.727657+00:00",
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85",
+      "workflow_state_version": 1
+    }
+  ],
+  "workflow_node_definitions": [
+    {
+      "assignee_input_key": null,
+      "assignee_ref_type": null,
+      "created_at": "2026-12-12T08:25:18.696051+00:00",
+      "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+      "display_name": "Done",
+      "fixed_principal_id": null,
+      "instructions": null,
+      "metadata": null,
+      "node_id": "a5def0e5-f895-422e-8ce5-6d24f573db58",
+      "node_key": "done",
+      "node_type": "TERMINAL",
+      "order_index": 1,
+      "primary_advance_transition_id": null
+    },
+    {
+      "assignee_input_key": null,
+      "assignee_ref_type": "FIXED_PRINCIPAL",
+      "created_at": "2026-12-12T08:25:18.694784+00:00",
+      "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+      "display_name": "Task",
+      "fixed_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "instructions": null,
+      "metadata": null,
+      "node_id": "8355ad1f-3f0b-4a75-8fbc-18b1470437c7",
+      "node_key": "task",
+      "node_type": "TASK",
+      "order_index": 0,
+      "primary_advance_transition_id": "88dca1b0-8f75-4282-a09e-a535947ac016"
+    }
+  ],
+  "workflow_node_visits": [
+    {
+      "assignee_principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "entered_by_transition_id": null,
+      "node_id": "8355ad1f-3f0b-4a75-8fbc-18b1470437c7",
+      "node_visit_id": "e60d0064-37ba-4a30-b482-7b9917710c66",
+      "visit_number": 1,
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_outbox": [
+    {
+      "attempt_count": 0,
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "delivered_at": null,
+      "event_key": "kick:9a73c525-416a-408b-8ee3-7462cbeea2ed",
+      "last_error": null,
+      "next_attempt_at": "2026-12-12T08:25:18.727657+00:00",
+      "outbox_id": "2fe29565-8a9f-487b-bea7-2a33fc495346",
+      "outbox_kind": "EXECUTION_KICK",
+      "payload": {
+        "dispatchIntentId": "9a73c525-416a-408b-8ee3-7462cbeea2ed",
+        "nodeVisitId": "e60d0064-37ba-4a30-b482-7b9917710c66",
+        "workflowInstanceId": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+      },
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    },
+    {
+      "attempt_count": 0,
+      "created_at": "2026-12-12T08:25:18.727657+00:00",
+      "delivered_at": null,
+      "event_key": "wf_created:4e1b24e2-df39-4fe8-9a38-0af00b111a85",
+      "last_error": null,
+      "next_attempt_at": "2026-12-12T08:25:18.727657+00:00",
+      "outbox_id": "da4ca497-aa02-4e39-8e29-45c5f67f3642",
+      "outbox_kind": "FORUM_EVENT",
+      "payload": {
+        "definitionVersionId": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+        "eventType": "workflow_created",
+        "initialNodeId": "8355ad1f-3f0b-4a75-8fbc-18b1470437c7",
+        "workflowInstanceId": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+      },
+      "workflow_instance_id": "4e1b24e2-df39-4fe8-9a38-0af00b111a85"
+    }
+  ],
+  "workflow_security_audits": [
+    {
+      "action": "DEFINITION_PUBLISH",
+      "audit_id": "fdd2eb95-e80a-4192-9535-b57a76a1a459",
+      "created_at": "2026-12-12T08:25:18.699932+00:00",
+      "details": {
+        "actorPrincipalId": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+        "operation": "DEFINITION_PUBLISH",
+        "result": "success"
+      },
+      "principal_id": "2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "resource_id": "00000000-0000-0000-0000-000000000000/2fe21494-9d37-409b-ab6d-5f763fb2f457",
+      "resource_type": "DOMAIN_MEMBERSHIP"
+    }
+  ],
+  "workflow_transition_definitions": [
+    {
+      "created_at": "2026-12-12T08:25:18.697938+00:00",
+      "definition_version_id": "e5c35625-f1c2-4493-9177-f2d1c302cef5",
+      "display_name": "Finish",
+      "metadata": null,
+      "source_node_id": "8355ad1f-3f0b-4a75-8fbc-18b1470437c7",
+      "submission_schema": null,
+      "target_node_id": "a5def0e5-f895-422e-8ce5-6d24f573db58",
+      "transition_effect": "ADVANCE",
+      "transition_id": "88dca1b0-8f75-4282-a09e-a535947ac016",
+      "transition_key": "finish"
+    }
+  ]
+}
