@@ -1023,10 +1023,11 @@ pub async fn submit_decision_answer(
                 q.designated_human_principal_id, q.designation_epoch,
                 c.status AS case_status, wi.cancelled, wi.archived_at, wi.current_node_visit_id
          FROM workflow_decision_questions q
+         JOIN domains dm ON dm.domain_id = q.domain_id AND dm.enabled
          JOIN workflow_assistance_cases c ON c.assistance_case_id = q.assistance_case_id
          JOIN workflow_instances wi ON wi.workflow_instance_id = q.workflow_instance_id
          WHERE q.assistance_case_id = $1 AND q.question_id = $2
-         FOR UPDATE OF q, c",
+         FOR UPDATE OF q, c FOR SHARE OF dm",
     )
     .bind(case_id)
     .bind(question_id)
@@ -1079,11 +1080,13 @@ pub async fn submit_decision_answer(
         answer_digest: String,
         source_message_id: String,
         channel: String,
+        verifier_authority_jti: String,
         outcome: String,
         verification_receipt_id: Option<Uuid>,
     }
     let existing_req: Option<ExistingReq> = sqlx::query_as(
-        "SELECT human_principal_id, source_revision, answer_digest, source_message_id, channel, outcome, verification_receipt_id
+        "SELECT human_principal_id, source_revision, answer_digest, source_message_id, channel,
+                verifier_authority_jti, outcome, verification_receipt_id
          FROM workflow_decision_answer_requests
          WHERE question_id = $1 AND request_id = $2",
     )
@@ -1097,7 +1100,10 @@ pub async fn submit_decision_answer(
             && prev.source_revision == req.source_revision
             && prev.answer_digest == answer_digest
             && prev.source_message_id == req.source_message_id
-            && prev.channel == req.channel;
+            && prev.channel == req.channel
+            // Each request retains its own proof, even if two distinct
+            // messages share one winning answer and verification receipt.
+            && prev.verifier_authority_jti == proof.jti;
         if same_semantic && prev.outcome == "VERIFIED" {
             if let Some(rid) = prev.verification_receipt_id {
                 let ans = load_verified_answer_by_receipt(&mut tx, rid).await?;

@@ -36,18 +36,30 @@ def inspect(folder, expected_index, *, pending=False):
     cases = data["history"]["checks"]
     require(len(cases) == len({(x["suite"], x["name"]) for x in cases}) == 22 and
             all(x["after"] == "PASSED" for x in cases), "incomplete name coverage")
-    historical = source["commit"] == "d7a052b116635cfa75d818cc0addd5ad25141000"
-    if not historical:
+    # Exact older archives retain their original gates. New runs always
+    # require all four independent rollout checks and both proof revisions.
+    count, proof_count = {
+        ("d7a052b116635cfa75d818cc0addd5ad25141000",
+         "11586f30cbd5da2f41e1ba90e607cf3b5dbb4a71547cdd8bfde3d37f6fc5518e"): (0, 58),
+        ("704308243a9437425aa27dccfc0fb8cf8b203ccd",
+         "f1dcd941e8a94967429a0b945727011817137400dcab7d15b0f64b4c01187c75"): (3, 66),
+    }.get((source["commit"], expected_index), (4, 68))
+    if count:
         release = native["partitions"]["handoff_rollout"]
+        observations = [
+            dict(phase="legacy_changed_publisher", exact=None, list=None),
+            dict(phase="new_attested_publisher", exact=3, list=3),
+        ]
+        if count == 4:
+            observations.insert(0, dict(phase="live_replay", proof=409, disabled_read=404,
+                                         disabled_replay=404, proofs=2, receipts=1, requests=2))
         require(release["suite"] == ADH and release["filters"] == ["custody::rollout::"] and
                 release["binary_sha256"] == native["partitions"][ADH]["binary_sha256"] and
-                release["passed"] == 3 and release["observations"] == [
-                    dict(phase="legacy_changed_publisher", exact=None, list=None),
-                    dict(phase="new_attested_publisher", exact=3, list=3),
-                ], "rollout controls missing")
-    for suite, count in [(native, 451 if historical else 454), (data["compatibility"]["new"], 73)]:
+                release["passed"] == count and release["observations"] == observations,
+                "rollout controls missing")
+    for suite, expected in [(native, 451 + count), (data["compatibility"]["new"], 73)]:
         rows = list(suite["partitions"].values())
-        require(suite["passed"] == sum(row["passed"] for row in rows) == count and
+        require(suite["passed"] == sum(row["passed"] for row in rows) == expected and
                 all(not row["failed"] and not row["ignored"] and not row["exit"] for row in rows),
                 "incomplete native result")
     require(data["compatibility"]["same_v43_snapshot"]["identical"], "shared response change")
@@ -59,8 +71,8 @@ def inspect(folder, expected_index, *, pending=False):
     proof, prior = data["proof"], data["original_proof"]
     require(proof["sha256_of_canonical_rows"] == prior["sha256_of_canonical_rows"] and
             proof["counts"] == prior["counts"] and sum(proof["counts"].values()) == 563 and
-            len(proof["theorem_audit"]) == (58 if historical else 66) and
-            len(prior["theorem_audit"]) == (50 if historical else 58),
+            len(proof["theorem_audit"]) == proof_count and
+            len(prior["theorem_audit"]) == proof_count - 8,
             "proof summary changed")
     require(data["independent"] == mission["independent"], "post-exit readback changed")
     controls = differential.ablation()

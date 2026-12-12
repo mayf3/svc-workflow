@@ -130,7 +130,7 @@ def main():
     save("baseline", old)
     built = candidate()
     stable = native.execute(built)
-    require(stable["passed"] == 454, "native coverage changed")
+    require(stable["passed"] == 455, "native coverage changed")
     save("native", stable)
     comparison = differential.compare_native(old[ADH], stable["partitions"][ADH], model)
     require(comparison["new"]["wrong_pairs"] == 0, "stale projection")

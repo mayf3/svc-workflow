@@ -81,6 +81,24 @@ theorem no_unproved_takeover (k : Key) (history : List Action) :
     rw [List.foldl_cons, unproved_no_transfer]
     exact ih
 
+/-- Semantic equality is shared by multiple independently confirmed
+requests. Exact replays bind the proof of this request, not the winner. -/
+def replay (visible : Bool) (originalProof offeredProof : Nat) : Bool :=
+  visible && decide (originalProof = offeredProof)
+
+theorem replay_iff (allowed : Bool) (original offered : Nat) :
+    replay allowed original offered = true ↔ allowed = true ∧ original = offered := by
+  simp [replay]
+
+theorem winner_identity_insufficient (policy : Nat → Nat → Bool) :
+    ¬ (∀ winner request offered : Nat,
+        policy winner offered = replay true request offered) := by
+  intro h
+  have a := h 1 2 2
+  have b := h 1 1 2
+  simp [replay] at a b
+  simp [a] at b
+
 end Unattended.Readback
 
 #print axioms Unattended.Readback.missing_successor
@@ -91,3 +109,5 @@ end Unattended.Readback
 #print axioms Unattended.Readback.two_snapshots_fail
 #print axioms Unattended.Readback.case_is_not_coverage
 #print axioms Unattended.Readback.no_unproved_takeover
+#print axioms Unattended.Readback.replay_iff
+#print axioms Unattended.Readback.winner_identity_insufficient

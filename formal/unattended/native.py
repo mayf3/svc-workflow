@@ -34,7 +34,7 @@ def partitions():
     require(set(CASES) | {"m5_repair"} == set(SUITES), "suite plan changed")
     for name, (count, args) in CASES.items():
         yield name, name, count, args, (name == OWNER or name.startswith("m5_"))
-    yield "handoff_rollout", ADH, 3, ["custody::rollout::"], False
+    yield "handoff_rollout", ADH, 4, ["custody::rollout::"], False
     yield "lib_other", "lib", 265, ["--skip", LOOPBACK[0], "--skip", LOOPBACK[1]], True
     yield "lib_loopback", "lib", 49, [*LOOPBACK, "--include-ignored"], False
     listing = sp.check_output([binary("m5_repair"), "--list"], cwd=ROOT,

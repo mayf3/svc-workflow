@@ -24,8 +24,8 @@ def compare_model(result, *, scope=True):
         axioms = set(match[2].split(", ")) if match[2] else set()
         require(axioms <= {"propext", "Classical.choice", "Quot.sound"}, "unexpected axiom")
         names.add(match[1])
-    require(len(names) == len(audit) == (66 if scope else 58), "incomplete theorem audit")
-    require(sum(k.startswith("Unattended.Readback.") for k in names) == 8,
+    require(len(names) == len(audit) == (68 if scope else 60), "incomplete theorem audit")
+    require(sum(k.startswith("Unattended.Readback.") for k in names) == 10,
             "missing rollout proof")
     require(sum(k.startswith("Unattended.Scope.") for k in names) == (8 if scope else 0),
             "scope proof missing")

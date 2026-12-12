@@ -16,6 +16,10 @@ async fn answer(
     rev: i32,
     key: Uuid,
 ) -> (StatusCode, Value) {
+    post_answer(c, q, token, confirmed(c, q, human, rev, key)).await
+}
+
+fn confirmed(c: &Case, q: Uuid, human: Uuid, rev: i32, key: Uuid) -> Value {
     let f = &c.fixture;
     let digest = compute_answer_digest(
         f.domain,
@@ -45,18 +49,20 @@ async fn answer(
         &msg,
         "personal_workbench",
     );
+    json!({"domainId":f.domain,"workflowInstanceId":f.instance,"nodeVisitId":f.visit,
+            "sourceRevision":rev,"requestId":key,"action":"CHOOSE","optionId":"approve",
+            "answerText":"yes","sourceMessageId":msg,"channel":"personal_workbench",
+            "verifierAuthorityRef":proof})
+}
+
+async fn post_answer(c: &Case, q: Uuid, token: &str, body: Value) -> (StatusCode, Value) {
     send_json(
         &c.app,
         Method::POST,
         &format!("{}/answers", url(c, q)),
         token,
         None,
-        Some(
-            json!({"domainId":f.domain,"workflowInstanceId":f.instance,"nodeVisitId":f.visit,
-            "sourceRevision":rev,"requestId":key,"action":"CHOOSE","optionId":"approve",
-            "answerText":"yes","sourceMessageId":msg,"channel":"personal_workbench",
-            "verifierAuthorityRef":proof}),
-        ),
+        Some(body),
     )
     .await
 }
@@ -264,4 +270,65 @@ async fn a_case_reference_cannot_certify_an_existing_decision() {
     .await
     .unwrap();
     assert_eq!(claims, 0);
+}
+
+#[tokio::test]
+async fn a_replayed_answer_keeps_its_own_proof_and_requires_current_access() {
+    let c = Case::new().await;
+    let (h, t, q) = open_question(&c, false).await;
+    let k1 = Uuid::new_v4();
+    let k2 = Uuid::new_v4();
+    let first = confirmed(&c, q, h, 1, k1);
+    let second = confirmed(&c, q, h, 1, k2);
+    let (st, a) = post_answer(&c, q, &t, first.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        post_answer(&c, q, &t, first.clone()).await,
+        (StatusCode::OK, a.clone())
+    );
+
+    // Different verified source, same meaning. The second request is
+    // entitled to the first receipt and must replay using its own proof.
+    let (st, b) = post_answer(&c, q, &t, second.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(a["verifiedHumanAnswer"], b["verifiedHumanAnswer"]);
+    assert_eq!(
+        post_answer(&c, q, &t, second.clone()).await,
+        (StatusCode::OK, b.clone())
+    );
+    let changed = confirmed(&c, q, h, 1, k2);
+    assert_ne!(
+        second["verifierAuthorityRef"],
+        changed["verifierAuthorityRef"]
+    );
+    let (different, body) = post_answer(&c, q, &t, changed).await;
+    let original = format!("{}/answers/{k2}", url(&c, q));
+    let read = || send_json(&c.app, Method::GET, &original, &t, None, None);
+    assert_eq!(read().await, (StatusCode::OK, b));
+    sqlx::query("UPDATE domains SET enabled = false WHERE domain_id=$1")
+        .bind(c.fixture.domain)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    let get = read().await.0;
+    let disabled = post_answer(&c, q, &t, first).await.0;
+    let count:(i64,i64,i64)=sqlx::query_as("SELECT count(*),count(distinct verifier_authority_jti),
+        count(distinct verification_receipt_id) FROM workflow_decision_answer_requests WHERE question_id=$1")
+        .bind(q).fetch_one(&c.pool).await.unwrap();
+    assert_eq!(count, (2, 2, 1));
+    eprintln!(
+        "OBSERVE {}",
+        json!({"phase":"live_replay","proof":different.as_u16(),
+        "disabled_read":get.as_u16(),"disabled_replay":disabled.as_u16(),
+        "requests":count.0,"proofs":count.1,"receipts":count.2})
+    );
+    assert_eq!(
+        (different, get, disabled),
+        (
+            StatusCode::CONFLICT,
+            StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND
+        )
+    );
+    assert_eq!(body["error"]["code"], "decision_answer_request_conflict");
 }
