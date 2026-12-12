@@ -1,6 +1,11 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V15
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 1badce7ccbf99fb1f3b88a49f51a7cf4f752f5d2
+accepted_proposal_spec_sha256: f0d9e0ec648ef42b268fb782b7580ac2d7d97b6c960c3a44ee2b0cd1c6d8aeb6
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/155
 authority_kind: product_direction
 owning_repository: mayf3/svc-workflow
 implementation_authority: none
@@ -19,11 +24,11 @@ candidate_base: 8949e0ea9a6675a8d0dc061d665888b22c3e18e3
 
 ## Scope and decision
 
-This proposed whole successor carries the complete normative V14 body below. The only new scope is recovery of explicitly enrolled repair obligations and confirmation of the exact Git delivery they require. All other Product constraints remain effective. In particular CTR-V6-006..010, 024..028 and 044..052 and CTR-P14-001..003 still govern access, audit, identity, activation and assistance. Neither an enabled service identity nor a sensor finding conveys a Domain permission. The two global permissions and the native visibility classifier remain unchanged.
+This accepted whole successor carries the complete normative V14 body below. The only new scope is recovery of explicitly enrolled repair obligations and confirmation of the exact Git delivery they require. All other Product constraints remain effective. In particular CTR-V6-006..010, 024..028 and 044..052 and CTR-P14-001..003 still govern access, audit, identity, activation and assistance. Neither an enabled service identity nor a sensor finding conveys a Domain permission. The two global permissions and the native visibility classifier remain unchanged.
 
-**DEC-P15-001 (proposed).** One Domain must be able to change the repair procedure for an original obligation without spending a second budget or assigning the same work twice. A request label, a newer graph number or the first historical match cannot decide that succession. Preserve the original work and its authority, and charge each actual new repair Instance to the original root.
+**DEC-P15-001 (accepted by Root under delegated M5 authority).** One Domain must be able to change the repair procedure for an original obligation without spending a second budget or assigning the same work twice. A request label, a newer graph number or the first historical match cannot decide that succession. Preserve the original work and its authority, and charge each actual new repair Instance to the original root.
 
-**DEC-P15-002 (proposed).** A completed repair may name a finite delivery. One accountable service must reconcile all required repositories, including a delayed remote effect. A green check on unrelated work or an RPC return cannot discharge the obligation. A missing proof must leave a visible unresolved responsibility within its authorized scope.
+**DEC-P15-002 (accepted by Root under delegated M5 authority).** A completed repair may name a finite delivery. One accountable service must reconcile all required repositories, including a delayed remote effect. A green check on unrelated work or an RPC return cannot discharge the obligation. A missing proof must leave a visible unresolved responsibility within its authorized scope.
 
 ## Contracts and acceptance
 
@@ -38,7 +43,7 @@ This proposed whole successor carries the complete normative V14 body below. The
 
 ## Lifecycle
 
-This proposal is inactive. Acceptance requires independent review of this entire successor, its Architecture companion and the governing child, then an authorized lifecycle transaction and independent final-head verification. Prior acceptance statements in the carried body apply only to their original revisions. No implementation, migration, real host call, production activation or change to any external repository follows from this document. Rollback must preserve fences, unresolved obligations and evidence.
+Root accepted the three reviewed documents under delegated M5 authority. They become effective together after independent verification and merge of #155 to main. Prior acceptance statements in the carried body apply only to their original revisions. No implementation, migration, real host call, production activation or change to any external repository follows from this document. Rollback must preserve fences, unresolved obligations and evidence.
 
 ## Preserved Product V14 body
 

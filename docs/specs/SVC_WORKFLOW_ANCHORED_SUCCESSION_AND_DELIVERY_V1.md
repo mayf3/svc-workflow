@@ -1,7 +1,12 @@
 ---
 spec_id: SVC_WORKFLOW_ANCHORED_SUCCESSION_AND_DELIVERY_V1
 title: 跨版修复接替与同锚交付收口
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 1badce7ccbf99fb1f3b88a49f51a7cf4f752f5d2
+accepted_proposal_spec_sha256: e0108ca5c042b2da2988a2c1752eb8269df6e331e96eef50f9a1c6ad93493775
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/155
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -52,7 +57,7 @@ owners:
 
 ## 3. Authority and dependencies
 
-基线为头部 `candidate_base`，下列本仓既有权威均按该提交读取。CTR-ARCH-040 要求新的跨仓信任先由上位权威裁决。[Product V15](../product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V15.md) CTR-P15-001..003 与 [Architecture v0.4.9](../architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_9.md) CTR-A49-001..005 是整体后继候选。两份后继和本规格经独立审查、授权接受且合入 main 后，本规格才在后续实施基线内生效。当前三个提案均无实施效力。
+基线为头部 `candidate_base`，下列本仓既有权威均按该提交读取。CTR-ARCH-040 要求新的跨仓信任先由上位权威裁决。[Product V15](../product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V15.md) CTR-P15-001..003 与 [Architecture v0.4.9](../architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_9.md) CTR-A49-001..005 是整体后继。两份后继和本规格经独立审查、授权接受且合入 main 后，本规格才在后续实施基线内生效。合入前不得以此签署启动实施。
 
 `external_artifacts` 指定冻结外部工件及使用方式。三个坐标均为源文件，不引用外仓治理 Spec，不授予外仓权力。
 
@@ -64,6 +69,8 @@ owners:
 | [Lean 基准](https://github.com/mayf3/primitives/tree/5a389dc9aa233e8014522565d68321c200d87240/domains/agent-workflow/lean/AgentWorkflow) | `M5Dedup, M5Ledger, M5Remote, M5Protocol, M5DistributedOracle` 仅用于精化与差分。 |
 | [ADG M5-C](https://github.com/mayf3/agent-development-governance/blob/ad0f3ab658755496fb425c1f0878ad15a693e5a5/tools/validate_anchored_delivery.py) | 必须调用的只读判定器。原文件 SHA-256 `f43b9d0bd3be67f256a18c186df40c8b5de584c45d23d65b3466ee07dbf85688`。 |
 | [传感器 #10](https://github.com/mayf3/workflow-healing-sensors/tree/73eadc05d33895d258dc05298c9eb0d71f3c7ba4/executor) | `stall_governance_trigger.py`、`workbench_autoticket_bridge.py`、`unattended_pr_closure.py` 的兼容性与替换前置。外仓部署、写者停用、适配器与实际仓库授权必须分别验证。 |
+
+以下为起草阶段的路由记录。接受状态见头部和第 13 节。
 
 ~~~text
 SPEC_GOVERNANCE_MODE = AUTHOR
@@ -104,9 +111,9 @@ NEXT_ACTION = REVIEW
 
 ## 8. Decisions
 
-- **DEC-M504B-001**（提案）。由 Svc 管理单一域内义务命名、共享根预算与独立于图编号的兼容代次。外部引用继续保留原约束。
-- **DEC-M504B-002**（提案）。把具有真实业务效果的接替收进原生事务，把对外未知效果保留为持久责任。跨根使用同一不可倒退的切版屏障。
-- **DEC-M504B-003**（提案）。把双仓收口决定归于 Svc，把远端条件执行留给独立授权的宿主。只有原意图与权威查回一致才有收据。
+- **DEC-M504B-001**（Root 受权接受）。由 Svc 管理单一域内义务命名、共享根预算与独立于图编号的兼容代次。外部引用继续保留原约束。
+- **DEC-M504B-002**（Root 受权接受）。把具有真实业务效果的接替收进原生事务，把对外未知效果保留为持久责任。跨根使用同一不可倒退的切版屏障。
+- **DEC-M504B-003**（Root 受权接受）。把双仓收口决定归于 Svc，把远端条件执行留给独立授权的宿主。只有原意图与权威查回一致才有收据。
 
 ## 9. Contracts
 
@@ -275,4 +282,4 @@ Svc 只读适配器须实际调用第 3 节固定 ADG 文件，核对来源提�
 
 ## 13. Open questions
 
-无规范性待定义项。三份候选均待独立语义审查和授权接受。生产配置、宿主能力、迁移执行、现场接管、实际仓库操作与业务验收均须另有独立依据。本提案不授予这些权限。
+无规范性待定义项。两份独立语义复审通过后，用户明确授权的 M5 源码规格维护者 Root 于 2026-12-12 接受三份文档，登记于 PR #155。接受头仍须独立终审。生产配置、宿主能力、迁移执行、现场接管、实际仓库操作与业务验收均须另有独立依据。本规格不授予这些权限。

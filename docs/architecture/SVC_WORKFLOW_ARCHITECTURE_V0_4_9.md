@@ -1,6 +1,11 @@
 ---
 authority_id: SVC_WORKFLOW_ARCHITECTURE_V0_4_9
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-12"
+accepted_proposal_head: 1badce7ccbf99fb1f3b88a49f51a7cf4f752f5d2
+accepted_proposal_spec_sha256: 647daab4d11c36544c2b35a4161413310415ccacd9aabbd631a7451557970181
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/155
 authority_kind: architecture
 owning_repository: mayf3/svc-workflow
 implementation_authority: none
@@ -21,13 +26,13 @@ candidate_base: 8949e0ea9a6675a8d0dc061d665888b22c3e18e3
 
 ## Scope and decision
 
-This proposed whole successor carries the complete normative v0.4.8 body below. Under CTR-ARCH-040 the following is the entire new boundary for CTR-P15-001..003. CTR-ARCH-018, 021, 032..036, 038..039 and CTR-A48-001..004 still apply. CTR-ARCH-037 applies subject only to the following explicit exception. This scope adds no generic dispatch feed, timer, worker management, assignment, grant, transport platform, unrestricted effect runner or audit export. Existing activation delivery modes, their exclusivity and the one-time migration exceptions retain their original meanings.
+This accepted whole successor carries the complete normative v0.4.8 body below. Under CTR-ARCH-040 the following is the entire new boundary for CTR-P15-001..003. CTR-ARCH-018, 021, 032..036, 038..039 and CTR-A48-001..004 still apply. CTR-ARCH-037 applies subject only to the following explicit exception. This scope adds no generic dispatch feed, timer, worker management, assignment, grant, transport platform, unrestricted effect runner or audit export. Existing activation delivery modes, their exclusivity and the one-time migration exceptions retain their original meanings.
 
 **Precedence of CTR-A49-004.** Under CTR-P15-003 the sole exception to the external lifecycle prohibition in CTR-ARCH-037, ACC-ARCH-037 and ACC-V6-057 is an independently approved conditional host request for the exact pair of delivery PRs, one in `mayf3/mayf3-hybrid-workbench` and one in `mayf3/it-ops-control-plane`, with bounded verification and fencing of those intents. When applying CTR-ARCH-040 and ACC-ARCH-040, evaluate the carried V6 boundary plus the explicit CTR-P15-001..003 delta. Only the specified trust addition and that host request are permitted. No Svc authority to approve, directly execute a merge, alter external governance, change policy or protection, or define or control dsh-agent-core implementation or PR lifecycle is created. In particular PR #87 remains provenance only. Periodic recovery stays Reconciler-only with separate Scheduler management. All broader actions still fail the inherited checks.
 
-**DEC-A49-001 (proposed).** Put the only active-key decision and creation exposure in the Svc transaction domain. A client lookup followed by an ordinary create cannot serialize aliases or preserve spending. Treat replacement as a composite transaction over distinct existing authorized commands. The root counter measures repair creation, never ordinary Visits, Owner effects or Git merges.
+**DEC-A49-001 (accepted by Root under delegated M5 authority).** Put the only active-key decision and creation exposure in the Svc transaction domain. A client lookup followed by an ordinary create cannot serialize aliases or preserve spending. Treat replacement as a composite transaction over distinct existing authorized commands. The root counter measures repair creation, never ordinary Visits, Owner effects or Git merges.
 
-**DEC-A49-002 (proposed).** Separate a durable Svc delivery decision from an independently authorized host effect. An adapter can collect evidence and make one narrowly conditional request. No Svc lock alone can make a remote comparison atomic or prove an earlier attempt absent.
+**DEC-A49-002 (accepted by Root under delegated M5 authority).** Separate a durable Svc delivery decision from an independently authorized host effect. An adapter can collect evidence and make one narrowly conditional request. No Svc lock alone can make a remote comparison atomic or prove an earlier attempt absent.
 
 ## Contracts
 
@@ -45,7 +50,7 @@ This proposed whole successor carries the complete normative v0.4.8 body below. 
 - **ACC-A49-004** covers CTR-A49-004. Use an isolated authority mirror, original M5-C verifier and a stateful two-PR host. Move policy, base or head at execution, lose replies and pause before a late effect. Compare both legal second-request paths with missing evidence. Include out-of-profile PRs, missing approval, governance changes and dsh-agent-core PR #87 as mandatory denials. Fail on unchecked execution, repeated uncertain sends, missing identity, mismatched readback or false success.
 - **ACC-A49-005** covers CTR-A49-005. Race two writers, a new root and a delayed effect with the cutover in an isolated environment. Inspect barrier history, recovery and mode-dependent rejection. Fail on overlapping authority, release without proof, blind restoration or a post-seal legacy write.
 
-Activation requires independent review, authorized acceptance and independently verified merge of the complete Product V15, this Architecture and the implementation Spec. At acceptance record reciprocal links and authority-map changes atomically. Earlier acceptance statements below refer to their own revisions. This proposal grants no implementation, host, deployment, migration or production permission.
+Root accepted Product V15, this Architecture and the implementation Spec under delegated M5 authority after independent review. The three become effective together upon independently verified merge of #155 to main. Earlier acceptance statements below refer to their own revisions. This Architecture grants no implementation, host, deployment, migration or production permission.
 
 ## Preserved Architecture v0.4.8 body
 
