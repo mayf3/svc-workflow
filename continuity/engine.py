@@ -111,6 +111,17 @@ class Verification:
 
 
 class Host(Protocol):
+    """Trusted, same-process integration boundary.
+
+    Fence the final observations, permissions, audit and local decision together
+    through the durable prepare point, and protect publication through return.
+    For example, hold the native transaction or equivalent lock around the
+    Engine call. The host must refuse positive evidence or a grant when the
+    snapshot, its time window or these protections cannot be guaranteed.
+    Repeated reads detect drift but cannot exclude an external change after
+    the last callback. The component's file locks serialize local writers only.
+    """
+
     def admit(self, purpose: str) -> Grant | None:
         """Check current authority, complete enrollment and native audit."""
 
@@ -147,6 +158,7 @@ class Report:
 _STOPS = {
     "UNAVAILABLE": ("CURRENT_EVIDENCE", "NATIVE_SOURCE", "SOURCE_READABLE"),
     "STALE": ("CONSISTENT_VERSION", "NATIVE_SOURCE", "NEWER_SNAPSHOT"),
+    "CHECKER_STALE": ("CURRENT_RECEIPT", "CHECKER", "NEXT_OPTION_OR_CHANGED_FACT"),
     "NOT_ELIGIBLE": ("LOCAL_PREREQUISITE", "NATIVE_SOURCE", "PREREQUISITE_CHANGED"),
     "NO_CHANGE": ("NEW_PREREQUISITE", "NATIVE_SOURCE", "PREREQUISITE_CHANGED"),
     "PRE_FAILED": ("COMPATIBLE_BUNDLE", "CHECKER", "NEXT_OPTION_OR_CHANGED_FACT"),
@@ -165,6 +177,13 @@ _STOPS = {
 
 class _Denied(Exception):
     pass
+
+
+class _FactLost(Exception):
+    """This root's observation failed before a local commit was authorized."""
+
+    def __init__(self, reason: str = "STALE"):
+        self.reason = reason
 
 
 def _number(value: object, minimum: int = 0) -> bool:
@@ -273,26 +292,35 @@ class _Call:
         self.bundles = {b.key: b for b in (plan.initial, *plan.catalog)}
         self.roots = {r.key: r for r in plan.roots}
 
+    def remember(self, grant: Grant) -> None:
+        if self.journal is not None:
+            if grant.now < self.journal.now or grant.epoch < self.journal.epoch:
+                raise _Denied()
+            self.journal.observe(grant.now, grant.epoch)
+
     def admit(self, purpose: str) -> Grant:
+        # The first pre-lock observation also counts once its ledger is verified.
+        if self.grant:
+            self.remember(self.grant)
         try:
             g = self.host.admit(purpose)
             if (type(g) is not Grant or type(g.mode) is not str or g.mode != "ISOLATED"
-                    or g.audited is not True or type(g.restore) is not bool
+                    or g.audited is not True or type(g.restore) is not bool or type(g.first) is not bool
                     or not _ids(*_coordinates(g)) or _coordinates(g) != _coordinates(self.plan)
                     or not _roots(g.roots) or g.roots != self.plan.roots
                     or not _number(g.epoch, 1) or not _number(g.now)
                     or not _number(g.expires) or g.now >= g.expires
                     or not _ids(g.binding) or g.binding != self.binding
-                    or self.plan.enabled is not True or self.plan.binding != self.binding
-                    or (self.grant and (g.epoch != self.grant.epoch or g.now < self.grant.now))):
+                    or self.plan.enabled is not True or self.plan.binding != self.binding):
                 raise _Denied()
         except Exception:
             raise _Denied() from None
+        # A trusted new epoch invalidates this call, but is a durable floor
+        # for the next one. Invalid or out-of-scope claims never reach here.
+        self.remember(g)
+        if self.grant and (g.epoch != self.grant.epoch or g.now < self.grant.now):
+            raise _Denied()
         self.grant = g
-        if self.journal is not None:
-            if g.now < self.journal.now or g.epoch < self.journal.epoch:
-                raise _Denied()
-            self.journal.observe(g.now, g.epoch)
         return g
 
     def run(self, journal: Journal, action: str, intent: str | None):
@@ -371,11 +399,30 @@ class _Call:
             return fact
         return None
 
-    def current(self, task: dict) -> bool:
+    def current(self, task: dict) -> Fact | None:
         fact = self.observe(self.roots[task["root"]])
-        return (fact is not None and fact.eligible and digest(_snapshot(fact)) == task["fact"]
+        if (fact is not None and fact.eligible and digest(_snapshot(fact)) == task["fact"]
                 and self.grant.epoch == task["epoch"]
-                and self.grant.now < min(task["expires"], self.plan.deadline))
+                and self.grant.now < min(task["expires"], self.plan.deadline)):
+            return fact
+        return None
+
+    def live_write(self, task: dict, selected: Fact | None = None) -> Grant:
+        # Bind the exact snapshot on both sides of the write check. Neither a
+        # renewal nor a later read can extend an earlier sample's expiry.
+        before = self.current(task)
+        if before is None:
+            raise _FactLost()
+        grant = self.admit("WRITE")
+        after = self.current(task)
+        if after is None:
+            raise _FactLost()
+        final = self.admit("WRITE")
+        if (final.now >= min(grant.expires, task["expires"], self.plan.deadline)
+                or any(not _fresh(f.observed, f.expires, final.now)
+                       for f in (selected, before, after) if f is not None)):
+            raise _FactLost()
+        return final
 
     def inspect(self, phase: str, task: dict, target: str, generation: int) -> Verification | None:
         bundle = self.read_bundle(target)
@@ -395,20 +442,20 @@ class _Call:
         return None
 
     def commit(self, phase: str, task: dict, *, receipt: Verification | None = None,
-               live: bool = False, restore: bool = False, check: tuple[str, ...] = ()) -> None:
+               live: bool = False, restore: bool = False, check: tuple[str, ...] = (),
+               selected: Fact | None = None) -> None:
         def guard() -> None:
-            # The authority callback must be last. A checker's prior reply is not a grant.
-            if live and not self.current(task):
-                raise _Denied()
             for key in check:
                 self.read_bundle(key)
             purpose = "ENROLL" if phase == "ENROLL" else "RECOVER" if restore else "WRITE"
-            g = self.admit(purpose)
+            g = self.live_write(task, selected) if live else self.admit(purpose)
             if ((phase == "ENROLL" and g.first is not True)
                     or (phase == "RESERVE" and task["restore"] != g.restore)
-                    or (live and g.now >= min(task["expires"], self.plan.deadline))
-                    or (restore and not self.can_restore(task))
-                    or (receipt and not _fresh(receipt.observed, receipt.expires, g.now))):
+                    or (restore and not self.can_restore(task))):
+                raise _Denied()
+            if receipt and not _fresh(receipt.observed, receipt.expires, g.now):
+                if live or phase == "REJECT":
+                    raise _FactLost("CHECKER_STALE")
                 raise _Denied()
 
         event = {"root": task["root"], "intent": task.get("intent"), "epoch": self.grant.epoch,
@@ -502,7 +549,7 @@ class _Call:
                     old=state["active"], new=candidate.key, base=state["generation"],
                     prerequisite=fact.prerequisite, phase="RESERVE")
         state["pending"] = task
-        self.commit("RESERVE", task, live=True, check=(task["old"],))
+        self.commit("RESERVE", task, live=True, check=(task["old"],), selected=fact)
         return None
 
     def finish(self, task: dict, phase: str, status: str, reason: str,
@@ -522,6 +569,34 @@ class _Call:
         return self.report(status, task, reason)
 
     def step(self) -> Report:
+        try:
+            return self.advance()
+        except _FactLost as lost:
+            # No decision exists for the rejected draft. Recover exclusively
+            # from the last sealed image before writing a different decision.
+            self.journal.reload()
+            self.state = self.journal.state
+            task = self.state["pending"]
+            if not task:
+                position = self.state["frontier"]
+                root = self.plan.roots[position]
+                self.state["frontier"] = (position + 1) % len(self.plan.roots)
+                reason = "EXPIRED" if self.grant.now >= self.plan.deadline else lost.reason
+                row = self.state["roots"][root.key]
+                task = {"root": root.key, "reason": reason}
+                if position != self.state["frontier"] or row["reason"] != reason:
+                    row["reason"] = reason
+                    self.commit("FINISH", task)
+                status = "EXPIRED" if reason == "EXPIRED" else "BLOCKED"
+                return self.report(status, task, reason)
+            if task["phase"] in ("RESERVE", "STAGE"):
+                return self.finish(task, "REJECT", "REJECTED", lost.reason)
+            require(task["phase"] == "SWITCH")
+            task.update(phase="REJECT", reason=lost.reason)
+            self.commit("REJECT", task)
+            return self.restore(task)
+
+    def advance(self) -> Report:
         if not self.state["pending"]:
             blocked = self.select()
             if blocked:
@@ -535,7 +610,7 @@ class _Call:
             proof = None
             try:
                 if task["phase"] == "RESERVE":
-                    self.admit("WRITE")
+                    self.live_write(task)
                     stage(self.journal.data, self.bundles[new],
                           lambda name: self.journal.checkpoint("SLOT:" + name))
                 proof = self.inspect("PRE", task, new, base + 1)

@@ -60,6 +60,7 @@ class Journal:
         self.witness, self.data = witness, data
         self.pin, self.db, self.checkpoint = pin, db, checkpoint
         self.head: dict = {}
+        self.ledger: str | None = None
         self.state: dict = {}
         self.now = self.epoch = 0
 
@@ -88,6 +89,7 @@ class Journal:
             self.checkpoint(phase + ":clock")
         _put(self.witness, SEAL, record)
         self.head = record
+        self.ledger = record["ledger"]
         self.checkpoint(phase + ":seal")
 
     def open(self, recover: Callable[[], None]) -> bool:
@@ -122,8 +124,16 @@ class Journal:
                     and (not self.head or record["ledger"] == self.head["ledger"]))
             self.now = max(self.now, record["now"])
             self.epoch = max(self.epoch, record["epoch"])
+            self.ledger = record["ledger"]
             recover()
             self._install(record)
+        self.ledger = self.head["ledger"]
+        self.reload()
+        return True
+
+    def reload(self) -> None:
+        """Discard a draft under the same lock, strictly before a commit decision."""
+        self.verify()
         image = self.data.read(JOURNAL)
         require(sha(image) == self.head["image"])
         self.db.deserialize(image)
@@ -133,12 +143,11 @@ class Journal:
         require(self.state["ledger"] == self.head["ledger"]
                 and self.state["generation"] == self.head["generation"]
                 and self.db.execute("SELECT max(revision) FROM audit").fetchone() == (self.revision,))
-        return True
 
     def observe(self, now: int, epoch: int) -> None:
         require(now >= self.now and epoch >= self.epoch)
-        if self.head and (now, epoch) != (self.now, self.epoch):
-            _put(self.witness, "observed", {"ledger": self.head["ledger"],
+        if self.ledger and (now, epoch) != (self.now, self.epoch):
+            _put(self.witness, "observed", {"ledger": self.ledger,
                                           "now": now, "epoch": epoch})
         self.now, self.epoch = now, epoch
 
@@ -169,7 +178,16 @@ class Journal:
         self.checkpoint(phase + ":before")
         self.verify()
         require(sha(self.data.read(NEXT)) == sha(image))
-        authorize()
+        try:
+            authorize()
+        except Exception:
+            # No prepared decision exists. Discard only this exact uncommitted
+            # draft, never a sealed image or a successor under recovery.
+            self.verify()
+            require(sha(self.data.read(NEXT)) == sha(image))
+            os.unlink(NEXT, dir_fd=self.data.fd)
+            os.fsync(self.data.fd)
+            raise
         record = {"format": FORMAT, "ledger": self.state["ledger"], "binding": self.pin,
                   "revision": revision, "previous": self.head.get("image"), "image": sha(image),
                   "phase": phase, "now": self.now, "epoch": self.epoch,

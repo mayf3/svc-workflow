@@ -100,6 +100,31 @@ class CaseTests(Fixture):
         self.assertFalse(self.decide(managed, intake=self.proof(
             S.INTAKE, replace(received, materialized=False))).intake)
 
+    def test_managed_review_escalation_needs_exact_binding_not_child_acceptance(self):
+        managed = replace(self.open, managed=True, policy_digest=k(45), linked=True,
+                          binding=k(46), birth=e.Birth.MANAGED, review_effect=True,
+                          escalation_guard=True, linked_acceptance=False)
+        self.assertEqual(self.decide(managed).owner_actions, (e.Action.ESCALATE,))
+        for linked, binding in ((True, None), (False, k(46)), (None, None),
+                                (False, None), (None, k(46))):
+            with self.subTest(linked=linked, has_binding=bool(binding)):
+                broken = replace(managed, linked=linked, binding=binding)
+                self.assertEqual(self.decide(broken).owner_actions, ())
+        self.assertEqual(self.decide(self.open).owner_actions, self.open.actions)
+        self.assertEqual(self.decide(replace(self.open, birth=e.Birth.UNKNOWN)).owner_actions,
+                         (e.Action.RESOLVE,))
+
+    def test_inconsistent_case_state_never_produces_eligibility(self):
+        for change in (dict(review_effect=True), dict(linked_acceptance=True),
+                       dict(linked=False, binding=k(65)), dict(linked=None)):
+            with self.subTest(fields=tuple(change)):
+                self.assertEqual(self.decide(replace(self.open, **change)).owner_actions, ())
+                self.assertFalse(self.decide(replace(self.case, **change)).resume)
+        with self.subTest(open_and_resolved=True):
+            self.assertEqual(self.decide(replace(self.open, resolution=self.marker)).owner_actions, ())
+        with self.subTest(resolved_with_open_actions=True):
+            self.assertFalse(self.decide(replace(self.case, actions=self.open.actions)).resume)
+
     def test_native_resume_same_owner_and_latest_known_attempt(self):
         self.assertTrue(self.decide().resume)
         for case in (replace(self.case, status=e.CaseStatus.VOID), replace(self.case, active=False),
@@ -344,6 +369,41 @@ class VersionTests(Fixture):
             self.assertEqual(report.rows[0].gaps, (d.Gap.VERSION,))
             self.assertFalse(report.clear)
 
+    def _version_report(self, evidence, trace_time=9):
+        promise = e.Promise(self.root, k(72), k(73), k(74), (k(75),), versions=self.plan)
+        roster = e.Roster(k(76), k(77), (promise,))
+        batch = e.ref("roster", roster)
+        members = self.proof(S.MEMBERSHIP, e.Membership(roster), batch)
+        trace = self.proof(S.INTERVENTION, e.Intervention(roster, True, ()), batch, observed=trace_time)
+        item = d.Item(self.root,
+                      self.proof(S.ACCEPTANCE, e.Acceptance(promise, promise.outputs, k(78), True)),
+                      self.proof(S.SETTLEMENT, e.Settlement(promise, True, True, (), k(79))),
+                      versions=evidence)
+        return d.account(self.ctx, roster, members, (item,), trace)
+
+    def test_a_negative_trigger_cannot_clear_even_with_execution_and_business(self):
+        schedule = self.proof(S.SCHEDULER, replace(self.schedule, triggered=False))
+        version = self.version(schedule=schedule)
+        report = self._version_report(replace(self.reads, schedule=schedule))
+        self.assertTrue(version.schedule)
+        self.assertFalse(version.trigger)
+        self.assertEqual((version.ok, report.clear, report.unattended), (False, False, False))
+        self.assertEqual(report.rows[0].gaps, (d.Gap.VERSION,))
+        self.assertTrue(self._version_report(self.reads).unattended)
+
+    def test_intervention_must_cover_each_version_evidence_source(self):
+        for field in ("manifest", "configuration", "schedule", "execution", "business",
+                      "repositories", "tests"):
+            original = getattr(self.reads, field)
+            one = original[0] if isinstance(original, tuple) else original
+            late = self.proof(one.source, one.fact, observed=10)
+            evidence = replace(self.reads, **{field: (late,) if isinstance(original, tuple) else late})
+            with self.subTest(field=field):
+                result = self._version_report(evidence)
+                self.assertTrue(result.clear)
+                self.assertIsNone(result.unattended)
+                self.assertTrue(self._version_report(evidence, trace_time=10).unattended)
+
     def test_configuration_is_not_source_delivery(self):
         self.assertIsNone(self.version(tests=()).source)
         self.assertFalse(self.version(repositories=()).ok)
@@ -579,6 +639,78 @@ class AccountTests(Fixture):
         self.assertTrue(result.rows[0].assisted)
         self.assertIsNone(result.rows[1].assisted)
         self.assertFalse(result.unattended)
+
+    def test_answer_origin_survives_misfiled_duplicate_and_missing_item(self):
+        fact = e.Answer(e.Question(k(151), 1), k(152), k(153), True)
+        answer = self.proof(S.ANSWER, fact)
+        other = replace(self.other, answers=(answer,))
+        misplaced = self.report(self.item, other)
+        self.assertTrue(misplaced.clear)
+        for i, items in enumerate(((self.item, other), (other,), (self.item, self.item, other),
+                                   (self.item, other, other), (self.item, self.other,
+                                    d.Item(k(154), answers=(answer, answer))))):
+            with self.subTest(index=i):
+                result = self.report(*items)
+                self.assertEqual(result.assisted, (self.root,))
+                self.assertTrue(result.rows[0].assisted)
+                self.assertFalse(result.rows[1].assisted)
+                self.assertFalse(result.unattended)
+        cross_domain = replace(self.ctx, scope=replace(self.ctx.scope, domain=k(150)))
+        for invalid in (cross_domain.bind(S.ANSWER, self.root, fact, 9, 11),
+                        replace(answer, root=self.second.root), self.proof(S.DELIVERY, fact),
+                        self.proof(S.ANSWER, fact, k(154)), self.proof(S.ANSWER, fact, expires=10),
+                        self.proof(S.ANSWER, replace(fact, accepted=False))):
+            result = self.report(self.item, replace(self.other, answers=(invalid,)))
+            self.assertTrue(result.unattended)
+            self.assertEqual(result.assisted, ())
+
+    def test_verified_intervention_in_another_slot_cannot_be_erased(self):
+        trace = self.proof(S.INTERVENTION, e.Intervention(self.roster, False, (self.root,)), self.batch)
+        answer = self.proof(S.ANSWER, e.Answer(e.Question(k(150), 1), k(151), k(152), True))
+        cases = (self.report(self.item, replace(self.other, answers=(trace,))),
+                 self.report(self.item, self.other, intervention=answer),
+                 self.report(self.item, replace(self.other, answers=[answer])))
+        for i, result in enumerate(cases):
+            with self.subTest(index=i):
+                self.assertEqual(result.assisted, (self.root,))
+                self.assertFalse(result.unattended)
+
+    def test_conflicting_operation_cannot_establish_a_current_personal_blocker(self):
+        problem = e.Need(self.operation, e.Question(k(126), 1), k(127), k(128), k(129),
+                         e.ref("operation", self.root, self.operation), True, True, True)
+        absent = self.proof(S.PLATFORM, replace(self.effect, outcome=e.Outcome.ABSENT))
+        pending = replace(self.item, needs=(self.proof(S.NECESSITY, problem),), effects=(absent,))
+        self.assertEqual(self.report(pending, self.other).personal, (self.root,))
+        result = self.report(pending, replace(self.other, effects=self.item.effects))
+        self.assertFalse(result.clear)
+        self.assertEqual(result.personal, ())
+        self.assertEqual(result.pending, (self.root,))
+
+    def test_misfiled_conflicting_effect_does_not_confirm_original(self):
+        for state in (e.Outcome.ABSENT, e.Outcome.DENIED, e.Outcome.UNKNOWN):
+            second = self.proof(S.PLATFORM, replace(self.effect, outcome=state))
+            with self.subTest(state=state):
+                result = self.report(self.item, replace(self.other, effects=(second,)))
+                self.assertFalse(result.clear)
+                self.assertEqual(result.accepted, 1)
+                self.assertEqual(result.rows[0].gaps, (d.Gap.EFFECT,))
+                self.assertFalse(result.unattended)
+
+    def test_intervention_must_cover_all_required_receipts(self):
+        for name in ("effects", "receipts", "reads"):
+            original = getattr(self.item, name)[0]
+            late = self.proof(original.source, original.fact, observed=10)
+            changed = replace(self.item, **{name: (late,)})
+            with self.subTest(field=name):
+                result = self.report(changed, self.other)
+                self.assertTrue(result.clear)
+                self.assertIsNone(result.unattended)
+                trace = self.proof(S.INTERVENTION, self.trace.fact, self.batch, observed=10)
+                self.assertTrue(self.report(changed, self.other, intervention=trace).unattended)
+        unrelated = self.proof(S.PLATFORM, replace(
+            self.effect, operation=replace(self.operation, intent=k(155))), observed=10)
+        extra = replace(self.item, effects=(*self.item.effects, unrelated))
+        self.assertTrue(self.report(extra, self.other).unattended)
 
     def test_early_intervention_trace_cannot_cover_later_acceptance(self):
         early = self.proof(S.INTERVENTION, e.Intervention(self.roster, True, ()), self.batch,

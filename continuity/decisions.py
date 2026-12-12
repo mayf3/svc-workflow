@@ -7,7 +7,8 @@ and it must re-check identity, rights, current state and audit at the boundary.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Iterator
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 from itertools import pairwise
 
@@ -66,16 +67,22 @@ def _resolution(case: e.Case, attempt: e.Attempt) -> bool:
             and policy.last_attempt == attempt.attempt and policy.activation == case.activation)
 
 
+def _case_binding(case: e.Case) -> bool:
+    """Validate the Owner workflow relation separately from the ADH birth cohort."""
+    return (case.linked is not None and case.linked == (case.binding is not None)
+            and (not case.linked_acceptance or case.linked)
+            and case.managed is not None and case.managed == (case.policy_digest is not None)
+            and case.managed == case.review_effect and (not case.managed or case.linked))
+
+
 def _remedies(ctx: Context, case: e.Case) -> tuple[e.Action, ...]:
     if (not case.active or ctx.scope.principal != case.owner or not _unique(case.actions)
-            or case.managed is None or case.managed != (case.policy_digest is not None)
-            or (case.managed and not case.review_effect)):
+            or case.resolution is not None or not _case_binding(case)):
         return ()
     actions = []
-    if (e.Action.RESOLVE in case.actions and case.linked is not None
-            and case.linked == (case.binding is not None)
-            and (not case.linked or case.linked_acceptance)
-            and (not case.managed or case.linked)):
+    # Managed REVIEW requires an exact binding for either path. Only resolve
+    # also requires child acceptance. Insufficient acceptance may need escalation.
+    if e.Action.RESOLVE in case.actions and (not case.linked or case.linked_acceptance):
         actions.append(e.Action.RESOLVE)
     if (e.Action.ESCALATE in case.actions and case.status is e.CaseStatus.OWNER_PENDING
             and (case.birth is e.Birth.LEGACY
@@ -115,10 +122,8 @@ def assistance(ctx: Context, root: str, key: e.CaseKey, case: Proof | None, *,
         current.status is e.CaseStatus.RESOLVED and current.active
         and state is e.End.SETTLED and attempt is not None
         and current.activation == attempt.activation and current.assignee == attempt.executor
-        and current.linked is not None and current.linked == (current.binding is not None)
+        and not current.actions and _case_binding(current)
         and (not current.linked or current.linked_acceptance)
-        and current.managed is not None and current.managed == (current.policy_digest is not None)
-        and (not current.managed or (current.review_effect and current.linked))
         and run and run.latest == attempt and run.case == key and run.current_version == current.version
         and run.delivered and run.needs_review and run.run_ended_no_submission
         and run.baseline_at_plan and run.no_blockers and run.authorized_executor
@@ -233,7 +238,7 @@ class Versions:
 
     @property
     def ok(self) -> bool:
-        return all((self.configuration, self.schedule, self.execution, self.business,
+        return all((self.configuration, self.schedule, self.trigger, self.execution, self.business,
                     not self.source_required or self.source))
 
 
@@ -528,17 +533,24 @@ def _business_gaps(ctx: Context, promise: e.Promise, observed: Item) -> list[Gap
     return gaps
 
 
-def _row(ctx: Context, promise: e.Promise, observed: Item) -> Row:
+@dataclass(frozen=True)
+class _Reconciliation:
+    latest: int
+    conflicts: frozenset[Gap]
+    disputed: frozenset[e.Operation]
+    answers: tuple[Proof, ...]
+
+
+def _row(ctx: Context, promise: e.Promise, observed: Item, evidence: _Reconciliation) -> Row:
     gaps = _business_gaps(ctx, promise, observed)
     root = promise.root
     people: dict[e.Question, set[str]] = {}
     answered = set()
-    # A verified personal answer remains intervention evidence after the
-    # issue disappears, its revision changes, or the old effect is confirmed.
-    assisted = any(answer is not None and answer.accepted
-                   for answer in _facts(ctx, root, Source.ANSWER, e.Answer, observed.answers))
     verified = _unique(promise.operations)
     for key in promise.operations:
+        if key in evidence.disputed:
+            # Neither confirmed delivery nor an actionable personal blocker.
+            continue
         effect = _one(ctx, root, Source.PLATFORM, e.Effect, observed.effects, "operation", key)
         need = _one(ctx, root, Source.NECESSITY, e.Need, observed.needs, "operation", key)
         fact = ctx.read(need, Source.NECESSITY, root, e.Need)
@@ -546,7 +558,7 @@ def _row(ctx: Context, promise: e.Promise, observed: Item) -> Row:
         if fact:
             delivery = _one(ctx, root, Source.DELIVERY, e.Asked, observed.deliveries,
                             "question", fact.question)
-            answer = _one(ctx, root, Source.ANSWER, e.Answer, observed.answers,
+            answer = _one(ctx, root, Source.ANSWER, e.Answer, evidence.answers,
                           "question", fact.question)
         result = operation(ctx, root, key, effect, need=need, delivery=delivery, answer=answer)
         if result.effect is not e.Outcome.APPLIED:
@@ -559,17 +571,80 @@ def _row(ctx: Context, promise: e.Promise, observed: Item) -> Row:
         gaps.append(Gap.EFFECT)
     # Conflicting designations cannot establish a unique required person.
     pending = (q for q, persons in people.items() if len(persons) == 1 and q not in answered)
-    return Row(root, tuple(gaps), tuple(sorted(pending, key=lambda q: (q.problem, q.revision))),
-               True if assisted else None)
+    gaps.extend(sorted(evidence.conflicts.difference(gaps)))
+    return Row(root, tuple(gaps), tuple(sorted(pending, key=lambda q: (q.problem, q.revision))))
 
 
-def _covers_batch(items: tuple[Item, ...], roots: tuple[str, ...], membership: Proof,
-                  intervention: Proof) -> bool:
-    observations = (p.observed for item in items if item.root in roots
-                    for p in (item.acceptance, item.settlement)
-                    if type(p) is Proof and type(p.observed) is int)
-    return (intervention.observed >= membership.observed
-            and all(t <= intervention.observed for t in observations))
+def _proofs(item: Item | VersionEvidence) -> Iterator[Proof]:
+    """Enumerate supplied envelopes without trusting the enclosing row key."""
+    for field in fields(item):
+        value = getattr(item, field.name)
+        if type(value) is VersionEvidence:
+            yield from _proofs(value)
+        elif type(value) in (tuple, list):
+            yield from (p for p in value if type(p) is Proof)
+        elif type(value) is Proof:
+            yield value
+
+
+def _required(promise: e.Promise) -> Iterator[tuple[Source, type[e.Fact], str, object, Gap]]:
+    """Exact observations that must be covered by an independent final trace."""
+    yield Source.ACCEPTANCE, e.Acceptance, "promise", promise, Gap.ACCEPTANCE
+    yield Source.SETTLEMENT, e.Settlement, "promise", promise, Gap.SETTLEMENT
+    for material in promise.materials:
+        yield Source.RECEIVER, e.Delivery, "material", material, Gap.MATERIAL
+    for manifest in promise.manifests:
+        yield Source.MANIFEST, e.ManifestRead, "manifest", manifest, Gap.MANIFEST
+    for key in promise.operations:
+        yield Source.PLATFORM, e.Effect, "operation", key, Gap.EFFECT
+    plan = promise.versions
+    if plan:
+        yield Source.MANIFEST, e.ManifestRead, "manifest", plan.target.manifest, Gap.VERSION
+        yield Source.CHECKER, e.Configuration, "target", plan.target, Gap.VERSION
+        yield Source.SCHEDULER, e.Schedule, "chain", plan.chain, Gap.VERSION
+        if plan.chain:
+            yield Source.RUNNER, e.RunExecution, "run", plan.chain[-1], Gap.VERSION
+            yield Source.BUSINESS, e.RunBusiness, "run", plan.chain[-1], Gap.VERSION
+        for target in plan.sources:
+            yield Source.REPOSITORY, e.SourceResult, "target", target, Gap.VERSION
+            yield Source.CI, e.Tests, "target", target, Gap.VERSION
+
+
+def _reconcile(ctx: Context, promise: e.Promise, proofs: tuple[Proof, ...]) -> _Reconciliation:
+    """Misfiling cannot erase conflicting facts, intervention, or a later read.
+
+    This pass never supplies a missing business receipt to a different row.
+    Positive delivery still requires the exact row and the normal typed checks.
+    """
+    latest = 0
+    conflicts = set()
+    disputed = set()
+    for source, cls, field, target, gap in _required(promise):
+        facts = set()
+        for proof in proofs:
+            fact = ctx.read(proof, source, promise.root, cls)
+            if type(fact) is e.RunBusiness and fact.task != promise.versions.task:
+                continue
+            if fact is not None and getattr(fact, field) == target:
+                facts.add(fact)
+                latest = max(latest, proof.observed)
+        if len(facts) > 1:
+            conflicts.add(gap)
+            if source is Source.PLATFORM:
+                disputed.add(target)
+    answers = {answer: p for p in proofs
+               if (answer := ctx.read(p, Source.ANSWER, promise.root, e.Answer)) is not None
+               and answer.accepted}
+    return _Reconciliation(latest, frozenset(conflicts), frozenset(disputed), tuple(answers.values()))
+
+
+def _known_interventions(ctx: Context, batch: str, roster: e.Roster,
+                         proofs: tuple[Proof, ...]) -> set[str]:
+    # Any authenticated same-batch positive suffices to defeat a negative.
+    # Only the designated complete trace may attest to no intervention.
+    traces = _facts(ctx, batch, Source.INTERVENTION, e.Intervention, proofs)
+    known = {root for t in traces if t and t.roster == roster for root in t.assisted}
+    return known.intersection(p.root for p in roster.promises)
 
 
 def account(ctx: Context, roster: e.Roster, membership: Proof | None,
@@ -580,21 +655,27 @@ def account(ctx: Context, roster: e.Roster, membership: Proof | None,
     if (not roots or not _unique(roots) or not membership or not verified or verified.roster != roster
             or not _unique(verified.new) or set(roots).intersection(verified.new)):
         return Account()
+    proofs = tuple(p for item in items for p in _proofs(item))
+    if type(intervention) is Proof:
+        proofs += (intervention,)
     rows = []
+    known = _known_interventions(ctx, batch, roster, proofs)
+    latest = membership.observed
     for promise in roster.promises:
+        evidence = _reconcile(ctx, promise, proofs)
+        latest = max(latest, evidence.latest)
+        if evidence.answers:
+            known.add(promise.root)
         hits = [i for i in items if i.root == promise.root]
-        rows.append(_row(ctx, promise, hits[0]) if len(hits) == 1 else Row(promise.root, (Gap.ITEM,)))
+        rows.append(_row(ctx, promise, hits[0], evidence)
+                    if len(hits) == 1 else Row(promise.root, (Gap.ITEM,)))
     accepted = sum(row.accepted for row in rows)
     clear = accepted == len(roots)
     trace = ctx.read(intervention, Source.INTERVENTION, batch, e.Intervention)
     complete = False
-    known = {r.root for r in rows if r.assisted}
     if (intervention and trace and trace.roster == roster and _unique(trace.assisted)
             and set(trace.assisted) <= set(roots)):
-        known.update(trace.assisted)
-        # Even a still-fresh snapshot cannot attest to the rest of the batch
-        # if it predates the final acceptance or settlement observations.
-        complete = trace.complete and _covers_batch(items, roots, membership, intervention)
+        complete = trace.complete and intervention.observed >= latest
     no_intervention = False if complete else None
     rows = [replace(r, assisted=True if r.root in known else no_intervention) for r in rows]
     assisted = tuple(r.root for r in rows if r.assisted) if known or complete else None

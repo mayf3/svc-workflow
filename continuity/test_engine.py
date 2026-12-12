@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -187,11 +188,11 @@ class AdmissionTests(LocalCase):
             if point == "SWITCH:before":
                 self.change(case=digest("late"), version=2)
         answer = Engine(self.plan, self.host, checkpoint=drift).step()
-        self.assertEqual(answer.status, "DENIED")
+        self.assertEqual((answer.status, answer.reason), ("REJECTED", "STALE"))
         state, audit = raw(self.plan)
         self.assertEqual(state["generation"], 0)
-        self.assertEqual(audit[-1][1], "STAGE")
-        self.assertEqual(self.engine.step().status, "REJECTED")
+        self.assertEqual([x[1] for x in audit], ["ENROLL", "RESERVE", "STAGE", "REJECT"])
+        self.assertIsNone(state["pending"])
         self.assertEqual(self.engine.read(), BASE)
         self.assertEqual(raw(self.plan)[0]["roots"][ROOT.key]["remaining"], 2)
 
@@ -298,3 +299,255 @@ class RotationTests(LocalCase):
         self.assertEqual([self.engine.step().status for _ in range(3)],
                          ["REJECTED", "REJECTED", "BLOCKED"])
         self.assertEqual(self.engine.read(), BASE)
+
+
+def interrupt_write(plan, host, phase, change, *, write=1):
+    """A grant edge just after the corresponding image was synced, before prepare."""
+    admit = host.admit
+    armed = False
+    calls = 0
+
+    def checkpoint(point):
+        nonlocal armed
+        if point == phase + ":before":
+            armed = True
+
+    def during_write(purpose):
+        nonlocal calls
+        if armed and purpose == "WRITE":
+            calls += 1
+            if calls == write:
+                change(host)
+        return admit(purpose)
+
+    host.admit = during_write
+    try:
+        answer = Engine(plan, host, checkpoint=checkpoint).step()
+        assert calls >= write
+        return answer
+    finally:
+        host.admit = admit
+
+
+class CommitBoundaryTests(LocalCase):
+    def pair(self, label):
+        plan = install(self.directory / label, roots=(ROOT, OTHER))
+        host = Fixture(plan)
+        self.assertEqual(Engine(plan, host).enroll().status, "ENROLLED")
+        host.grant = replace(host.grant, first=False)
+        return plan, host
+
+    def test_fact_window_includes_last_write_and_all_live_phases(self):
+        for phase in ("RESERVE", "STAGE", "SWITCH", "ACCEPT"):
+            for now, write in ((11, 1), (12, 2)):
+                with self.subTest(phase=phase, now=now, write=write):
+                    plan, host = self.pair(f"{phase}-{now}")
+                    host.facts[ROOT.key] = replace(host.facts[ROOT.key], expires=11)
+                    def expire(h):
+                        h.grant = replace(h.grant, now=now)
+                    answer = interrupt_write(plan, host, phase, expire, write=write)
+                    state, audit = raw(plan)
+                    phases = [x[1] for x in audit]
+                    self.assertNotIn(phase, phases)
+                    self.assertNotIn("ACCEPT", phases)
+                    self.assertEqual(answer.root, ROOT.key)
+                    self.assertEqual(state["frontier"], 1)
+                    self.assertIsNone(state["pending"])
+                    self.assertEqual(Engine(plan, host).read(), BASE)
+                    if phase == "RESERVE":
+                        self.assertEqual(phases, ["ENROLL", "FINISH"])
+                        self.assertEqual((answer.status, answer.remaining), ("BLOCKED", 3))
+                        self.assertIsNone(answer.intent)
+                        self.assertEqual(state["results"], {})
+                    else:
+                        self.assertEqual(answer.remaining, 2)
+                        self.assertEqual(phases.count("RESERVE"), 1)
+                        self.assertEqual(answer.status, "RESTORED" if phase == "ACCEPT" else "REJECTED")
+                        self.assertEqual(answer.generation, 2 if phase == "ACCEPT" else 0)
+                    self.assertEqual(Engine(plan, host).step().status, "REPAIRED")
+
+    def test_newer_window_does_not_extend_expired_input(self):
+        self.enroll()
+        self.change(expires=11)
+        def renew(h):
+            h.grant = replace(h.grant, now=11)
+            self.change(observed=11, expires=30)
+        answer = interrupt_write(self.plan, self.host, "RESERVE", renew)
+        self.assertEqual((answer.status, answer.remaining), ("BLOCKED", 3))
+        self.assertEqual(self.engine.step().status, "REPAIRED")
+
+    def test_turn_changing_or_disappearing_during_write_leaves_no_intent(self):
+        for missing in (True, False):
+            plan, host = self.pair(f"missing-{missing}")
+            def change(h):
+                f = h.facts[ROOT.key]
+                h.facts[ROOT.key] = None if missing else replace(f, case=digest("changed"), version=2)
+            answer = interrupt_write(plan, host, "RESERVE", change)
+            state, audit = raw(plan)
+            self.assertEqual((answer.status, answer.remaining, answer.intent), ("BLOCKED", 3, None))
+            self.assertEqual([x[1] for x in audit], ["ENROLL", "FINISH"])
+            self.assertEqual(state["roots"][ROOT.key]["tried"], [])
+            self.assertEqual(state["roots"][ROOT.key]["cursor"], 0)
+            self.assertEqual(Engine(plan, host).step().root, OTHER.key)
+
+    def test_one_unstable_original_yields_durably_even_across_restarts(self):
+        for missing in (True, False):
+            plan, host = self.pair(f"unstable-{missing}")
+            reads = {ROOT.key: 0, OTHER.key: 0}
+            def observe(root):
+                reads[root.key] += 1
+                value = host.facts[root.key]
+                if root == OTHER:
+                    return value
+                if missing:
+                    return value if reads[root.key] % 2 else None
+                return replace(value, version=reads[root.key])
+            host.observe = observe
+            answers = [Engine(plan, host).step() for _ in range(8)]
+            self.assertEqual([a.root for a in answers], [ROOT.key, OTHER.key] * 4)
+            self.assertEqual(answers[1].status, "REPAIRED")
+            self.assertGreater(reads[OTHER.key], 0)
+            state, audit = raw(plan)
+            self.assertEqual(state["roots"][ROOT.key]["remaining"], 3)
+            self.assertEqual(state["roots"][OTHER.key]["remaining"], 2)
+            self.assertEqual([x[2]["root"] for x in audit if x[1] == "RESERVE"], [OTHER.key])
+            self.assertEqual(state["frontier"], 0)
+
+    def test_expiring_checker_receipt_cannot_monopolize_other_originals(self):
+        for phase in ("STAGE", "SWITCH", "ACCEPT"):
+            plan, host = self.pair(phase)
+            check = host.check
+            def verify(probe, bundle):
+                proof = check(probe, bundle)
+                return replace(proof, expires=host.grant.now + 1) if probe.root == ROOT.key else proof
+            host.check = verify
+            def expire(h):
+                h.grant = replace(h.grant, now=11)
+            answer = interrupt_write(plan, host, phase, expire)
+            self.assertEqual(answer.status, "RESTORED" if phase == "ACCEPT" else "REJECTED")
+            self.assertNotIn(phase, [x[1] for x in raw(plan)[1]])
+            next_result = Engine(plan, host).step()
+            self.assertEqual((next_result.root, next_result.status), (OTHER.key, "REPAIRED"))
+
+    def test_trusted_grant_change_fences_old_process_before_and_after_restart(self):
+        for phase in ("RESERVE", "STAGE", "SWITCH", "ACCEPT"):
+            plan, host = self.pair(phase)
+            def change(h):
+                h.grant = replace(h.grant, epoch=2, now=12)
+            answer = interrupt_write(plan, host, phase, change, write=2)
+            self.assertEqual(answer.status, "DENIED")
+            self.assertIsNone(answer.root)
+            self.assertNotIn(phase, [x[1] for x in raw(plan)[1]])
+            self.assertFalse((plan.workspace / "journal.next").exists())
+            seen = json.loads((plan.authority / "observed").read_bytes())["record"]
+            self.assertEqual((seen["epoch"], seen["now"]), (2, 12))
+            for epoch, now in ((1, 11), (1, 12), (2, 11)):
+                host.grant = replace(host.grant, epoch=epoch, now=now)
+                self.assertEqual(Engine(plan, host).step().status, "DENIED")
+                self.assertIsNone(Engine(plan, host).read())
+            host.grant = replace(host.grant, epoch=2, now=12)
+            resumed = Engine(plan, host).step()
+            if phase == "ACCEPT":
+                self.assertEqual((resumed.status, resumed.reason), ("HOLD", "RESTORE_DENIED"))
+                self.assertIsNone(Engine(plan, host).read())
+            elif phase == "RESERVE":
+                self.assertEqual(resumed.status, "REPAIRED")
+            else:
+                self.assertEqual(resumed.status, "REJECTED")
+                self.assertEqual(Engine(plan, host).read(), BASE)
+
+    def test_invalid_new_grant_cannot_poison_monotonic_floor(self):
+        self.enroll()
+        valid = self.host.grant
+        for change in ({"domain": digest("other")}, {"audited": False}, {"binding": ""},
+                       {"first": 1}, {"expires": 12}, {"source": digest("unauthorized")},
+                       {"roots": (OTHER,)}, {"mode": "NOT_ISOLATED"}):
+            def deny(h):
+                h.grant = replace(valid, epoch=2, now=12, **change)
+            answer = interrupt_write(self.plan, self.host, "RESERVE", deny)
+            self.assertEqual(answer.status, "DENIED")
+            seen = json.loads((self.plan.authority / "observed").read_bytes())["record"]
+            self.assertEqual((seen["epoch"], seen["now"]), (1, 10))
+            self.host.grant = valid
+        self.assertEqual(self.engine.step().status, "REPAIRED")
+
+    def test_valid_first_read_also_survives_immediate_grant_loss(self):
+        self.enroll()
+        valid = self.host.grant
+        replies = iter([replace(valid, epoch=2, now=12), None])
+        self.host.admit = lambda _: next(replies)
+        self.assertEqual(self.engine.step().status, "DENIED")
+        self.host.admit = lambda _: valid
+        self.assertEqual(Engine(self.plan, self.host).step().status, "DENIED")
+        self.assertEqual(len(raw(self.plan)[1]), 1)
+
+    def test_expired_restore_proof_stays_quarantined(self):
+        self.enroll()
+        check = self.host.check
+        self.host.check = lambda probe, bundle: replace(check(probe, bundle), expires=11)
+        def expire(h):
+            h.grant = replace(h.grant, now=11)
+        answer = interrupt_write(self.plan, self.host, "ACCEPT", expire)
+        self.assertEqual((answer.status, answer.reason), ("HOLD", "RESTORE_UNKNOWN"))
+        self.assertIsNone(self.engine.read())
+        self.assertEqual(raw(self.plan)[0]["generation"], 1)
+        self.host.check = check
+        self.assertEqual(self.engine.step().status, "RESTORED")
+        self.assertEqual(self.engine.read(), BASE)
+
+    def test_host_fences_final_fact_and_publication_or_denies(self):
+        self.enroll()
+        lock = threading.Lock()
+        protected = threading.Event()
+        contended = threading.Event()
+        revoked = threading.Event()
+        admit = self.host.admit
+
+        def guarded(purpose):
+            if revoked.is_set() or (purpose == "WRITE" and not protected.is_set()):
+                return None
+            return admit(purpose)
+
+        self.host.admit = guarded
+        self.assertEqual(self.engine.step().status, "DENIED")
+        self.assertEqual(len(raw(self.plan)[1]), 1)
+
+        def revoke():
+            if lock.acquire(blocking=False):
+                lock.release()
+                return
+            contended.set()
+            with lock:
+                self.change(version=2, eligible=False)
+                revoked.set()
+
+        writer = threading.Thread(target=revoke)
+        def race(point):
+            if point == "RESERVE:before":
+                writer.start()
+                self.assertTrue(contended.wait(5))
+        with lock:
+            protected.set()
+            result = Engine(self.plan, self.host, checkpoint=race).step()
+            self.assertEqual(result.status, "REPAIRED")
+            self.assertFalse(revoked.is_set())
+            protected.clear()
+        writer.join(5)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(self.engine.lookup(result.intent).status, "DENIED")
+        self.assertIsNone(self.engine.read())
+
+    def test_authority_floor_survives_pending_initial_install(self):
+        def interrupt(point):
+            if point == "ENROLL:prepare":
+                raise OSError()
+        self.assertEqual(Engine(self.plan, self.host, checkpoint=interrupt).enroll().status, "UNKNOWN")
+        old = self.host.grant
+        fresh = replace(old, epoch=2, now=12)
+        self.host.admit = lambda purpose: fresh if purpose == "RECOVER" else old
+        self.assertEqual(self.engine.status().status, "DENIED")
+        self.host.admit = lambda _: old
+        self.assertEqual(Engine(self.plan, self.host).status().status, "DENIED")
+        self.host.admit = lambda _: fresh
+        self.assertEqual(Engine(self.plan, self.host).status().status, "READY")
+        self.assertEqual(len(raw(self.plan)[1]), 1)
