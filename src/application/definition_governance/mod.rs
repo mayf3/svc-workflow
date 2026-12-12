@@ -440,13 +440,18 @@ where
         Err(def_err) => {
             let gov_err: DefinitionGovernanceError = def_err.into();
 
-            // CTR-CIR-003: an admission failure must yield zero business
-            // delta AND no stored receipt — a stored receipt would be a
-            // cached cross-command result, which CTR-CIR-003 forbids. Roll
-            // the whole receipt transaction back so the SAME idempotency key
-            // can retry against an admitting directory.
-            if matches!(gov_err, DefinitionGovernanceError::AdmissionFailed(_)) {
-                let _ = tx.rollback().await;
+            // CTR-CIR-003 and CTR-ARCH-020: a rolled-back savepoint can
+            // leave the outer transaction healthy. Never commit PROCESSING
+            // on transient failure. Allow the same key to retry.
+            if matches!(
+                gov_err,
+                DefinitionGovernanceError::AdmissionFailed(_)
+                    | DefinitionGovernanceError::StorageError(_)
+                    | DefinitionGovernanceError::InternalConsistency(_)
+            ) {
+                tx.rollback()
+                    .await
+                    .map_err(|e| DefinitionGovernanceError::StorageError(e.to_string()))?;
                 return Err(gov_err);
             }
 
@@ -458,15 +463,9 @@ where
             };
             let status = gov_err.status_code() as i32;
 
-            if !matches!(
-                gov_err,
-                DefinitionGovernanceError::StorageError(_)
-                    | DefinitionGovernanceError::InternalConsistency(_)
-            ) {
-                complete_receipt(&mut tx, receipt.command_id(), status, &error_response)
-                    .await
-                    .map_err(|e| DefinitionGovernanceError::StorageError(e.to_string()))?;
-            }
+            complete_receipt(&mut tx, receipt.command_id(), status, &error_response)
+                .await
+                .map_err(|e| DefinitionGovernanceError::StorageError(e.to_string()))?;
 
             tx.commit()
                 .await

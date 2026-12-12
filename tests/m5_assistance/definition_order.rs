@@ -100,6 +100,47 @@ async fn exercise(p: &PgPool) {
     .await
     .unwrap();
     println!("Definition completion failure rolled back business, audit, epoch and receipt");
+    // A storage error in the nested write can leave the outer connection
+    // usable. It must never commit PROCESSING. Retry the same key below.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_m5_definition_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'isolated insert failure'; END $$;
+         CREATE TRIGGER test_m5_definition_failure AFTER INSERT ON workflow_definitions
+         FOR EACH ROW WHEN (NEW.definition_key='isolated-order')
+         EXECUTE FUNCTION test_m5_definition_failure();",
+    )
+    .execute(p)
+    .await
+    .unwrap();
+    let error = governance_create_definition(
+        p,
+        owner,
+        "create",
+        "first",
+        domain,
+        "isolated-order",
+        "Definition lock order",
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, DefinitionGovernanceError::StorageError(_)));
+    let after = facts(p, owner, domain, Uuid::nil()).await;
+    assert_eq!(
+        after["receipts"]["create"]["receipt_status"],
+        Value::Null,
+        "transient insert failure stranded the command"
+    );
+    assert_eq!(after, before);
+    sqlx::raw_sql(
+        "DROP TRIGGER test_m5_definition_failure ON workflow_definitions;
+         DROP FUNCTION test_m5_definition_failure();",
+    )
+    .execute(p)
+    .await
+    .unwrap();
+    println!("Definition insert failure fully rolled back before same-key retry");
     let mut original = None;
     for request in ["first", "replay"] {
         let create = |key: &'static str| {
