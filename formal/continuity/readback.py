@@ -12,7 +12,8 @@ from continuity.bundle import Private, digest, load
 from partition import ABSENT, NO_PLATFORM, partitions
 from receivers import coordinates
 from recovery import catalog
-from sources import encode, require, sha
+from sources import PINS, encode, require, sha
+from reopen import reopen
 
 
 def basis(batch, group, inventory):
@@ -65,6 +66,16 @@ def check_trace(report, inventory, diff, batch, group):
     low = diff["scenarios"][0]["main"]["high"]
     require(low < high == 2, "unexpected issuance before upgrade")
     expected = []
+    nonces = set()
+    owner = group[0]
+    delivered = batch["calls"][owner["slot"]][0]
+    (original,) = delivered["sends"]
+    native_key = attempt_key(owner, original)
+    receipt = delivered["nativeReceipt"]
+    require(e.is_ref(receipt) and sha(encode(delivered)) == owner["delivery_sha256"],
+            "missing original acknowledgment")
+    image = first["turn"]["image"]
+    require(e.is_ref(image), "not a frozen image")
 
     def record(phase, label, generation, choice, target, predecessor, **extras):
         if choice is None:
@@ -89,8 +100,15 @@ def check_trace(report, inventory, diff, batch, group):
             )
             intent = digest("intent-v1", scope)
             point = fact["checkpoint"]
+        version = PINS[json.loads(target.infrastructure)["reader"]][1]
+        nonce = report["audit"][len(expected)]["turn"]["nonce"]
+        require(e.is_ref(nonce) and nonce not in nonces, "reused read challenge")
+        nonces.add(nonce)
+        token = ref("reopen", nonce, fact["root"], ledger, intent, scope, phase, generation,
+                    target.key, version, image, native_key)
         expected.append(
             dict(
+                turn=dict(nonce=nonce, token=token, result=receipt, image=image, version=version),
                 root=fact["root"],
                 ledger=ledger,
                 epoch=ctx.scope.epoch,
@@ -218,6 +236,14 @@ def read_site(site, batch, group, report, inventory, diff):
     pin = plan_pin(site, ctx, roster, group, old, choices)
     require(report["install"] == pin, "wrong enrolled directory")
     checks = check_trace(report, inventory, diff, batch, group)
+    # Repeat both version reads on the original sealed image, outside the
+    # mission. The turn digest also occurs in the pre-dispatch Svc receipt.
+    owner = group[0]
+    (issued,) = batch["calls"][owner["slot"]][0]["sends"]
+    for name, (_, revision) in PINS.items():
+        sample = next(row["turn"] for row in checks if row["turn"]["version"] == revision)
+        observed = reopen(site, name, owner["slot"], issued, ref("observer", pin, revision))
+        require(observed == (sample["image"], sample["result"]), "reader evidence did not replay")
     expected = sequence(group, checks, old, choices)
     with Private(site / "custodian") as custody, Private(site / "space") as data:
         image = data.read("journal.sqlite")
@@ -309,6 +335,7 @@ def read_site(site, batch, group, report, inventory, diff):
         revision=len(rows),
         binding=pin,
         checkpoints=sha(encode(checks)),
+        retained=sha(encode([entry["turn"] for entry in checks])),
         generations=[0, 1, 2, 3],
         remaining=[2, 1, 0],
         active=state["active"],

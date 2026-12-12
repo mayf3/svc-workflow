@@ -10,10 +10,10 @@ import sys
 
 from sources import HEAD_SVC, ROOT, encode, env, fetch, git, require, sandbox, scratch, sha
 
-COMMIT = "8b6f220065c3b464c350730f6b9167bfe6f45b02"
-TREE = "de452deb44113578ecf5d560409fbd7377106a1c"
+COMMIT = "e37f3dbc7092fcc9cce862049660ac56baea5d47"
+TREE = "4e3f6ce2b93394be4209b074e46774c469ea8d33"
 URL = "https://github.com/mayf3/svc-workflow/pull/162"
-TESTS = 99
+TESTS = 105
 UNIT = ["-B", "-Werror", "-m", "unittest", "discover", "-s", "continuity", "-t", "."]
 
 

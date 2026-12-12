@@ -18,6 +18,7 @@ class Core:
         inputs.append("packages/agent-router/src/reconciliation/store.js")
         self.modules = archive.stage(private, label, inputs)
         shutil.copyfile(HERE / "ledger.mjs", self.folder / "ledger.mjs")
+        shutil.copyfile(HERE / "receipt.mjs", self.folder / "receipt.mjs")
         self.calls = [[] for _ in range(4)]
         self.originals = {}
 

@@ -1,6 +1,7 @@
 // Run a real Core ledger and Router writer against the exact private Svc
 // response. Only invocation and transport are local test doubles.
 import assert from 'node:assert/strict'
+import {receipt} from './receipt.mjs'
 import { mkdirSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { resolve } from 'node:path'
@@ -101,4 +102,5 @@ if(query.state==='settled')assert.equal(fallback.handle,primary.handle)
 console.log(JSON.stringify({phase,state:saved.state,judgment:saved.judgment??null,
   generation:saved.generation??1,consumed:saved.consumedAssistanceCaseIds??[],
   primary:query.state,alternate:fallback.state,reads,sends,
+  nativeReceipt:receipt(query,fallback,agentId,primary),
   baseline:saved.preDeliveryWorkflowStateVersion,admissions:run.admissions.map(x=>x.action)}))

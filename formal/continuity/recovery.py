@@ -26,6 +26,7 @@ from bindings import (
 from continuity.engine import Bundle, Engine, Fact, Grant, Installation, Root, Verification
 from material import transport
 from registry import registry
+import reopen
 from sources import HERE, PINS, encode, require, sha
 
 
@@ -104,6 +105,7 @@ class Record:
     inventory: dict
     originals: tuple
     diff: dict
+    retained: tuple
     first: bool = False
 
 
@@ -136,7 +138,8 @@ def install(folder, roster, rows, inventory, core, diff):
         enabled=True,
     )
     return Record(
-        plan, roster, tuple(rows), inventory, tuple(core.originals[row["slot"]] for row in rows), diff
+        plan, roster, tuple(rows), inventory, tuple(core.originals[row["slot"]] for row in rows), diff,
+        reopen.save(folder, core, rows[0]),
     )
 
 
@@ -300,6 +303,7 @@ class PrivateHost:
                 grants=not lost,
                 compatible=compatible,
             )
+        evidence["turn"] = reopen.check(self.ctx, self.record, bundle, probe)
         event = [probe.phase, reason, probe.generation]
         self.probes.append(event)
         # A worker killed after the verifier returns cannot report via its pipe.
