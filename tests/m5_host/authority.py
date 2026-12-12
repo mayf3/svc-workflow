@@ -127,14 +127,15 @@ def init_repo(key, index, args, profile):
                  diff_complete=True, diff_digest=sha(patch), changed_paths=[filename], delivery_only=True)
     now = int(time.time())
     target = dict(member=member, epoch=1, issued_at=now - 2,
-                  expires_at=now + 3600, proof_digest=sha(encode(proof)))
+                  expires_at=now + 60, proof_digest=sha(encode(proof)))
     view = dict(url=f"https://github.com/{repo}/pull/{pr}", number=pr, state="OPEN",
                 base="main", base_oid=base, head=head, source=repo, branch="repair",
                 draft=False, mergeable="MERGEABLE", status="CLEAN", author="writer")
     store("pr" + key, view)
     return dict(snapshot=dict(target=target, proof=proof), control="confirmed", view=view,
                 merge_oid=merged, other_oid=other, effects=0, sends=0, intent=None,
-                fenced=None, queued=None, event=None, entries=[])
+                fenced=None, queued=None, event=None, entries=[], live_epoch=1,
+                policy=copy.deepcopy(checks), trace=[], deadline=None, clock_floor=0)
 
 
 def snapshot(key):
@@ -142,14 +143,29 @@ def snapshot(key):
     result = copy.deepcopy(state["snapshot"])
     mode = state["control"]
     t, p = result["target"], result["proof"]
+    t["epoch"] = state["live_epoch"]
+    p["provider_policy"] = copy.deepcopy(state["policy"])
+    p["policy_digest"] = sha(encode(p["provider_policy"]))
     if mode == "nonAncestor":
         t["member"]["required_base"] = state["other_oid"]
     elif mode == "weakerBase":
         t["member"]["required_base"] = t["member"]["candidate_head"]
     elif mode == "digestSubstitution":
         p["tested_digest"] = sha(b"substituted build")
-    elif mode in ("stale", "aba"):
+    elif mode == "stale":
         t["epoch"] += 1
+    elif mode == "longLease":
+        t["expires_at"] = t["issued_at"] + 3600
+    elif mode == "missingApproval":
+        p["approved"] = False
+    elif mode == "revoked":
+        p["execution_approved"] = False
+    elif mode == "swappedBuild":
+        p["tested_repo_id"] = 203 - p["tested_repo_id"]
+    elif mode == "swappedRun":
+        p["runs"][0]["repo_id"] = 203 - p["runs"][0]["repo_id"]
+    elif mode == "unprotected":
+        p["protection_complete"] = False
     elif mode == "expired":
         t["expires_at"] = int(time.time())
     elif mode == "unsupported":
@@ -181,6 +197,8 @@ def view(key):
     state = HOST[key]
     row = copy.deepcopy(state["view"])
     mode = state["control"]
+    if mode == "prClosed":
+        row["state"] = "CLOSED"
     if mode in ("prMoved", "headChanged"):
         row["head"] = state["other_oid"]
     if mode == "baseChanged":
@@ -192,20 +210,75 @@ def view(key):
     return row
 
 
-def viable(key, target):
+def tip(key, ref):
+    return git(key, "rev-parse", "--verify", "refs/heads/" + ref).decode().strip()
+
+
+def now(key):
+    return max(time.time(), HOST[key]["clock_floor"])
+
+
+def violation(key, target):
+    """Compare real host facts to the committed T. No fault label grants or denies."""
     state = HOST[key]
     snap = snapshot(key)
     member = target["member"]
-    if state["control"] in ("remoteMoved", "missingRef", "stale", "aba", "revoked", "policyChanged",
-                             "unsupported", "expired", "rotated", "fenced"):
-        return False
-    return (target == snap["target"] == state["snapshot"]["target"]
-            and state["fenced"] is None and not state["event"]
-            and target["issued_at"] <= time.time() < target["expires_at"]
-            and sha((ROOT / "artifacts" / member["artifact_digest"]).read_bytes()) == member["artifact_digest"]
-            and view(key) == state["view"] and view(key)["state"] == "OPEN"
-            and git(key, "rev-parse", "refs/heads/main").decode().strip() == member["required_base"]
-            and git(key, "rev-parse", "refs/heads/repair").decode().strip() == member["candidate_head"])
+    if state["fenced"] or state["event"]:
+        return "SETTLED"
+    if not target["issued_at"] <= now(key) < target["expires_at"]:
+        return "EXPIRED"
+    if tip(key, "main") != member["required_base"]:
+        return "BASE"
+    if tip(key, "repair") != member["candidate_head"]:
+        return "HEAD"
+    if snap["proof"]["provider_policy"] != member["required"]:
+        return "POLICY"
+    if snap["target"]["epoch"] != target["epoch"]:
+        return "EPOCH"
+    if target != snap["target"] or target != state["snapshot"]["target"]:
+        return "ANCHOR"
+    if sha((ROOT / "artifacts" / member["artifact_digest"]).read_bytes()) != member["artifact_digest"]:
+        return "ARTIFACT"
+    if view(key) != state["view"] or view(key)["state"] != "OPEN":
+        return "PR"
+    return None
+
+
+def viable(key, target):
+    return violation(key, target) is None
+
+
+def change_live(key, change):
+    """Serialized changes to independently stored host facts after admission."""
+    state = HOST[key]
+    assert state["queued"] and state["intent"] and not state["fenced"]
+    member = state["intent"]["target"]["member"]
+    if change in ("base", "head"):
+        ref = "main" if change == "base" else "repair"
+        expected = member["required_base" if change == "base" else "candidate_head"]
+        git(key, "update-ref", "refs/heads/" + ref, state["other_oid"], expected)
+    elif change == "policy":
+        assert state["policy"] == member["required"]
+        state["policy"].append(dict(context="additional-review", app_id=95))
+    elif change == "restore_policy":
+        assert state["policy"] != member["required"]
+        state["policy"] = copy.deepcopy(member["required"])
+    elif change in ("at_expiry", "after_expiry"):
+        # Arm a transition in the fixture clock, without changing T or Svc time.
+        state["deadline"] = state["intent"]["target"]["expires_at"] + int(change == "after_expiry")
+        return
+    else:
+        raise ValueError("unknown transition")
+    state["live_epoch"] += 1
+
+
+def inspect(key):
+    state = HOST[key]
+    refs = git(key, "for-each-ref", "--format=%(refname)", "refs/m5-effects/").decode().splitlines()
+    facts = [json.loads(git(key, "cat-file", "blob", ref)) for ref in refs]
+    return dict(base=tip(key, "main"), head=tip(key, "repair"),
+                epoch=state["live_epoch"], policy=state["policy"], trace=state["trace"],
+                facts=facts, intent=state["intent"], fence=state["fenced"], queued=state["queued"])
 
 
 def isolated_pg():
@@ -291,7 +364,9 @@ def complete(key):
     # fact in one Git ref transaction. A stale or replayed attempt cannot
     # publish main without its proof, even if its caller loses the reply.
     with host_gate(state["intent"], "execute") as permit:
-        if permit is None or not viable(key, target):
+        failed = violation(key, target) if permit is not None else "PG"
+        if failed is not None:
+            state["trace"].append(dict(result=failed, at=int(now(key))))
             return False
         event = dict(state="MERGED", oid=state["merge_oid"],
                      merged_at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -302,9 +377,21 @@ def complete(key):
         change = (f"verify refs/heads/repair {member['candidate_head']}\n"
                   f"update refs/heads/main {event['oid']} {member['required_base']}\n"
                   f"create refs/m5-effects/{state['intent']['intent_id']} {blob}\n")
-        if permit.poll() is not None or time.time() >= target["expires_at"]:
+        # The fixture clock can advance only under this same serialized host.
+        # Inject the time change after live PG permission and staging, before
+        # publishing either main or the intent fact. Exercise a real Git
+        # prepare/abort on expiry, not just a mocked response.
+        if state["deadline"] is not None:
+            state["clock_floor"] = state["deadline"]
+        instant = now(key)
+        if permit.poll() is not None or instant >= target["expires_at"]:
+            result = git(key, "update-ref", "--stdin",
+                         data=("start\n" + change + "prepare\nabort\n").encode("ascii"))
+            assert b"abort: ok" in result
+            state["trace"].append(dict(result="ABORT", at=int(instant)))
             return False
         git(key, "update-ref", "--stdin", data=change.encode("ascii"))
+        state["trace"].append(dict(result="COMMIT", at=int(instant)))
     state["event"] = event
     state["effects"] += 1
     state["queued"] = None
@@ -397,6 +484,11 @@ def admin(cmd):
         return True
     key = cmd["repo"]
     state = HOST[key]
+    if action == "inspect":
+        return inspect(key)
+    if action == "change":
+        change_live(key, cmd["change"])
+        return inspect(key)
     if action == "stats":
         return [state["sends"], state["effects"]]
     if action == "entries":
@@ -413,6 +505,7 @@ def admin(cmd):
         elif (ROOT / ("original" + key)).exists():
             (ROOT / ("original" + key)).replace(ROOT / "artifacts" / m["artifact_digest"])
         state["control"] = mode
+        store("ghfault" + key, mode)
         if mode == "writer_offline":
             (ROOT / "writer").rename(ROOT / "offline")
         elif (ROOT / "offline").exists():
@@ -431,12 +524,44 @@ def admin(cmd):
     raise ValueError("unknown control")
 
 
+def checkpoint():
+    # The test parent may kill the authority between acknowledged requests.
+    # Keep no auth keys in the checkpoint. Re-validate effects against Git.
+    store("state.json", dict(host=HOST, plan=PLAN))
+
+
+def restore():
+    global HOST, PLAN
+    saved = json.loads((ROOT / "state.json").read_bytes())
+    HOST, PLAN = saved["host"], saved["plan"]
+    targets = [HOST[k]["snapshot"]["target"] for k in "AB"]
+    assert PLAN and PLAN == sha(encode(targets))
+    config = json.loads((ROOT / "config.json").read_bytes())
+    for role in KEYS:
+        KEYS[role] = bytes.fromhex(config[role]["auth_key"])
+    for k, s in HOST.items():
+        info = inspect(k)
+        assert len(info["facts"]) == s["effects"]
+        if s["event"]:
+            assert info["facts"] == [dict(intent=s["intent"], event=s["event"])]
+            assert info["base"] == s["event"]["oid"] == s["view"]["oid"]
+        if s["fenced"]:
+            seal = json.loads((ROOT / ("fence" + k)).read_bytes())
+            assert seal == dict(intent=s["intent"], fence_id=s["fenced"])
+            assert not s["event"] and not s["queued"]
+        elif s["intent"]:
+            assert s["intent"] == json.loads((ROOT / ("intent" + k)).read_bytes())
+
+
 def serve():
     os.environ.update(GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
                       GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", HOME=str(ROOT))
     assert ROOT.is_absolute() and ROOT.stat().st_uid == UID and not ROOT.stat().st_mode & 0o077
-    (ROOT / "artifacts").mkdir()
+    if len(sys.argv) == 4 and sys.argv[3] == "--restore":
+        restore()
+    else:
+        (ROOT / "artifacts").mkdir()
     selector = selectors.DefaultSelector()
     for role in ["reader", "writer", "control"]:
         stream = socket.socket(socket.AF_UNIX)
@@ -454,6 +579,7 @@ def serve():
               tools=str(ROOT / "tools"), adg_git_dir=sys.argv[2],
               private_dir=str(ROOT), python=sys.executable, adg=str(Path(sys.argv[1]) / "tools/validate_anchored_delivery.py"),
               adg_revision="ad0f3ab658755496fb425c1f0878ad15a693e5a5", repositories=repos))
+    store("ready", os.getpid())
     while True:
         for key, _ in selector.select():
             client, _ = key.fileobj.accept()
@@ -462,7 +588,10 @@ def serve():
                 try:
                     if key.data == "control":
                         req = json.loads(source.read(262145))
-                        client.sendall(encode(admin(req)))
+                        result = admin(req)
+                        if req["action"] in ("init", "plan", "change", "control", "complete"):
+                            checkpoint()
+                        client.sendall(encode(result))
                         source.close()
                         continue
                     secret = KEYS[key.data]
@@ -483,6 +612,8 @@ def serve():
                     op = req["operation"]
                     assert op in (("Snapshot","ReadEffect") if key.data=="reader" else ("CompareAndMerge","FenceAndRead"))
                     reply = operation(op,req["body"])
+                    if op in ("CompareAndMerge", "FenceAndRead"):
+                        checkpoint()
                     if reply is not None:
                         data = encode(dict(req,body=reply))
                         if key.data == "reader" and any(s["control"]=="bad_read_mac" for s in HOST.values()):

@@ -81,9 +81,9 @@ async fn previous(ctx: &Ctx, tx: &mut Tx<'_>, id: Uuid) -> Result<Option<Option<
     if hash != ctx.hash {
         return Err(ErrCode::Conflict);
     }
-    if status == 422 {
+    if matches!(status, 409 | 422) {
         return Ok(Some(Some(Reply::new(
-            422,
+            status as u16,
             "REJECTED",
             body["reason"].as_str().ok_or(ErrCode::Unavailable)?,
         ))));
@@ -97,21 +97,37 @@ async fn previous(ctx: &Ctx, tx: &mut Tx<'_>, id: Uuid) -> Result<Option<Option<
 async fn record(
     ctx: &Ctx,
     tx: &mut Tx<'_>,
-    id: Option<Uuid>,
+    g: &Grant,
+    plan: Uuid,
     status: i32,
     decision: &str,
     reason: &str,
 ) -> Result<(), ErrCode> {
     let rows=sqlx::query(
-        "INSERT INTO m5r_requests(actor,key,request_hash,domain_id,source_id,ticket,operation,status,body)
-         VALUES ($1,$2,$3,$4,$5,$6,'closure',$7,$8) ON CONFLICT DO NOTHING",
+        "INSERT INTO m5r_requests(actor,key,request_hash,domain_id,source_id,ticket,operation,status,body,original_grant,original_plan)
+         VALUES ($1,$2,$3,$4,$5,$6,'closure',$7,$8,$9,$10) ON CONFLICT DO NOTHING",
     ).bind(ctx.actor).bind(&ctx.key).bind(&ctx.hash).bind(ctx.domain).bind(ctx.source_id)
-        .bind(id).bind(status).bind(json!({"decision":decision,"reason":reason,
-            "_kind":ctx.kind,"_version":ctx.version})).execute(&mut **tx).await?;
+        .bind((status==202).then_some(plan)).bind(status).bind(json!({"decision":decision,"reason":reason,
+            "_kind":ctx.kind,"_version":ctx.version})).bind(g.id).bind(plan).execute(&mut **tx).await?;
     if rows.rows_affected() != 1 {
         return Err(ErrCode::Conflict);
     }
     Ok(())
+}
+
+// An authorized terminal rejection occupies its external key. It does
+// not consume an intent slot or imply that a host effect was attempted.
+async fn reject(
+    ctx: &Ctx,
+    mut tx: Tx<'_>,
+    g: &Grant,
+    plan: Uuid,
+    status: u16,
+    reason: &str,
+) -> Result<Reply, ErrCode> {
+    record(ctx, &mut tx, g, plan, i32::from(status), "REJECTED", reason).await?;
+    ctx.commit(tx, g, reason).await?;
+    Ok(Reply::new(status, "REJECTED", reason))
 }
 
 async fn prepare(
@@ -123,7 +139,7 @@ async fn prepare(
 ) -> Result<(), ErrCode> {
     let hash = digest(&targets)?;
     let id = plan.plan_id;
-    record(ctx, tx, Some(id), 202, "PENDING", "VERIFY_EFFECTS").await?;
+    record(ctx, tx, g, id, 202, "PENDING", "VERIFY_EFFECTS").await?;
     let inserted=sqlx::query(
         "INSERT INTO m5r_delivery_runs(plan_id,actor,key,domain_id,root_id,kind,generation,workflow_id,plan_digest)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING",
@@ -191,8 +207,14 @@ pub(super) async fn run(
         return Ok(reply);
     }
     let plan = Plan::load(ctx, &mut tx, &g, id).await?;
-    if !plan.matches(ctx, workflow_id, state_version) {
-        return Err(ErrCode::Conflict);
+    if previous_record.is_none()
+        && (!plan.matches(ctx, workflow_id, state_version)
+            || ctx.check(&g).is_err()
+            || !plan.mode(&g)
+            || plan.generation != g.generation
+            || occupied(&mut tx, &plan).await?)
+    {
+        return reject(ctx, tx, &g, id, 409, "CONFLICT").await;
     }
     let adapter = match adapter {
         Ok(a) => a,
@@ -202,22 +224,8 @@ pub(super) async fn run(
         }
     };
     if previous_record.is_none() {
-        ctx.check(&g)?;
-        if !plan.mode(&g) || plan.generation != g.generation || occupied(&mut tx, &plan).await? {
-            return Err(ErrCode::Conflict);
-        }
         if !plan.eligible(ctx, &mut tx, &g).await? {
-            record(
-                ctx,
-                &mut tx,
-                None,
-                422,
-                "REJECTED",
-                "INVALID_DELIVERY_BINDING",
-            )
-            .await?;
-            ctx.commit(tx, &g, "INVALID_DELIVERY_BINDING").await?;
-            return Ok(Reply::new(422, "REJECTED", "INVALID_DELIVERY_BINDING"));
+            return reject(ctx, tx, &g, id, 422, "INVALID_DELIVERY_BINDING").await;
         }
         // Do not occupy either PR when the independent host has no
         // authority to check and execute the pair.
@@ -236,16 +244,19 @@ pub(super) async fn run(
         tx.rollback().await?;
         let evidence = snapshots(&adapter, &plan).await;
         let (mut tx, mut g) = ctx.begin().await?;
-        ctx.check(&g)?;
-        if Plan::load(ctx, &mut tx, &g, id).await? != plan
+        if ctx.check(&g).is_err()
+            || Plan::load(ctx, &mut tx, &g, id).await? != plan
             || !plan.mode(&g)
             || !plan.eligible(ctx, &mut tx, &g).await?
         {
-            return Err(ErrCode::Conflict);
+            return reject(ctx, tx, &g, id, 409, "CONFLICT").await;
         }
         match evidence {
             Ok(targets) => {
-                plan.limit(&mut tx, &mut g).await?;
+                let expires = plan.limit(&mut tx, &mut g).await?;
+                if targets.iter().any(|t| t.expires_at > expires.timestamp()) {
+                    return reject(ctx, tx, &g, id, 422, "DELIVERY_DEADLINE_EXCEEDED").await;
+                }
                 for t in &targets {
                     limit_target(&mut g, t)?;
                 }
@@ -256,9 +267,7 @@ pub(super) async fn run(
                 return Ok(Reply::new(503, "REJECTED", e.code()));
             }
             Err(e) => {
-                record(ctx, &mut tx, None, 422, "REJECTED", e.code()).await?;
-                ctx.commit(tx, &g, e.code()).await?;
-                return Ok(Reply::new(422, "REJECTED", e.code()));
+                return reject(ctx, tx, &g, id, 422, e.code()).await;
             }
         }
         ctx.commit(tx, &g, "PREPARED").await?;

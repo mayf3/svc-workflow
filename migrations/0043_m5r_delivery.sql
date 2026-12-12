@@ -19,8 +19,11 @@ CREATE TABLE m5r_delivery_plans (
     FOREIGN KEY(domain_id,source_id,root_id) REFERENCES m5r_sources(domain_id,source_id,root_id),
     FOREIGN KEY(repair_visit,repair_id) REFERENCES workflow_node_visits(node_visit_id,workflow_instance_id),
     FOREIGN KEY(workflow_visit,workflow_id) REFERENCES workflow_node_visits(node_visit_id,workflow_instance_id),
-    UNIQUE(plan_id,domain_id,root_id,kind,generation,workflow_id)
+    UNIQUE(plan_id,domain_id,root_id,kind,generation,workflow_id),
+    UNIQUE(plan_id,domain_id,source_id,grant_id)
 );
+ALTER TABLE m5r_requests ADD FOREIGN KEY(original_plan,domain_id,source_id,original_grant)
+    REFERENCES m5r_delivery_plans(plan_id,domain_id,source_id,grant_id);
 CREATE TRIGGER a_admin BEFORE INSERT OR UPDATE ON m5r_delivery_plans
     FOR EACH STATEMENT EXECUTE FUNCTION m5r_admin();
 CREATE TRIGGER no_rebind BEFORE UPDATE ON m5r_delivery_plans
@@ -254,6 +257,8 @@ BEGIN
           AND $2->'member'=plan.members->(CASE member.slot WHEN 'A' THEN 0 ELSE 1 END)
           AND g.instance_id=plan.repair_id AND g.version_id=plan.repair_version AND NOT g.active
           AND s.enabled AND s.expires_at>clock_timestamp()
+          AND to_timestamp(($2->>'expires_at')::bigint) <=
+              least(s.expires_at, a.expires_at, to_timestamp(plan.expires_at))
           AND ((o.origin='job' AND s.source_instance IS NULL AND o.issuer<>a.actor
                 AND EXISTS (SELECT FROM principals WHERE principal_id=o.issuer AND enabled)
                 AND NOT EXISTS (SELECT FROM workflow_identity_successor_lines WHERE source_principal_id=o.issuer))

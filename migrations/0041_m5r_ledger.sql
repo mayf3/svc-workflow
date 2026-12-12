@@ -2,8 +2,9 @@ CREATE TABLE m5r_requests (
     actor uuid NOT NULL REFERENCES principals, key text NOT NULL CHECK(length(key) BETWEEN 1 AND 128),
     request_hash m5r_digest NOT NULL, domain_id uuid NOT NULL, source_id uuid NOT NULL,
     ticket uuid, operation text NOT NULL, status int NOT NULL, body jsonb NOT NULL,
-    original_grant uuid REFERENCES m5r_grants,
-    CHECK ((operation='closure')=(original_grant IS NULL)),
+    original_grant uuid NOT NULL REFERENCES m5r_grants, original_plan uuid,
+    CHECK ((operation='closure')=(original_plan IS NOT NULL)),
+    CHECK (original_plan IS NULL OR ticket IS NULL OR ticket=original_plan),
     PRIMARY KEY(actor,key), FOREIGN KEY(domain_id,source_id) REFERENCES m5r_sources
 );
 CREATE TABLE m5r_tickets (

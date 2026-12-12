@@ -49,6 +49,38 @@ impl Ctx {
             return Err(ErrCode::Forbidden);
         };
         let mut deadline = self.deadline.min(row.try_get("expires_at")?);
+        // Repeat on every decisive transaction, including final publication.
+        // A distinct, authorized ticket reconciler never reads this actor's
+        // original response. Different bodies still get a generic key conflict.
+        if !self.key.is_empty() && self.operation != "reconcile" {
+            let original: Option<(bool,DateTime<Utc>)> = sqlx::query_as(
+                "SELECT coalesce(
+                   a.actor=b.actor AND a.service_id=b.service_id AND a.channel=b.channel
+                   AND a.cohort=b.cohort AND a.operation=r.operation
+                   AND a.domain_id=b.domain_id AND a.source_id=b.source_id
+                   AND a.kind=b.kind AND a.version_id=b.version_id AND a.writer=b.writer
+                   AND a.eligibility_epoch=b.eligibility_epoch AND a.policy_revision=b.policy_revision
+                   AND (b.operation='result' OR a.grant_id=b.grant_id)
+                   AND NOT a.revoked AND a.valid_from<=clock_timestamp() AND a.expires_at>clock_timestamp()
+                   AND NOT EXISTS(SELECT FROM workflow_identity_successor_lines WHERE source_principal_id=a.approved_by)
+                   AND EXISTS(SELECT FROM domain_role_bindings d JOIN principals p USING(principal_id)
+                       WHERE d.domain_id=a.domain_id AND d.principal_id=a.approved_by AND d.enabled AND p.enabled
+                       AND d.role_key IN ('DOMAIN_MEMBER','DOMAIN_OWNER'))
+                   AND (r.original_plan IS NULL OR (NOT pl.revoked AND pl.grant_id=a.grant_id
+                       AND to_timestamp(pl.expires_at)>clock_timestamp())), false),
+                   least(a.expires_at,to_timestamp(pl.expires_at))
+                 FROM m5r_requests r JOIN m5r_grants a ON a.grant_id=r.original_grant
+                 JOIN m5r_grants b ON b.grant_id=$3 LEFT JOIN m5r_delivery_plans pl ON pl.plan_id=r.original_plan
+                 WHERE r.actor=$1 AND r.key=$2 AND (b.operation='result' OR r.request_hash=$4)")
+                .bind(self.actor).bind(&self.key).bind(row.try_get::<Uuid,_>("grant_id")?)
+                .bind(&self.hash).fetch_optional(&mut **tx).await?;
+            match original {
+                Some((true, limit)) => deadline = deadline.min(limit),
+                Some((false, _)) => return Err(ErrCode::Forbidden),
+                None if self.operation == "result" => return Err(ErrCode::Missing),
+                None => (),
+            }
+        }
         let now: DateTime<Utc> = row.try_get("tick")?;
         let root: Uuid = row.try_get("root_id")?;
         sqlx::query("SELECT m5r_pin(ARRAY(SELECT instance_id FROM m5r_generations WHERE domain_id=$1 AND root_id=$2))")

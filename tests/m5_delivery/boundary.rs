@@ -221,3 +221,60 @@ async fn concurrent_keys() {
     .unwrap();
     assert_eq!(counts, (2, 2));
 }
+
+#[tokio::test]
+async fn rejected_closure_stays_bound_to_original_grant() {
+    let c = Case::variant(Active, Completed, Case::urls()).await;
+    assert_eq!(
+        c.call("closure", 422).await["reason"],
+        "INVALID_DELIVERY_BINDING"
+    );
+    assert_eq!(
+        c.call("result", 422).await["reason"],
+        "INVALID_DELIVERY_BINDING"
+    );
+    let previous: Uuid = sqlx::query_scalar(
+        "UPDATE m5r_grants SET revoked=true WHERE operation='closure' RETURNING grant_id",
+    )
+    .fetch_one(&c.s.pool)
+    .await
+    .unwrap();
+    for op in ["closure", "result"] {
+        assert_eq!(c.call(op, 403).await["reason"], "FORBIDDEN");
+    }
+    let count=sqlx::query("INSERT INTO m5r_grants SELECT gen_random_uuid(),domain_id,source_id,kind,version_id,actor,
+        channel,service_id,cohort,writer,operation,approved_by,eligibility_epoch,policy_revision,valid_from,expires_at,false
+        FROM m5r_grants WHERE grant_id=$1").bind(previous).execute(&c.s.pool).await.unwrap().rows_affected();
+    assert_eq!(count, 1);
+    for op in ["closure", "result"] {
+        assert_eq!(c.call(op, 403).await["reason"], "FORBIDDEN");
+    }
+    assert_eq!(c.host.stats("A"), (0, 0));
+    assert_eq!(c.host.stats("B"), (0, 0));
+    assert!(!c.pending().await);
+}
+
+#[tokio::test]
+async fn stale_closure_consumes_only_the_request_identity() {
+    let c = Case::new().await;
+    for field in ["state_version", "expected_revision"] {
+        let mut bad = c.closure.clone();
+        let key = Uuid::new_v4();
+        bad["idempotency_key"] = json!(key);
+        bad[field] = json!(bad[field].as_i64().unwrap() + 1);
+        assert_eq!(c.send(bad.clone(), 409).await["reason"], "CONFLICT");
+        bad["request_id"] = json!(Uuid::new_v4());
+        c.send(bad, 409).await;
+        let query = json!({"protocol":"M5RepairV1","operation":"result","domain_id":c.s.f.domain,"source_id":c.closure["source_id"],
+                        "request_id":Uuid::new_v4(),"idempotency_key":key});
+        assert_eq!(c.send(query, 409).await["reason"], "CONFLICT");
+        let mut changed = c.closure.clone();
+        changed["idempotency_key"] = json!(key);
+        changed["request_id"] = json!(Uuid::new_v4());
+        c.send(changed, 409).await;
+        assert!(!c.pending().await);
+        assert_eq!(c.host.stats("A"), (0, 0));
+        assert_eq!(c.host.stats("B"), (0, 0));
+    }
+    assert_eq!(c.call("closure", 200).await["decision"], "GIT_MERGED");
+}

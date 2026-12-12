@@ -3,6 +3,9 @@
 use super::*;
 use std::time::Duration;
 
+#[path = "review_order.rs"]
+mod review_order;
+
 async fn facts(s: &FixtureState) -> Value {
     sqlx::query_scalar(
         "SELECT jsonb_build_array(

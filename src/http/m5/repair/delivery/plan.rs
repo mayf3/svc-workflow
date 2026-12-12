@@ -97,7 +97,11 @@ impl Plan {
 
     // Preserve the shortest authority deadline through publication,
     // including when the independent read grant outlives the original one.
-    pub async fn limit(&self, tx: &mut Tx<'_>, g: &mut Grant) -> Result<(), ErrCode> {
+    pub async fn limit(
+        &self,
+        tx: &mut Tx<'_>,
+        g: &mut Grant,
+    ) -> Result<chrono::DateTime<chrono::Utc>, ErrCode> {
         let limit: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
             "SELECT least(a.expires_at,s.expires_at,to_timestamp(p.expires_at))
              FROM m5r_delivery_plans p JOIN m5r_grants a USING(grant_id)
@@ -108,7 +112,7 @@ impl Plan {
         .fetch_one(&mut **tx)
         .await?;
         g.deadline = g.deadline.min(limit);
-        Ok(())
+        Ok(limit)
     }
 
     /// Readback can still settle past effects even when this returns false.

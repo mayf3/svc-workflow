@@ -390,3 +390,45 @@ async fn restart_preserves_held_ticket_and_read_only_replica_cannot_write() {
     assert_ne!(replacement, old);
     assert_eq!(balance(&s, j).await, (2, 0, 2, 1));
 }
+
+#[tokio::test]
+async fn sealed_adoption_requires_empty_family() {
+    let s = &setup().await;
+    let id = native_create(s, s.f.version, "before-enrollment", None, json!({}))
+        .await
+        .unwrap();
+    native_cancel(s, id, "terminal-before-enrollment", "history")
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m5r_environment(environment,policy_revision) VALUES(gen_random_uuid(),1)",
+    )
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    enable(s).await;
+    let error=sqlx::query("INSERT INTO m5r_families SELECT $1,workflow_definition_id,'retired' FROM workflow_definition_versions WHERE definition_version_id=$2")
+        .bind(s.f.domain).bind(s.f.version).execute(&s.pool).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("sealed family has unaccounted native history"),
+        "{error}"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM m5r_families")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap(),
+        0
+    );
+    let (first, next) = publish_pair(s, "brand-new", true).await;
+    assert_ne!(first, next);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM m5r_families")
+            .fetch_one(&s.pool)
+            .await
+            .unwrap(),
+        1
+    );
+}

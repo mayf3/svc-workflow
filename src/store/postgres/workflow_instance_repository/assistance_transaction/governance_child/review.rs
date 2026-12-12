@@ -84,7 +84,26 @@ pub(crate) async fn prepare_delivery(
         .as_str()
         .and_then(|s| Uuid::parse_str(s).ok())
         .ok_or_else(|| invalid("invalid review binding identity"))?;
-    let domain:Uuid=sqlx::query_scalar("SELECT wi.domain_id FROM workflow_governance_child_bindings b JOIN workflow_instances wi ON wi.workflow_instance_id=b.source_instance_id WHERE b.binding_id=$1").bind(binding).fetch_one(&mut *tx).await.map_err(storage)?;
+    // Refresh can enqueue another wake. Fence the persisted source before
+    // owner_coordinate takes domains FOR SHARE, in the same order as an
+    // Owner replacement. The pending payload does not choose the lock scope.
+    let source: Uuid = sqlx::query_scalar(
+        "SELECT source_instance_id FROM workflow_governance_child_bindings WHERE binding_id=$1",
+    )
+    .bind(binding)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage)?;
+    crate::store::postgres::publication::instance(&mut tx, source)
+        .await
+        .map_err(storage)?;
+    let domain: Uuid = sqlx::query_scalar(
+        "SELECT domain_id FROM workflow_instances WHERE workflow_instance_id=$1",
+    )
+    .bind(source)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage)?;
     let (owner, owner_binding) = owner_coordinate(&mut tx, domain).await?;
     let b: Binding = sqlx::query_as(
         "SELECT * FROM workflow_governance_child_bindings WHERE binding_id=$1 FOR UPDATE",
@@ -93,6 +112,9 @@ pub(crate) async fn prepare_delivery(
     .fetch_one(&mut *tx)
     .await
     .map_err(storage)?;
+    if b.source_instance_id != source {
+        return Err(conflict());
+    }
     let review:Option<(Uuid,Option<String>)>=sqlx::query_as("SELECT review_wake_id,retired_reason FROM workflow_governance_child_reviews WHERE outbox_id=$1 AND binding_id=$2").bind(outbox).bind(binding).fetch_optional(&mut *tx).await.map_err(storage)?;
     let (wake, retired) = review.ok_or_else(conflict)?;
     let mut reason = retired;

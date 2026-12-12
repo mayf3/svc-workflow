@@ -51,6 +51,20 @@ CREATE TRIGGER m5r_inventory_before BEFORE INSERT ON m5r_roots
     FOR EACH STATEMENT EXECUTE FUNCTION m5r_configuration_fence();
 CREATE TRIGGER m5r_root_publish AFTER UPDATE ON m5r_roots
     FOR EACH ROW EXECUTE FUNCTION workflow_m5_changed('domain','');
+CREATE FUNCTION m5r_family_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    -- The BEFORE STATEMENT admin trigger owns the global writer fence.
+    -- A sealed book cannot import even terminal history. A genuinely empty
+    -- new family is safe, and ON CONFLICT DO NOTHING is not a new family.
+    IF EXISTS(SELECT FROM m5r_environment WHERE sealed) AND EXISTS (
+        SELECT FROM workflow_instances i JOIN workflow_definition_versions v USING(definition_version_id)
+         WHERE v.workflow_definition_id=NEW.family
+    ) THEN RAISE EXCEPTION 'sealed family has unaccounted native history'; END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER m5r_family_inventory AFTER INSERT ON m5r_families
+    FOR EACH ROW EXECUTE FUNCTION m5r_family_inventory();
+
 -- Native commands enter under 0037 after acquiring receipt identities. Lock
 -- any affected roots, generation histories and tickets before business rows.
 CREATE FUNCTION m5r_pin(ids uuid[]) RETURNS void LANGUAGE plpgsql AS $$
@@ -135,10 +149,34 @@ CREATE TRIGGER generation_source BEFORE INSERT ON m5r_generations FOR EACH ROW E
 CREATE FUNCTION m5r_obligation_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE d uuid;
 BEGIN
-    SELECT domain_id INTO d FROM m5r_generations WHERE instance_id=NEW.workflow_instance_id;
+    -- Related workflow children can also block settlement. Use their
+    -- authoritative domain, even before a registration becomes visible.
+    SELECT domain_id INTO d FROM workflow_instances
+        WHERE workflow_instance_id=NEW.workflow_instance_id;
     IF FOUND THEN PERFORM workflow_m5_writer(d); END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER m5r_outbox BEFORE INSERT OR UPDATE ON workflow_outbox FOR EACH ROW EXECUTE FUNCTION m5r_obligation_changed();
-CREATE TRIGGER m5r_forum BEFORE INSERT OR UPDATE ON workflow_forum_bindings FOR EACH ROW EXECUTE FUNCTION m5r_obligation_changed();
-CREATE TRIGGER m5r_responsibility BEFORE INSERT OR UPDATE ON workflow_responsibility_records FOR EACH ROW EXECUTE FUNCTION m5r_obligation_changed();
+-- An existing pending item is already visible to the settlement check.
+-- Retiring it cannot introduce new work. Never acquire an earlier lock
+-- from a delivery worker which already owns an outbox row.
+CREATE TRIGGER m5r_outbox BEFORE INSERT ON workflow_outbox FOR EACH ROW
+    WHEN (NEW.delivered_at IS NULL) EXECUTE FUNCTION m5r_obligation_changed();
+CREATE TRIGGER m5r_outbox_reopen BEFORE UPDATE ON workflow_outbox FOR EACH ROW
+    WHEN (NEW.delivered_at IS NULL AND (OLD.delivered_at IS NOT NULL
+        OR NEW.workflow_instance_id IS DISTINCT FROM OLD.workflow_instance_id))
+    EXECUTE FUNCTION m5r_obligation_changed();
+CREATE TRIGGER m5r_forum BEFORE INSERT ON workflow_forum_bindings FOR EACH ROW
+    EXECUTE FUNCTION m5r_obligation_changed();
+CREATE TRIGGER m5r_forum_reopen BEFORE UPDATE ON workflow_forum_bindings FOR EACH ROW
+    WHEN ((NEW.binding_state<>'BOUND' OR nullif(btrim(NEW.forum_thread_id),'') IS NULL)
+        AND ((OLD.binding_state='BOUND' AND nullif(btrim(OLD.forum_thread_id),'') IS NOT NULL)
+             OR NEW.workflow_instance_id IS DISTINCT FROM OLD.workflow_instance_id))
+    EXECUTE FUNCTION m5r_obligation_changed();
+CREATE TRIGGER m5r_responsibility BEFORE INSERT ON workflow_responsibility_records FOR EACH ROW
+    WHEN (NEW.workflow_instance_id IS NOT NULL) EXECUTE FUNCTION m5r_obligation_changed();
+CREATE TRIGGER m5r_responsibility_reopen BEFORE UPDATE ON workflow_responsibility_records FOR EACH ROW
+    WHEN (NEW.workflow_instance_id IS NOT NULL AND
+         (NEW.status<>'resolved' OR NEW.effect_evidence NOT IN ('trusted_not_executed','effect_observed'))
+        AND ((OLD.status='resolved' AND OLD.effect_evidence IN ('trusted_not_executed','effect_observed'))
+             OR NEW.workflow_instance_id IS DISTINCT FROM OLD.workflow_instance_id))
+    EXECUTE FUNCTION m5r_obligation_changed();

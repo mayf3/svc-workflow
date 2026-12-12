@@ -32,13 +32,14 @@ pub(crate) async fn domain(tx: &mut Tx<'_>, id: Uuid) -> Result<(), sqlx::Error>
 // any part of the repair schema is present, missing 0042 is a hard error.
 async fn pin(tx: &mut Tx<'_>, ids: &[Uuid]) -> Result<(), sqlx::Error> {
     let adopted: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace
-            AND left(relname,4)='m5r_')",
+        "SELECT EXISTS (SELECT FROM pg_class c
+            JOIN pg_class w ON w.oid='workflow_instances'::regclass AND w.relnamespace=c.relnamespace
+            WHERE left(c.relname,4)='m5r_')",
     )
     .fetch_one(&mut **tx)
     .await?;
     if adopted {
-        sqlx::query("SELECT public.m5r_pin($1::uuid[])")
+        sqlx::query("SELECT m5r_pin($1::uuid[])")
             .bind(ids)
             .execute(&mut **tx)
             .await?;

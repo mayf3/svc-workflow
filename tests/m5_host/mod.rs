@@ -2,6 +2,7 @@
 #[allow(dead_code)]
 #[path = "../../src/http/m5/repair/host/mod.rs"]
 mod host;
+mod verifier;
 
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -41,11 +42,7 @@ impl Fixture {
     pub(crate) fn new() -> Self {
         let parent =
             PathBuf::from(env::var_os("M5_HOST_TEST_DIR").expect("isolated host directory"));
-        let adg = PathBuf::from(env::var_os("M5_ADG_REPO").expect("pinned ADG archive"));
-        let adg_git =
-            PathBuf::from(env::var_os("M5_ADG_GIT_DIR").expect("pinned ADG Git authority"));
-        assert!(adg_git.is_absolute());
-        assert!(parent.is_absolute() && adg.is_absolute());
+        assert!(parent.is_absolute());
         assert_eq!(parent.canonicalize().unwrap(), parent);
         let dir = parent.join(&Uuid::new_v4().simple().to_string()[..12]);
         assert!(dir.join("control").as_os_str().len() < 103);
@@ -62,7 +59,18 @@ impl Fixture {
         .unwrap();
         fs::write(tools.join("gh"), include_bytes!("gh.py")).unwrap();
         fs::set_permissions(tools.join("gh"), fs::Permissions::from_mode(0o700)).unwrap();
-        let daemon = Command::new("/opt/homebrew/bin/python3")
+        let daemon = Self::launch(&dir, false);
+        let mut fixture = Self { dir, daemon };
+        fixture.ready();
+        fixture
+    }
+
+    fn launch(dir: &Path, restore: bool) -> Child {
+        let adg = PathBuf::from(env::var_os("M5_ADG_REPO").expect("pinned ADG archive"));
+        let adg_git =
+            PathBuf::from(env::var_os("M5_ADG_GIT_DIR").expect("pinned ADG Git authority"));
+        assert!(adg.is_absolute() && adg_git.is_absolute());
+        Command::new("/opt/homebrew/bin/python3")
             .args(["-I", "-B"])
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -70,7 +78,8 @@ impl Fixture {
             ))
             .arg(adg)
             .arg(adg_git)
-            .current_dir(&dir)
+            .args(restore.then_some("--restore"))
+            .current_dir(dir)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env(
@@ -88,17 +97,41 @@ impl Fixture {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
-            .unwrap();
-        let mut fixture = Self { dir, daemon };
+            .unwrap()
+    }
+
+    fn ready(&mut self) {
         let expiry = Instant::now() + Duration::from_secs(8);
-        while !fixture.dir.join("config.json").exists() {
+        while !self.dir.join("ready").exists() {
             assert!(
-                Instant::now() < expiry && fixture.daemon.try_wait().unwrap().is_none(),
+                Instant::now() < expiry && self.daemon.try_wait().unwrap().is_none(),
                 "fixture startup failed"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        fixture
+        assert_eq!(
+            fs::read_to_string(self.dir.join("ready")).unwrap(),
+            self.daemon.id().to_string()
+        );
+    }
+
+    pub(crate) fn restart(&mut self) {
+        let old = self.daemon.id();
+        self.daemon.kill().unwrap();
+        self.daemon.wait().unwrap();
+        for file in ["control", "reader", "writer", "ready"] {
+            fs::remove_file(self.dir.join(file)).unwrap();
+        }
+        self.daemon = Self::launch(&self.dir, true);
+        self.ready();
+        assert_ne!(old, self.daemon.id());
+    }
+
+    pub(crate) fn inspect(&self, repo: &str) -> Value {
+        self.admin(json!({"action":"inspect","repo":slot(repo)}))
+    }
+    pub(crate) fn change(&self, repo: &str, change: &str) -> Value {
+        self.admin(json!({"action":"change","repo":slot(repo),"change":change}))
     }
 
     pub(crate) fn configure(&self) {
@@ -259,7 +292,7 @@ async fn unknown_intents_cannot_execute_and_fences_require_agreement() {
     .execute(&s.pool)
     .await
     .unwrap();
-    let (fx, client, [a, b]) = sample();
+    let (mut fx, client, [a, b]) = sample();
     for control in [
         "missingRef",
         "forbidden",
@@ -297,6 +330,12 @@ async fn unknown_intents_cannot_execute_and_fences_require_agreement() {
         client.fence_and_read(&b).await.unwrap(),
         Effect::FencedAbsent
     );
+    assert!(!fx.complete("B"));
+    let sealed = fx.inspect("B");
+    assert!(sealed["fence"].is_string());
+    fx.restart();
+    assert_eq!(fx.inspect("B"), sealed);
+    assert_eq!(client.read_effect(&b).await.unwrap(), Effect::FencedAbsent);
     assert!(!fx.complete("B"));
     assert_eq!(fx.stats("A"), (1, 0));
     assert_eq!(fx.stats("B"), (1, 0));

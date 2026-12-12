@@ -212,27 +212,6 @@ impl Ctx {
     }
     async fn publish(&self, reply: Reply) -> Result<Response, ErrCode> {
         let (mut tx, mut g) = self.begin().await?;
-        // A replacement grant never inherits the previous grant's results.
-        // Separately authorized settlement uses a ticket and returns no payload.
-        if matches!(self.operation.as_str(), "result" | "admit" | "succeed") {
-            let expiry:Option<DateTime<Utc>>=sqlx::query_scalar(
-                "SELECT a.expires_at FROM m5r_requests r
-                 JOIN m5r_grants a ON a.grant_id=r.original_grant
-                 JOIN m5r_grants b ON b.grant_id=$3
-                 JOIN principals p ON p.principal_id=a.approved_by AND p.enabled
-                 WHERE r.actor=$1 AND r.key=$2 AND a.actor=b.actor AND a.channel=b.channel
-                  AND a.service_id=b.service_id AND a.cohort=b.cohort AND a.operation=r.operation
-                  AND a.domain_id=b.domain_id AND a.source_id=b.source_id AND a.kind=b.kind AND a.version_id=b.version_id
-                  AND a.policy_revision=b.policy_revision AND a.eligibility_epoch=b.eligibility_epoch
-                  AND NOT a.revoked AND a.valid_from<=clock_timestamp() AND a.expires_at>clock_timestamp()
-                  AND EXISTS (SELECT FROM domain_role_bindings d WHERE d.principal_id=p.principal_id
-                    AND d.domain_id=a.domain_id AND d.enabled AND d.role_key IN ('DOMAIN_MEMBER','DOMAIN_OWNER'))")
-                .bind(self.actor).bind(&self.key).bind(g.id).fetch_optional(&mut *tx).await?;
-            if let Some(limit)=expiry {g.deadline=g.deadline.min(limit)}
-            else if !(reply.body["decision"]=="OUTCOME_UNKNOWN" && reply.body["reason"]=="READ_ORIGINAL_KEY" && reply.body.get("ticket").is_none()) && !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM m5r_requests WHERE actor=$1 AND key=$2 AND operation='closure')").bind(self.actor).bind(&self.key).fetch_one(&mut *tx).await? {
-                return Err(ErrCode::Forbidden)
-            }
-        }
         if reply.body["decision"] == "GIT_MERGED" {
             delivery::publish(self, &mut tx, &mut g, &reply).await?;
         }

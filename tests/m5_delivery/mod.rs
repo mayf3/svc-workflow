@@ -2,6 +2,7 @@
 //! Snapshot, Git effects, local records and response are distinct witnesses.
 mod boundary;
 mod fixture;
+mod timing;
 mod workflow;
 
 use fixture::{switch, Case};
