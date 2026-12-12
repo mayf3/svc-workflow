@@ -27,6 +27,7 @@ SECTIONS = {
     "CommitBoundary",
     "Origin",
     "Dispatch",
+    "Observation",
 }
 
 
@@ -485,11 +486,94 @@ def dispatch_vectors(batch, inventory):
     )
 
 
+def boundary_vectors(raw):
+    from schedules import TEST_CREATED_MS, TEST_SLOT_MS
+    from sources import PINS
+
+    observed = json.loads(raw)
+    require(encode(observed) + b"\n" == raw and set(observed["clock"]) == set(PINS), "missing controls")
+    for key, rec in observed["clock"].items():
+        edits = rec["clock"]
+        late = rec["late"]
+        lock = rec["lock"]
+        slot = rec["slot"]
+        require(
+            rec["commit"] == PINS[key][1] and slot == TEST_SLOT_MS == late["projected"]
+            and edits == [TEST_CREATED_MS + i * 1000 for i in range(4)]
+            and late == dict(elapsedCalendarMs=20524, occurrences=0, projected=slot, shifted=slot + 86_400_000)
+            and lock["timeoutMs"] == 100 and lock["preserved"] is True and lock["observedMs"] >= 100,
+            "incomplete slot or lock controls",
+        )
+        for t in edits:
+            yield "slot", f"Observation.inWindow {edits[0]} {slot} {t}", True
+        wrong = edits[0] + late["elapsedCalendarMs"]
+        yield "slot", f"Observation.inWindow {edits[0]} {slot} {wrong}", late["shifted"] == slot
+        yield "clock", f"Observation.expired 0 {lock['observedMs']} 100", lock["preserved"]
+    g = observed["guard"]
+    require(
+        g["holder_exit"] == -9 and g["fork_writers"] == 0 and g["unrelated_fixture_live"] is True
+        and g["postmaster_exits"] == g["removed"] == 2 and g["build_interruption"] == "removed"
+        and g["timeout"] == g["remaining_directory"] == "UNKNOWN",
+        "ambiguous guard evidence",
+    )
+    yield "lifetime", f"Observation.cleaned true {g['fork_writers']} true true true", g["removed"] == 2
+    yield "lifetime", "Observation.cleaned true 0 true true false", g["remaining_directory"] == "removed"
+    yield "lifetime", "Observation.cleaned true 0 false true true", g["timeout"] == "removed"
+
+
+def publication_vectors(folder, batch, witness, inventory):
+    from copy import deepcopy
+    from evaluation import check_publication
+    from origin_checks import rejects
+    from publication_check import read_publication
+
+    name = batch["scenario"]
+    other = "upstream" if name == "installed" else "installed"
+    opposite = json.loads((folder / (other + ".json")).read_bytes())["release"]
+    here = folder / ("local-" + name)
+    require(
+        rejects(lambda: read_publication(folder / ("local-" + other), batch)),
+        "crossed native SQL pair",
+    )
+    version = batch["release"]
+    rows = batch["opened"]
+
+    def vector(report):
+        # For equality only, assign a class to each typed, canonical projection.
+        # encode() in the implementation is checked against the alternate
+        # representation here. No injectivity property of SHA-256 is required.
+        def key(v):
+            return json.dumps(v, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
+
+        values = [key(witness["projection"]), key(report)]
+        code = values.index(values[1])
+        accepted = not rejects(lambda: check_publication(report, rows, inventory, witness))
+        return "publication", f"Observation.confirm (some (0 : Nat)) {code}", accepted
+
+    yield vector(version)
+    yield vector(opposite)
+    if version is None:
+        return
+    for field in version:
+        for alternative in ("", opposite.get(field)):
+            yield vector({**version, field: alternative})
+    for tamper in ("missing", "code"):
+        changed = deepcopy(batch)
+        (mutation,) = (r for r in changed["build"]["processes"] if r["phase"] == "upgrade")
+        refused = mutation["rejected_updates"]
+        if tamper == "missing":
+            refused.pop()
+        else:
+            refused[-1] = "00000"
+        require(rejects(lambda changed=changed: read_publication(here, changed)), "missing immutability check")
+
+
 def native_vectors(folder):
     from evaluation import audit
     from exercise import measured
     from dispatch import read_actual
     from origin_checks import probe
+    from publication_check import read_publication
     from readback import read_sites, read_provider
     from registry import registry
     import archive
@@ -517,21 +601,27 @@ def native_vectors(folder):
         },
         "a complete run is required",
     )
+    boundary = (folder / "boundary.json").read_bytes()
+    require(sha(boundary) == report["boundary"], "boundary probe changed")
+    yield from boundary_vectors(boundary)
     for name, entry in report["runs"].items():
         raw = (folder / (name + ".json")).read_bytes()
         require(entry["run"]["artifactSha256"] == sha(raw), "mismatched worker capture")
         run = json.loads(raw)
+        witness = read_publication(folder / ("local-" + name), run)
         require(
             run["scenario"] == name
             and encode(run) + b"\n" == raw
             and (folder / (name + "-checked.json")).read_bytes() == encode(entry) + b"\n"
             and entry["run"]["stores"] == read_sites(folder / ("local-" + name), run, inventory, diff)
-            and entry["run"]["originChecks"] == probe(run, inventory, diff)
+            and encode(entry["run"]["publication"]) == encode(witness)
+            and entry["run"]["originChecks"] == probe(run, inventory, diff, witness)
             and entry["run"]["scheduler"] == read_actual(folder / ("local-" + name), run, inventory)
             and entry["run"]["provider"] == read_provider(folder / ("local-" + name), run, inventory)
             and encode(entry["result"]) == encode(audit(run, inventory, diff, entry["run"])),
             "independent post-run validation failed",
         )
+        yield from publication_vectors(folder, run, witness, inventory)
         yield from origin_vectors(run)
         yield from dispatch_vectors(run, inventory)
         schedule = run["schedule"]

@@ -17,6 +17,9 @@ from bindings import native_run
 from dispatch import read_actual
 from evaluation import audit, check_configuration, check_start
 from mission import SCENARIOS
+from native.check_guard import check as check_guard
+from clock_check import run as check_clock
+from publication_check import read_publication
 from readback import read_sites, read_provider
 from origin_checks import probe
 from registry import registry
@@ -52,7 +55,7 @@ def reject(action):
     raise RuntimeError("counterexample passed")
 
 
-def controls(facts, inventory, diff):
+def controls(facts, inventory, diff, witness):
     call = facts["planned"]
     digest = call["payloadHash"]
     require("sha256:" + native_run(call).payload_hash == digest, "native digest not invertible")
@@ -70,10 +73,10 @@ def controls(facts, inventory, diff):
         return
     changed = deepcopy(facts)
     changed["release"]["definition_sha256"] = changed["release"]["graph_sha256"]
-    reject(lambda: check_configuration(changed, changed["opened"], inventory, diff))
+    reject(lambda: check_configuration(changed, changed["opened"], inventory, diff, witness))
     changed = deepcopy(facts)
     changed["schedule"]["accepted"] = sha(b"disconnected scheduler status")
-    reject(lambda: check_configuration(changed, changed["opened"], inventory, diff))
+    reject(lambda: check_configuration(changed, changed["opened"], inventory, diff, witness))
     changed = deepcopy(facts)
     changed["source"]["exit"] = 1
     reject(lambda: check_start(changed, inventory))
@@ -134,8 +137,9 @@ def observe(name, folder, pins, inventory, diff):
     record["stores"] = read_sites(local, facts, inventory, diff)
     record["scheduler"] = read_actual(local, facts, inventory)
     record["provider"] = read_provider(local, facts, inventory)
-    record["originChecks"] = probe(facts, inventory, diff)
-    controls(facts, inventory, diff)
+    record["publication"] = read_publication(local, facts)
+    record["originChecks"] = probe(facts, inventory, diff, record["publication"])
+    controls(facts, inventory, diff, record["publication"])
     assessment = audit(facts, inventory, diff, record)
     require(measured() == pins, "assessment inputs changed")
     data = dict(run=record, result=assessment)
@@ -174,9 +178,14 @@ def main():
     (folder / "inputs.json").write_bytes(encode(pins) + b"\n")
     inv = registry()
     diff = archive.run()
+    # Fixed boundary controls have separate stores. No mission is running
+    # when these private fault injections take place.
+    controls_file = encode(dict(clock=check_clock(), guard=check_guard())) + b"\n"
+    (folder / "boundary.json").write_bytes(controls_file)
     rows = {name: observe(name, folder, pins, inv, diff) for name in names}
     summary = dict(
         scope="private isolated fixtures only",
+        boundary=sha(controls_file),
         inputs=sha(encode(pins)),
         full=set(names) == set(SCENARIOS),
         runs=rows,

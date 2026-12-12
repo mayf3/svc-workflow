@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import socket
 import stat
@@ -367,13 +366,17 @@ class _Lab:
                          "enrollment or prior submissions changed")
         return rows
 
+    def upgrade_snapshot(self):
+        """The private verifier may retain the synthetic SQL input for independent replay."""
+        _require(self._initial is not None, "open the original cohort first")
+        raw = self._run("upgrade-sql")
+        result = verify_upgrade(raw, self._initial[1], self._initial[0] if self._split else None)
+        _require(self._published is None or result == self._published, "published article changed")
+        return result, raw
+
     def upgrade_read(self):
         """Observe the original article family without changing either version."""
-        _require(self._initial is not None, "open the original cohort first")
-        result = verify_upgrade(self._run("upgrade-sql"), self._initial[1],
-                                self._initial[0] if self._split else None)
-        _require(self._published is None or result == self._published, "published article changed")
-        return result
+        return self.upgrade_snapshot()[0]
 
     def publish_upgrade(self):
         """Publish only the pinned v10 through the local synthetic Owner."""
@@ -435,18 +438,11 @@ class _Lab:
 def laboratory(verify, *, split=False):
     """One fresh cluster per batch. Test-only Owner and graph controls are closed by default."""
     _require(callable(verify) and type(split) is bool, "trusted verifier and explicit fixture mode required")
-    _private(WORK)
-    # macOS UDS paths must fit in 103 bytes in the designated worktree.
-    temp = WORK / ("n" + secrets.token_hex(2))
-    temp.mkdir(mode=0o700)
-    try:
-        binary, info = _binary(temp)
-        with _isolate().database(temp) as (sock, env, version):
-            yield _Lab(temp, binary, info, sock, env, version, verify, split)
-    finally:
-        _require(not (temp / "pg/postmaster.pid").exists(), "private PG not stopped")
-        _private(temp)
-        shutil.rmtree(temp)
+    from .guard import managed
+
+    with managed(_binary) as resources:
+        yield _Lab(*resources, verify, split)
+
 
 def controls():
     """ACC-OC-007. Separate disposable clusters and no new real handoff."""

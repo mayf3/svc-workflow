@@ -13,6 +13,9 @@ import subprocess as sp
 from sources import INSTALL, NODE, PINS, scratch, stage, sha, sandbox, env, encode, require
 
 
+# Fixed synthetic Shanghai test slot. No real business time is inferred.
+TEST_SLOT_MS = 1_797_178_020_000  # 2026-12-14 00:07:00 +08:00
+TEST_CREATED_MS = TEST_SLOT_MS - 10_000
 CASES = ("deliver", "fail-before", "lost-ack")
 AGENT = "agt_fixture_author"
 DIRECTORIES = ("revisions", "artifacts", "attempts", "inbox")
@@ -174,6 +177,8 @@ def _versions(data, events, start, call, admitted):
             require(
                 type(slot) is int
                 and type(created) is int
+                and slot == TEST_SLOT_MS
+                and created == TEST_CREATED_MS
                 and 0 < slot - created <= 86_400_000
                 and slot % 86_400_000 == 58_020_000
                 and job["updatedAtMs"] == created
@@ -190,7 +195,10 @@ def _versions(data, events, start, call, admitted):
             and job["scheduleRevision"] == revision
             and job["schedule"] == dict(kind="cron", expr="7 0 * * *", tz="Asia/Shanghai")
             and job["createdAtMs"] == created
-            and job["revisionActivatedAtMs"] == job["updatedAtMs"]
+            and type(job["updatedAtMs"]) is int
+            and job["revisionActivatedAtMs"]
+            == job["updatedAtMs"]
+            == TEST_CREATED_MS + (revision - 1) * 1000
             and created <= job["updatedAtMs"] < call["slot"]
             and job["state"] == dict(nextRunAtMs=call["slot"])
             and job["payload"] == dict(kind="agentTurn", message=_message(start, version))
@@ -348,6 +356,8 @@ def _observe(evidence, start, call, receipt, delivery_case):
     else:
         require(data["jobs.json"] == data["revisions/1.json"], "withheld job changed")
     durable = dict(
+        calendar="synthetic",
+        revisionTimesMs=[e["ts"] for e in events if e["action"] == "self_service_mutation"],
         jobRevision=job["scheduleRevision"],
         version=_json(job["payload"]["message"])["v"],
         occurrences=len(doc["occurrences"]),
@@ -377,6 +387,23 @@ def read_event(child):
     return _json(data)
 
 
+def _stage_worker(root, installation):
+    for name in DIRECTORIES:
+        (root / name).mkdir(mode=0o700)
+    seen = stage(root, installation, ["packages/scheduler/src", "packages/scheduler/package.json"])
+    for rel in ("package.json", "dist/croner.js"):
+        f = INSTALL / "node_modules" / "croner" / rel
+        contents = f.read_bytes()
+        if rel == "package.json":
+            require(json.loads(contents)["version"] == "10.0.1", "test dependency moved")
+        target = root / "node_modules" / "croner" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(contents)
+        seen["croner/" + rel] = sha(contents)
+    shutil.copyfile(Path(__file__).with_name("schedule.mjs"), root / "schedule.mjs")
+    return seen
+
+
 def scheduled(installation, start, receiver, *, admit, delivery_case="deliver", evidence=None):
     _inputs(start, delivery_case)
     start = start.copy()
@@ -388,21 +415,7 @@ def scheduled(installation, start, receiver, *, admit, delivery_case="deliver", 
             output = folder, _private(folder)
         else:
             output = _reserve(evidence)
-        for name in DIRECTORIES:
-            (root / name).mkdir(mode=0o700)
-        seen = stage(
-            root, installation, ["packages/scheduler/src", "packages/scheduler/package.json"]
-        )
-        for rel in ("package.json", "dist/croner.js"):
-            f = INSTALL / "node_modules" / "croner" / rel
-            contents = f.read_bytes()
-            if rel == "package.json":
-                require(json.loads(contents)["version"] == "10.0.1", "test dependency moved")
-            target = root / "node_modules" / "croner" / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(contents)
-            seen["croner/" + rel] = sha(contents)
-        shutil.copyfile(Path(__file__).with_name("schedule.mjs"), root / "schedule.mjs")
+        seen = _stage_worker(root, installation)
         with sp.Popen(
             sandbox(root, NODE, "schedule.mjs", delivery_case),
             env=env(root),
@@ -420,6 +433,12 @@ def scheduled(installation, start, receiver, *, admit, delivery_case="deliver", 
                 send(start)
                 planned = read_event(child)
                 require(planned["phase"] == "projected", "missing roster coordinates")
+                require(
+                    planned["previous"] == 1
+                    and encode(planned["call"])
+                    == encode(_coordinates(planned["call"]["job"], TEST_SLOT_MS, start)),
+                    "wrong synthetic projection before admission",
+                )
                 consent = admit(deepcopy(planned["call"]))
                 require(type(consent) is bool, "missing native lab decision")
                 send(dict(occurrence=planned["call"]["occurrence"], authorized=consent))

@@ -10,10 +10,22 @@ import { open,readFile,writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { performance } from 'node:perf_hooks'
 
 process.umask(0o077)
 const testCase=process.argv[2]
 assert(['deliver','fail-before','lost-ack'].includes(testCase))
+// Synthetic calendar for this private child only. Both pinned self-service
+// handlers read Date.now directly. The store also reads Date.now for lock
+// deadlines, so its entire async chain must run on elapsed real time.
+const calendar=new AsyncLocalStorage()
+const monotonicMs=()=>Math.floor(performance.timeOrigin+performance.now())
+Date.now=()=>calendar.getStore() ?? monotonicMs()
+const created=Date.parse('2026-12-14T00:06:50.000+08:00')
+const slot=created+10_000
+const faultClock=process.argv[3]
+assert([undefined,'cross-slot','lock-timeout'].includes(faultClock))
 const target=Object.freeze({mode:'announce',channel:'feishu',to:'chat:fixture'})
 async function persist(path, data) {
   const f=await open(path,'wx',0o600)
@@ -35,13 +47,22 @@ const actor=agentId=>({ agentId,callerAgentId:agentId,processGeneration:7,
   feishuConversationId:'isolated',feishuMessageId:'simulated' })
 const criticalInventoryPath=resolve('empty.json')
 await writeFile(criticalInventoryPath,JSON.stringify({version:1,jobs:[]}))
-const store=new JobStore(resolve('jobs.json'),{runLogPath:resolve('runs.jsonl')})
-const access=createSelfServiceSchedulerAccess({store,criticalInventoryPath,assertGrant:async()=>false})
-const run=(name,payload,who=agent)=>access.handlers.scheduler[name](payload,actor(who))
+const store=new JobStore(resolve('jobs.json'),{runLogPath:resolve('runs.jsonl'),
+  ...(faultClock==='lock-timeout'?{lockTimeoutMs:100}:{})})
+// Pass through all three storage operations used by create/update, including
+// the original CAS, fsync, ownership checks and lock implementation.
+const liveStore=Object.fromEntries(['loadDoc','mutateDoc','appendRunEvent'].map(method=>
+  [method,(...args)=>calendar.exit(()=>store[method](...args))]))
+const access=createSelfServiceSchedulerAccess({store:liveStore,criticalInventoryPath,assertGrant:async()=>false})
+const run=(name,payload,who=agent,at=created)=>
+  calendar.run(at,()=>access.handlers.scheduler[name](payload,actor(who)))
 const message=v=>JSON.stringify({original:start.original,candidate:start.candidate,target:start.target,v})
 const create=await run('create',{name:'private-laboratory',logical_key:'fixture:revision',
   schedule_kind:'cron',cron_expr:'7 0 * * *',timezone:'Asia/Shanghai',
   message:message(9),delivery_mode:'announce',delivery_target:'current_conversation'})
+if(faultClock==='lock-timeout' && !create.ok) {
+  throw new Error('OC_CLOCK_LOCK_'+create.error.code)
+}
 assert.equal(create.ok,true)
 const disk=async()=>JSON.parse(await readFile('jobs.json','utf8'))
 const read=async()=>(await disk()).jobs[0]
@@ -53,14 +74,24 @@ const checkpoint=async revision=>{
   assert.equal(jobs[0].scheduleRevision,revision)
   assert.deepEqual(jobs[0].delivery,target)
   await persist('revisions/'+revision+'.json',raw)
-  return jobs[0]
+  const job=jobs[0]
+  // Never substitute tomorrow's slot for the identity already granted.
+  assert.equal(job.state.nextRunAtMs,slot,'OC_PROJECTED_SLOT_MOVED')
+  assert.equal(job.createdAtMs,created)
+  assert.equal(job.updatedAtMs,created+(revision-1)*1000)
+  assert.equal(job.revisionActivatedAtMs,job.updatedAtMs)
+  assert(job.updatedAtMs<slot)
+  return job
 }
 const old=await checkpoint(1)
 const revisions=[old.scheduleRevision]
 const edit=(base,v)=>({job_id:old.id,message:message(v),
   expected_revision:{schedule_revision:base.scheduleRevision,updated_at_ms:base.updatedAtMs}})
 const update=async(base,v)=>{
-  const reply=await run('update',edit(base,v))
+  // The independent negative control reproduces a 20.524 s preparation
+  // straddling 00:07. The normal harness never selects this condition.
+  const elapsed=faultClock==='cross-slot'?20_524:base.scheduleRevision*1000
+  const reply=await run('update',edit(base,v),agent,created+elapsed)
   assert.equal(reply.ok,true)
   const current=await checkpoint(base.scheduleRevision+1)
   assert.equal(current.id,old.id)
@@ -102,7 +133,7 @@ if(!admission.authorized) {
 } else {
 const trial=await update(old,10)
 const rolled=await update(trial,9)
-const stale=await run('update',edit(old,10))
+const stale=await run('update',edit(old,10),agent,created+2500)
 assert.equal(stale.ok,false)
 assert.equal(stale.error.code,'stale_target_conflict')
 assert.deepEqual(rolled,await read())
@@ -170,6 +201,9 @@ const invokeAgent=async r=>{
 invokeAgent.assertRunnable=id=>id===agent
 const due=active.state.nextRunAtMs
 assert(Number.isSafeInteger(due))
+assert.equal(due,planned.nominalScheduledAt)
+assert.deepEqual(coordinates(buildOccurrenceRecord({job:active,kind:'natural',
+  nominalScheduledAt:due,admittedAt:due})),coordinates(planned))
 let clock=active.updatedAtMs
 const s=new Scheduler({store,invoker:invokeAgent,deliver:delivery,nowMs:()=>clock})
 await s.start({autoStart:false,catchup:false})

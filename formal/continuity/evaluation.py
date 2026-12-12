@@ -24,6 +24,7 @@ from mission import SCENARIOS
 from dispatch import FAIL, proof_of_test, valid_run
 from partition import ABSENT, NO_PLATFORM, SPLIT, partitions, publication, repair_cut, check_isolation
 from native import PLANS
+from publication_check import match
 from recovery import catalog, optimize
 from readback import check_trace, local_proof
 from receivers import compare_delivery
@@ -78,13 +79,14 @@ def check_start(batch, inventory):
     return rows
 
 
-def check_configuration(batch, rows, inventory, diff):
+def check_configuration(batch, rows, inventory, diff, witness):
     report = batch["recovery"]
     schedule = batch["schedule"]
     version = batch["release"]
     require(batch["compatibility"] == diff, "unrepeatable native reader comparison")
     name = batch["scenario"]
     check_isolation(batch)
+    check_publication(version, rows, inventory, witness)
     require(
         batch["admission"]["repairGrant"] == (name not in ABSENT)
         and batch["admission"]["releaseCheckGrant"] == (name not in (*ABSENT, "split-no-read")),
@@ -112,7 +114,6 @@ def check_configuration(batch, rows, inventory, diff):
         )
     else:
         require(batch["secondary"] is None, "unexpected enrollment")
-    check_publication(version, rows, inventory)
     public = publication(
         inventory,
         lambda: version,
@@ -164,7 +165,10 @@ def check_recovery(report, inventory, diff, batch, group):
     check_trace(report, inventory, diff, batch, group)
 
 
-def check_publication(version, rows, inventory):
+def check_publication(version, rows, inventory, witness):
+    require(match(version, witness), "detached publication projection")
+    if version is None:
+        return
     active = catalog(inventory)[1][-1]
     original = rows[1]
     import json
@@ -555,7 +559,7 @@ def counterchecks(ctx, roster, items, member, trace):
 
 def audit(batch, inventory, diff, observation):
     rows = check_start(batch, inventory)
-    check_configuration(batch, rows, inventory, diff)
+    check_configuration(batch, rows, inventory, diff, observation["publication"])
     groups = partitions(rows, batch["scenario"])
     accounts = []
     keys = []

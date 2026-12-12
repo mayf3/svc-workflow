@@ -131,3 +131,24 @@ NEXT_ACTION = CONTINUE
 ```
 
 在独立私库中运行升级图的唯一试点，不能把试点本身计为原单或原稿交付。调度器的投递函数只接入本地记录器。受控接收端独立持有落盘结果。对照落盘前失败和落盘后丢失应答。仍需从原单所在私库复核其实际结果。任何场景均禁止真实消息或外部写入。
+
+## 发布证据与进程边界再判
+
+对 7f1afa6 的审查发现，已封存的全批次换内容会改变摘要，但单独核对发布投影时，异批版本也可能满足旧检查。独立复核应能在执行者退出后，根据原库可重复读快照重算发布。私库只保留虚构的定义与命令用于重验，跨域消费检查仍只获得获准的最小投影。另将隔离编辑时钟固定在运行前，复现跨槽失效，检验执行进程死亡时独立私库的清理边界。限 CTR-OC-001、002、005、008 的隔离证据，不新增宿主权限及原生动作。
+
+```text
+SPEC_GOVERNANCE_MODE = PREFLIGHT
+TASK_ID = OC-20261213-IMPL
+REVIEW_TARGET_HEAD = 7f1afa6eec097ad95fff21a3ad0e00b884ef02da
+BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+CURRENT_BASE_HEAD = 0f3ce273fc6e19f3d78058087e1f79652d1eb0be
+AUTHORITY_ACTION = REUSE
+PRIMARY_AUTHORITY = SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1 @ BASE_HEAD
+SPEC_GAP_DEPENDENCY = NONE
+BASE_IMPACT = NONE
+IMPLEMENTATION_ALLOWED = YES
+MERGE_READY = NO
+OPERATION_ALLOWED = NO
+NEXT_REAL_ACTION = 封存隔离 SQL 证据、试验越槽与失联，重新执行独立复核
+NEXT_ACTION = CONTINUE
+```

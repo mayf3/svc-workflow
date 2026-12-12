@@ -89,6 +89,8 @@ class Mission:
         self.lab = lab
         lab.bind_source(COMMIT, URL, sha(encode(self.tests)))
         self.before = lab.open(deliver=self.core.deliver)
+        missing, prior = lab.upgrade_snapshot()
+        require(missing is None, "upgrade already present in test input")
         self.groups = partitions(self.before, self.scenario)
         self.hosts = [context(g) for g in self.groups]
         self.ctx = {x["slot"]: host for host, g in zip(self.hosts, self.groups, strict=True) for x in g}
@@ -140,6 +142,13 @@ class Mission:
             and self.release == lab.upgrade_read(),
             "unstable final read",
         )
+        observed, final = lab.upgrade_snapshot()
+        require(encode(observed) == encode(self.release), "changed publication")
+        # Private verifier only. The release consumer never sees raw SQL.
+        with (self.archive / "publication.json").open("xb") as archive_file:
+            archive_file.write(encode(dict(before=prior, after=final)))
+            archive_file.flush()
+            os.fsync(archive_file.fileno())
         return dict(
             scenario=self.scenario,
             source=self.tests,

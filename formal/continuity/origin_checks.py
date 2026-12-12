@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from bindings import context, e
 from contract import promise_set
-from evaluation import check_configuration, version_proofs
+from evaluation import check_configuration, check_publication, version_proofs
 from partition import ABSENT, SPLIT, partitions
 from dispatch import proof_of_test, valid_run
 from readback import check_trace
@@ -43,7 +43,7 @@ def rejects(action):
     return False
 
 
-def probe(facts, inventory, diff):
+def probe(facts, inventory, diff, witness):
     groups = partitions(facts["opened"], facts["scenario"])
     blocked = facts["scenario"] in ABSENT
     original = facts["material"]
@@ -53,6 +53,19 @@ def probe(facts, inventory, diff):
     def denied(tag, action):
         require(tag not in checks and rejects(action), "unrejected origin counterexample")
         checks[tag] = True
+
+    version = facts["release"]
+    check_publication(version, facts["opened"], inventory, witness)
+    for field in (version or {}):
+        # Include fields whose change leaves the public digest invariant.
+        changed = {**version, field: None}
+        require(encode(changed) != encode(version), "ineffective version substitution")
+        denied("release-" + field, lambda changed=changed: check_publication(
+            changed, facts["opened"], inventory, witness
+        ))
+    denied("release-existence", lambda: check_publication(
+        {} if version is None else None, facts["opened"], inventory, witness
+    ))
 
     for k in ("binding", "control", "coordinate", "receipt", "consumer", "preflight", "consumed"):
         bad = deepcopy(original)
@@ -142,7 +155,7 @@ def probe(facts, inventory, diff):
         remixed["recovery"], remixed["secondary"] = remixed["secondary"], remixed["recovery"]
         denied(
             "whole-domain-swap",
-            lambda: check_configuration(remixed, remixed["opened"], inventory, diff),
+            lambda: check_configuration(remixed, remixed["opened"], inventory, diff, witness),
         )
         if facts["scenario"] == "split":
             host = context(groups[0])
