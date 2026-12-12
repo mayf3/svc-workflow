@@ -343,7 +343,7 @@ class CommitBoundaryTests(LocalCase):
                 with self.subTest(phase=phase, now=now, write=write):
                     plan, host = self.pair(f"{phase}-{now}")
                     host.facts[ROOT.key] = replace(host.facts[ROOT.key], expires=11)
-                    def expire(h):
+                    def expire(h, now=now):
                         h.grant = replace(h.grant, now=now)
                     answer = interrupt_write(plan, host, phase, expire, write=write)
                     state, audit = raw(plan)
@@ -379,7 +379,7 @@ class CommitBoundaryTests(LocalCase):
     def test_turn_changing_or_disappearing_during_write_leaves_no_intent(self):
         for missing in (True, False):
             plan, host = self.pair(f"missing-{missing}")
-            def change(h):
+            def change(h, missing=missing):
                 f = h.facts[ROOT.key]
                 h.facts[ROOT.key] = None if missing else replace(f, case=digest("changed"), version=2)
             answer = interrupt_write(plan, host, "RESERVE", change)
@@ -394,7 +394,7 @@ class CommitBoundaryTests(LocalCase):
         for missing in (True, False):
             plan, host = self.pair(f"unstable-{missing}")
             reads = {ROOT.key: 0, OTHER.key: 0}
-            def observe(root):
+            def observe(root, reads=reads, host=host, missing=missing):
                 reads[root.key] += 1
                 value = host.facts[root.key]
                 if root == OTHER:
@@ -417,7 +417,7 @@ class CommitBoundaryTests(LocalCase):
         for phase in ("STAGE", "SWITCH", "ACCEPT"):
             plan, host = self.pair(phase)
             check = host.check
-            def verify(probe, bundle):
+            def verify(probe, bundle, check=check, host=host):
                 proof = check(probe, bundle)
                 return replace(proof, expires=host.grant.now + 1) if probe.root == ROOT.key else proof
             host.check = verify
@@ -462,7 +462,7 @@ class CommitBoundaryTests(LocalCase):
         for change in ({"domain": digest("other")}, {"audited": False}, {"binding": ""},
                        {"first": 1}, {"expires": 12}, {"source": digest("unauthorized")},
                        {"roots": (OTHER,)}, {"mode": "NOT_ISOLATED"}):
-            def deny(h):
+            def deny(h, change=change):
                 h.grant = replace(valid, epoch=2, now=12, **change)
             answer = interrupt_write(self.plan, self.host, "RESERVE", deny)
             self.assertEqual(answer.status, "DENIED")
