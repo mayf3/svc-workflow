@@ -278,15 +278,89 @@ class VersionTests(Fixture):
                             self.proof(S.CHECKER, reader), **params)
 
     def test_no_downgrade_that_loses_history_or_protected_state(self):
-        self.assertTrue(self.compatible(self.reader))
+        safe = replace(self.reader, would_discard=False)
+        self.assertTrue(self.compatible(safe))
         for delta in (dict(checkpoint=k(79)), dict(ledger=k(79)), dict(high_water=2),
                       dict(issued=(2, 3)), dict(archived=()), dict(dependencies=()),
                       dict(progress=k(79)), dict(unresolved=k(79)), dict(spent=1),
                       dict(deadline=201), dict(registration=k(79)), dict(checker=k(79))):
             self.assertFalse(self.compatible(replace(
-                self.reader, recovered=replace(self.before, **delta))))
+                safe, recovered=replace(self.before, **delta))))
         for delta in (dict(candidate=k(78)), dict(restarted=False), dict(compatible=False)):
-            self.assertFalse(self.compatible(replace(self.reader, **delta)))
+            self.assertFalse(self.compatible(replace(safe, **delta)))
+
+    def test_omitted_loss_classification_preserves_unreleased_dependency(self):
+        # Equal issuance, retained archive and a successful restart do not
+        # establish that the original termination query still works.
+        self.assertFalse(self.compatible(self.reader))
+        self.assertIsNone(self.reader.would_discard)
+        for risk in (None, True, False):
+            reader = replace(self.reader, would_discard=risk)
+            self.assertEqual(self.compatible(reader), risk is False)
+            self.assertEqual(self.compatible(reader, deletes_evidence=False), risk is False)
+            self.assertFalse(self.compatible(reader, deletes_evidence=True))
+        safe = replace(self.reader, would_discard=False)
+        for invalid in (self.proof(S.ALTERNATE, safe), self.proof(S.CHECKER, safe, expires=10),
+                        self.proof(S.CHECKER, safe, root=k(99))):
+            self.assertFalse(d.compatible(self.ctx, self.root, k(37), self.before, invalid))
+
+    def test_invalid_host_risk_cannot_establish_safety_by_truthiness(self):
+        safe = replace(self.reader, would_discard=False)
+        for invalid in (0, 1, "", "false", (), None):
+            self.assertFalse(self.compatible(safe, deletes_evidence=invalid))
+            if invalid is not None:
+                with self.assertRaises(ValueError):
+                    replace(self.reader, would_discard=invalid)
+
+    def test_empty_dependency_set_still_needs_an_intact_restart(self):
+        self.before = replace(self.before, dependencies=())
+        reader = replace(self.reader, recovered=self.before)
+        self.assertTrue(self.compatible(reader))
+        self.assertTrue(self.compatible(reader, deletes_evidence=True))
+        self.assertTrue(self.compatible(replace(reader, would_discard=True)))
+        self.assertFalse(self.compatible(replace(reader, restarted=False)))
+        self.assertFalse(self.compatible(replace(reader, recovered=replace(self.before, archived=()))))
+
+    def test_unclassified_reader_requires_the_same_positive_native_result(self):
+        end = e.Termination(self.attempt, e.End.SETTLED, k(38))
+        reader = replace(self.reader, independent_transfer=True, pre_restart=(end,))
+        good = self.proof(S.TERMINATION, end)
+        self.assertTrue(self.compatible(reader, transferred=(good,)))
+        explicit = replace(reader, would_discard=False)
+        self.assertTrue(self.compatible(explicit, deletes_evidence=True, transferred=(good,)))
+        self.assertFalse(self.compatible(replace(reader, independent_transfer=False),
+                                         transferred=(good,)))
+        evicted = self.proof(S.TERMINATION, replace(end, state=e.End.EVICTED, receipt=None))
+        never = self.proof(S.ALTERNATE, replace(end, state=e.End.NEVER, receipt=None))
+        for reads in ((), (evicted,), (never,), (evicted, never), (self.proof(S.ALTERNATE, end),),
+                      (self.proof(S.TERMINATION, end, expires=10),),
+                      (self.proof(S.TERMINATION, end, root=k(99)),),
+                      (self.proof(S.TERMINATION, replace(end, receipt=k(39))),)):
+            self.assertFalse(self.compatible(reader, transferred=reads))
+        wrong = replace(end, attempt=replace(self.attempt, locator=k(39)))
+        for invalid in (wrong, replace(end, state=e.End.MISSING), replace(end, receipt=None)):
+            # Matching both sides cannot substitute another key or an empty result.
+            self.assertFalse(self.compatible(replace(reader, pre_restart=(invalid,)),
+                                             transferred=(self.proof(S.TERMINATION, invalid),)))
+
+    def test_only_the_unreleased_original_keys_need_transfer(self):
+        other = replace(self.attempt, process=k(88), sequence=2)
+        self.before = replace(self.before, dependencies=(self.attempt, other))
+        reader = replace(self.reader, recovered=self.before)
+        first = e.Release(self.attempt, (k(61),), (k(61),), (k(62),), True)
+        released = self.proof(S.SETTLEMENT, first)
+        last = self.proof(S.SETTLEMENT, replace(first, attempt=other, receipts=(k(63),)))
+        self.assertFalse(self.compatible(reader, releases=(released,)))
+        self.assertTrue(self.compatible(reader, releases=(released, last)))
+        end = e.Termination(other, e.End.PENDING, k(38))
+        moved = replace(reader, independent_transfer=True, pre_restart=(end,))
+        good = self.proof(S.TERMINATION, end)
+        self.assertTrue(self.compatible(moved, releases=(released,), transferred=(good,)))
+        self.assertFalse(self.compatible(moved, releases=(last,), transferred=(good,)))
+        self.assertFalse(self.compatible(moved, transferred=(good, good)))
+        for bad in (self.proof(S.SETTLEMENT, first, expires=10),
+                    self.proof(S.SETTLEMENT, replace(first, complete=False))):
+            self.assertFalse(self.compatible(moved, releases=(bad,), transferred=(good,)))
 
     def test_deletion_needs_original_authority_recheck_after_transfer(self):
         end = e.Termination(self.attempt, e.End.SETTLED, k(38))

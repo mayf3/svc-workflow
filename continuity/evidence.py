@@ -443,7 +443,9 @@ class Reader(Fact):
     restarted: bool
     compatible: bool
     independent_transfer: bool
-    would_discard: bool = False
+    # Only an independent finding of no loss is False. An unchanged
+    # generation or a retained archive alone leaves the risk unclassified.
+    would_discard: bool | None = None
     pre_restart: tuple[Termination, ...] = ()
 
 

@@ -179,6 +179,9 @@ def _released(attempt: e.Attempt, records: tuple[e.Release | None, ...]) -> bool
 def compatible(ctx: Context, root: str, candidate: str, before: e.Continuity,
                reader: Proof | None, transferred: tuple[Proof, ...] = (),
                deletes_evidence: bool = False, releases: tuple[Proof, ...] = ()) -> bool:
+    # The host may report additional risk. Its default cannot certify safety.
+    if type(deletes_evidence) is not bool:
+        return False
     after = ctx.read(reader, Source.CHECKER, root, e.Reader)
     if not (after and after.candidate == candidate and after.restarted and after.compatible
             and after.recovered == before and _unique(before.dependencies)
@@ -186,7 +189,7 @@ def compatible(ctx: Context, root: str, candidate: str, before: e.Continuity,
             and before.issued and max(before.issued) == before.high_water
             and set(before.archived) <= set(before.issued)):
         return False
-    if not ((deletes_evidence or after.would_discard) and before.dependencies):
+    if not before.dependencies or (after.would_discard is False and not deletes_evidence):
         return True
     # A release changes the need for transfer, never the retained history.
     records = _facts(ctx, root, Source.SETTLEMENT, e.Release, releases)
