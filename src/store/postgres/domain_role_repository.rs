@@ -49,6 +49,7 @@ pub(crate) async fn upsert_principal_projection(
     // A constant lock serialises all self-projections, which is acceptable
     // since this is not a hot path.
     let mut tx = pool.begin().await.map_err(storage)?;
+    super::publication::global(&mut tx).await.map_err(storage)?;
     sqlx::query("SELECT pg_advisory_xact_lock(8601117002)")
         .execute(&mut *tx)
         .await
@@ -95,23 +96,6 @@ pub(crate) async fn upsert_principal_projection(
             Err(ProvisioningError::PrincipalTypeConflict)
         }
     }
-}
-
-/// Check whether a principal exists and is enabled.
-///
-/// Returns `Ok(true)` if present and enabled, `Ok(false)` if present but
-/// disabled, `Ok(None)` if absent.
-pub(crate) async fn check_principal_enabled(
-    pool: &PgPool,
-    principal_id: Uuid,
-) -> Result<Option<bool>, ProvisioningError> {
-    let enabled: Option<bool> =
-        sqlx::query_scalar("SELECT enabled FROM principals WHERE principal_id = $1")
-            .bind(principal_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(storage)?;
-    Ok(enabled)
 }
 
 /// Check whether a principal exists and is enabled (tx-scoped variant for

@@ -378,6 +378,11 @@ pub async fn update_domain(
         .begin()
         .await
         .map_err(|e| CoordinatorControlPlaneError::StorageError(e.to_string()))?;
+    // lock_and_check_coordinator takes the actor FOR UPDATE. Acquire the
+    // global writer before the receipt can take a shared fence or FK lock.
+    crate::store::postgres::publication::global(&mut tx)
+        .await
+        .map_err(storage)?;
     let receipt = acquire_receipt(
         &mut tx,
         actor,
@@ -655,6 +660,10 @@ pub async fn reconcile_apply(
         .begin()
         .await
         .map_err(|e| CoordinatorControlPlaneError::StorageError(e.to_string()))?;
+    // Same order as update_domain, including replay and conflict attempts.
+    crate::store::postgres::publication::global(&mut tx)
+        .await
+        .map_err(storage)?;
     let receipt = acquire_receipt(
         &mut tx,
         actor,

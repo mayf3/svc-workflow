@@ -1,6 +1,7 @@
 //! Assistance request, escalation, and resolution transactions.
 
 use super::*;
+use crate::store::postgres::decision_handoff::escalation;
 use sqlx::Acquire;
 
 pub(crate) async fn request_assistance(
@@ -184,6 +185,33 @@ pub(crate) enum OwnerAction {
     Resolve(AssistancePayload),
 }
 
+// Do not disclose original receipt status (including conflict or in-flight)
+// to a former reader. Check again after any wait on the idempotency key.
+async fn require_case_readback(
+    tx: &mut Transaction<'_, Postgres>,
+    case: Uuid,
+    actor: Uuid,
+) -> Result<(), AssistanceError> {
+    validate_actor_enabled(tx, actor).await?;
+    let readable: Option<bool> = sqlx::query_scalar(
+        "SELECT c.requested_by_principal_id=$2 OR (d.enabled AND EXISTS(
+            SELECT FROM domain_role_bindings b WHERE b.domain_id=d.domain_id
+            AND b.principal_id=$2 AND b.role_key='DOMAIN_OWNER' AND b.enabled))
+         FROM workflow_assistance_cases c JOIN workflow_instances w USING(workflow_instance_id)
+         JOIN domains d USING(domain_id) WHERE c.assistance_case_id=$1",
+    )
+    .bind(case)
+    .bind(actor)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    match readable {
+        Some(true) => Ok(()),
+        Some(false) => Err(AssistanceError::NotDomainOwner),
+        None => Err(AssistanceError::AssistanceCaseNotFoundOrNotVisible),
+    }
+}
+
 async fn owner_action(
     pool: &PgPool,
     actor: Uuid,
@@ -208,8 +236,16 @@ async fn owner_action(
         ),
     };
     let mut tx = pool.begin().await.map_err(storage)?;
+    let escalating = matches!(action, OwnerAction::Escalate(_));
+    if escalating {
+        require_case_readback(&mut tx, case_id, actor).await?;
+    }
     let acquired =
         acquire_receipt(&mut tx, actor, idempotency_key, command_type, request_hash).await?;
+    if escalating && !matches!(acquired, ReceiptAcquire::Owned(_)) {
+        crate::store::postgres::publication::case(&mut tx, case_id).await.map_err(storage)?;
+        require_case_readback(&mut tx, case_id, actor).await?;
+    }
     let (mut tx, command_id) = match replay_or_ownership(tx, acquired).await {
         Ok(owned) => owned,
         Err(result) => return result,
@@ -238,6 +274,7 @@ async fn owner_action(
             if matches!(
                 e,
                 AssistanceError::StorageError(_) | AssistanceError::InternalConsistency(_)
+                    | AssistanceError::UnprovenCaseBirth
             ) {
                 return Err(e);
             }
@@ -326,34 +363,43 @@ pub(crate) async fn owner_action_on_tx_with_event(
     )?;
     let previous_status = case.status.clone();
 
-    // Guard-A: serialize human escalation with the case's active owner intent.
+    // Guard-A may retire an intake. A REVIEW must instead finish its own
+    // declared operation. A client cancellation ref is never its provenance.
+    use super::super::owner_obligation::intents;
     if let OwnerAction::Escalate(payload) = &action {
-        let active: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workflow_owner_obligation_intents WHERE case_id=$1 AND kind IN ('INTAKE','REVIEW') AND state IN ('PENDING','MATERIALIZED'))")
-            .bind(case_id).fetch_one(&mut **tx).await.map_err(storage)?;
-        if active {
-            let cancel_ref = payload
-                .supporting_payload
-                .as_ref()
-                .and_then(|v| v.get("intentCancelRef"))
-                .and_then(|v| v.as_str())
-                .and_then(|v| Uuid::parse_str(v).ok());
-            let Some(intent) = cancel_ref else {
-                return Err(AssistanceError::IntentActive);
-            };
-            super::super::owner_obligation::intents::stop_for_human_escalation(
-                tx, case_id, intent, command_id,
-            )
-            .await?;
+        let active: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT intent_id,kind FROM workflow_owner_obligation_intents
+             WHERE case_id=$1 AND kind IN ('INTAKE','REVIEW')
+             AND state IN ('PENDING','MATERIALIZED') FOR UPDATE",
+        )
+        .bind(case_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(storage)?;
+        let cancel_ref = payload.supporting_payload.as_ref()
+            .and_then(|v| v.get("intentCancelRef"));
+        match active.as_slice() {
+            [] => {}
+            [(intent, kind)] if kind == "REVIEW" => {
+                intents::require_effect(tx, case_id, command_id, OwnerActionKind::Escalate).await?;
+                if cancel_ref.is_some_and(|v| v.as_str() != Some(intent.to_string().as_str())) {
+                    return Err(AssistanceError::IntentActive);
+                }
+            }
+            [(intent, _)] if cancel_ref.and_then(|v| v.as_str())
+                .and_then(|v| Uuid::parse_str(v).ok()) == Some(*intent) => {
+                intents::stop_for_human_escalation(tx, case_id, *intent, command_id).await?;
+            }
+            _ => return Err(AssistanceError::IntentActive),
         }
     }
-
-    super::super::owner_obligation::intents::require_effect(tx, case_id, command_id).await?;
+    intents::require_effect(tx, case_id, command_id, OwnerActionKind::from(&action)).await?;
     // CTR-ADH-007: For opt-in cohort domains, enforce pre-escalation PERSONAL_DECISION
     // classification + active human designation atomically inside the escalation tx.
     let approved_decision_draft = if let OwnerAction::Escalate(ref esc_payload) = action {
-        crate::store::postgres::decision_handoff::verify_escalation_guard_on_tx(
+        escalation::verify_escalation_guard_on_tx(
             tx,
-            instance.domain_id,
+            actor,
             case_id,
             esc_payload,
         )
@@ -380,12 +426,24 @@ pub(crate) async fn owner_action_on_tx_with_event(
 
     let (affected, escalated_at_opt) = match action {
         OwnerAction::Escalate(_) => {
+            // Evaluate time exactly once in the final conditional Case write.
+            // Original Case, route, designation, and domain writer locks survive
+            // the facts savepoint. Keep legacy timestamps unchanged.
+            let window = approved_decision_draft.as_ref();
             let row: Option<DateTime<Utc>> = sqlx::query_scalar(
-                "UPDATE workflow_assistance_cases
+                "WITH tick AS MATERIALIZED (SELECT clock_timestamp() AS t)
+                 UPDATE workflow_assistance_cases
                  SET status='HUMAN_REQUIRED', escalated_by_principal_id=$2,
                      escalation_payload=$3, escalation_payload_digest=$4,
-                     escalation_command_id=$5, escalated_at=now(), updated_at=now()
+                     escalation_command_id=$5,
+                     escalated_at=CASE WHEN $6::timestamptz IS NULL THEN now() ELSE tick.t END,
+                     updated_at=CASE WHEN $6 IS NULL THEN now() ELSE tick.t END
+                 FROM tick
                  WHERE assistance_case_id=$1 AND status='OWNER_PENDING'
+                   AND (($6 IS NULL AND $7::timestamptz IS NULL AND $9::bigint IS NULL)
+                     OR (workflow_m5_witness_current($6,$7,tick.t)
+                         AND EXISTS (SELECT 1 FROM workflow_m5_epochs e
+                             WHERE e.domain_id=$8 AND e.authority_epoch=$9)))
                  RETURNING escalated_at",
             )
             .bind(case_id)
@@ -393,11 +451,18 @@ pub(crate) async fn owner_action_on_tx_with_event(
             .bind(&payload)
             .bind(&payload_digest)
             .bind(command_id)
+            .bind(window.map(|w| w.issued_at))
+            .bind(window.map(|w| w.expires_at))
+            .bind(instance.domain_id)
+            .bind(window.map(|w| w.authority_epoch))
             .fetch_optional(&mut **tx)
             .await
             .map_err(storage)?;
             match row {
                 Some(ts) => (1u64, Some(ts)),
+                None if window.is_some() => return Err(AssistanceError::DecisionRoutingGuardFailed(
+                    "decision routing guard failed".into(),
+                )),
                 None => (0u64, None),
             }
         }
@@ -447,6 +512,7 @@ pub(crate) async fn owner_action_on_tx_with_event(
             case.node_visit_id,
             case_id,
             event_id,
+            command_id,
             escalated_at,
             draft,
         )
@@ -541,6 +607,7 @@ pub(crate) async fn adopt_stock_owner_intake(
         Ok(v) => v,
         Err(v) => return v,
     };
+    crate::store::postgres::publication::case(&mut tx, case_id).await.map_err(storage)?;
     let row: Option<(Uuid, Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT assistance_case_id, workflow_instance_id, node_visit_id, status, created_at
          FROM workflow_assistance_cases WHERE assistance_case_id=$1 FOR UPDATE",

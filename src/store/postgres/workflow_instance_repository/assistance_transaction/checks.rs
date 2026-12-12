@@ -125,7 +125,8 @@ pub(crate) async fn evaluate_owner_identity_state(
     case: Uuid,
     action: OwnerActionKind,
 ) -> Result<(), AssistanceError> {
-    super::super::owner_obligation::intents::require_effect_for_command(tx, case, None).await?;
+    super::super::owner_obligation::intents::require_effect_for_command(tx, case, None, action)
+        .await?;
     let instance = load_instance(tx, instance, false).await?;
     validate_actor_enabled(tx, actor).await?;
     owner_actor(
@@ -144,6 +145,10 @@ pub(crate) async fn evaluate_owner_identity_state(
     )?;
     if matches!(action, OwnerActionKind::Resolve) {
         governance_child::validate_resolve_identity_state(tx, case).await?;
+    } else if !crate::store::postgres::decision_handoff::escalation::can_escalate(tx, actor, case).await? {
+        // Only hide the unavailable action. Old Case detail and lawful exits
+        // must still render even when historical enrollment is unproven.
+        return Err(AssistanceError::AssistanceStatusConflict);
     }
     Ok(())
 }

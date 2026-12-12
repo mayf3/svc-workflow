@@ -18,7 +18,7 @@ impl PgDefinitionRepository {
         // READ COMMITTED alone would still allow one new snapshot per SELECT.
         // The first principal SELECT establishes the snapshot; later revocation
         // does not invalidate a request that was authorized in that snapshot.
-        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        let mut tx = self.pool()?.begin().await.map_err(map_db_error)?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await

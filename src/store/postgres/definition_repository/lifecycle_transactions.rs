@@ -19,7 +19,7 @@ use crate::domain::definition::model::{
 };
 use crate::domain::enums::DefinitionVersionStatus;
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{Connection, Postgres, Transaction};
 
 use super::error_mapping::map_db_error;
 use super::repository_rows::*;
@@ -34,6 +34,9 @@ impl PgDefinitionRepository {
         id: uuid::Uuid,
         actor_principal_id: uuid::Uuid,
     ) -> Result<WorkflowDefinition, DefinitionError> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await.map_err(map_db_error)?;
+        Self::fence_definition(&mut tx, id).await?;
         let affected = sqlx::query(
             r#"UPDATE workflow_definitions
                SET archived = TRUE, archived_at = now(),
@@ -42,7 +45,7 @@ impl PgDefinitionRepository {
         )
         .bind(actor_principal_id)
         .bind(id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(map_db_error)?
         .rows_affected();
@@ -51,7 +54,9 @@ impl PgDefinitionRepository {
             return Err(DefinitionError::DefinitionNotFound);
         }
 
-        self.get_definition_inner(id).await
+        let definition = Self::load_definition(&mut tx, id).await?;
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(definition)
     }
 
     /// Lock a version row for update (FOR UPDATE).
@@ -59,11 +64,19 @@ impl PgDefinitionRepository {
         &self,
         version_id: uuid::Uuid,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        let mut connection = self.connection().await?;
+        if let super::connection::Lease::Receipt(tx) = &mut connection {
+            // prepare_publish retains this row lock through publish_on_tx.
+            // Always take the same publication scope before FOR UPDATE.
+            super::super::publication::version(tx, version_id)
+                .await
+                .map_err(map_db_error)?;
+        }
         let row: Option<WorkflowDefinitionVersion> = sqlx::query_as::<_, WorkflowDefinitionVersionRow>(
             "SELECT definition_version_id, workflow_definition_id, version_number, version_status::TEXT AS version_status, semantic_model_version, definition_digest, json_schema_dialect, validator_version, context_schema, submission_schema, metadata, created_at, updated_at, published_at, deprecated_at, revoked_at, published_by_principal_id, deprecated_by_principal_id, revoked_by_principal_id FROM workflow_definition_versions WHERE definition_version_id = $1 FOR UPDATE",
         )
         .bind(version_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *connection)
         .await
         .map_err(map_db_error)?
         .map(|r| r.into_domain());
@@ -89,7 +102,7 @@ impl PgDefinitionRepository {
         .bind(digest_str)
         .bind(actor_principal_id)
         .bind(version_id)
-        .execute(&self.pool)
+        .execute(self.pool()?)
         .await
         .map_err(map_db_error)?;
 
@@ -120,7 +133,7 @@ impl PgDefinitionRepository {
             .bind(new_status.to_string())
             .bind(actor_principal_id)
             .bind(version_id)
-            .execute(&self.pool)
+            .execute(self.pool()?)
             .await
             .map_err(map_db_error)?;
 
@@ -131,7 +144,7 @@ impl PgDefinitionRepository {
     pub(super) async fn begin_tx_inner(
         &self,
     ) -> Result<Transaction<'_, Postgres>, DefinitionError> {
-        self.pool.begin().await.map_err(map_db_error)
+        self.pool()?.begin().await.map_err(map_db_error)
     }
 
     // -----------------------------------------------------------------------
@@ -159,19 +172,18 @@ impl PgDefinitionRepository {
         expected_revision: Option<&str>,
         admission: crate::store::postgres::admission_gate::AdmissionGate<'_>,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
-        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
-        let result = self
-            .publish_on_tx(
-                &mut tx,
-                version_id,
-                actor_principal_id,
-                precomputed_digest,
-                expected_revision,
-                admission,
-                None,
-                None,
-            )
-            .await?;
+        let mut tx = self.pool()?.begin().await.map_err(map_db_error)?;
+        let result = Self::publish_on_tx(
+            &mut tx,
+            version_id,
+            actor_principal_id,
+            precomputed_digest,
+            expected_revision,
+            admission,
+            None,
+            None,
+        )
+        .await?;
         admission
             .check_commit_budget()
             .map_err(DefinitionError::AdmissionFailed)?;
@@ -180,7 +192,6 @@ impl PgDefinitionRepository {
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn publish_on_tx(
-        &self,
         tx: &mut Transaction<'_, Postgres>,
         version_id: uuid::Uuid,
         actor_principal_id: uuid::Uuid,
@@ -190,6 +201,9 @@ impl PgDefinitionRepository {
         policy_command: Option<uuid::Uuid>,
         policy_actor: Option<uuid::Uuid>,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        super::super::publication::version(tx, version_id)
+            .await
+            .map_err(map_db_error)?;
         sqlx::query("SELECT d.domain_id FROM workflow_definitions f JOIN workflow_definition_versions v USING(workflow_definition_id) JOIN domains d USING(domain_id) WHERE v.definition_version_id=$1 FOR UPDATE OF d").bind(version_id).fetch_optional(&mut **tx).await.map_err(map_db_error)?;
         let actor_enabled: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM principals WHERE principal_id=$1 AND enabled)",
@@ -386,7 +400,10 @@ impl PgDefinitionRepository {
         actor_principal_id: uuid::Uuid,
         deprecation_reason: Option<&str>,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
-        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        let mut tx = self.pool()?.begin().await.map_err(map_db_error)?;
+        super::super::publication::version(&mut tx, version_id)
+            .await
+            .map_err(map_db_error)?;
 
         // Lock + verify PUBLISHED status
         let version: Option<WorkflowDefinitionVersion> =
@@ -478,7 +495,10 @@ impl PgDefinitionRepository {
         version_id: uuid::Uuid,
         actor_principal_id: uuid::Uuid,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
-        let mut tx = self.pool.begin().await.map_err(map_db_error)?;
+        let mut tx = self.pool()?.begin().await.map_err(map_db_error)?;
+        super::super::publication::version(&mut tx, version_id)
+            .await
+            .map_err(map_db_error)?;
 
         // Lock + verify PUBLISHED or DEPRECATED status
         let version: Option<WorkflowDefinitionVersion> =

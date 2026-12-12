@@ -122,9 +122,11 @@ pub enum AssistanceError {
     OwnerPolicyApprovalMissing,
     IntentActive,
     GovernedOperationRequired,
+    UnprovenCaseBirth,
     GlobalCoordinatorRequired,
     InvalidPayload(String),
     DecisionRoutingGuardFailed(String),
+    T7EscalationLocked,
     SizeLimitExceeded,
     InvalidPagination(String),
     IdempotencyConflict,
@@ -157,11 +159,12 @@ impl AssistanceError {
             Self::AssistanceCaseNotFoundOrNotVisible => 404,
             Self::InvalidPayload(_)
             | Self::InvalidPagination(_)
+            | Self::T7EscalationLocked
             | Self::DecisionRoutingGuardFailed(_) => 422,
             Self::SizeLimitExceeded => 413,
             Self::CommandStillProcessing => 425,
             Self::InternalConsistency(_) => 500,
-            Self::StorageError(_) => 503,
+            Self::StorageError(_) | Self::UnprovenCaseBirth => 503,
         }
     }
 
@@ -188,6 +191,7 @@ impl AssistanceError {
             Self::GovernedOperationRequired => "governed_operation_required",
             Self::GlobalCoordinatorRequired => "global_coordinator_required",
             Self::InvalidPayload(_) => "invalid_assistance_payload",
+            Self::T7EscalationLocked => "t3_escalation_locked",
             Self::DecisionRoutingGuardFailed(_) => "decision_routing_guard_failed",
             Self::SizeLimitExceeded => "size_limit_exceeded",
             Self::InvalidPagination(_) => "invalid_pagination",
@@ -195,6 +199,7 @@ impl AssistanceError {
             Self::CommandStillProcessing => "command_still_processing",
             Self::InternalConsistency(_) => "internal_consistency_error",
             Self::StorageError(_) => "service_unavailable",
+            Self::UnprovenCaseBirth => "unavailable",
         }
     }
 }

@@ -54,6 +54,9 @@ pub async fn notice_reconcile_failure(
     let class = classify_reconcile_error(error.status, &error.code);
     let defer = should_defer(class);
     let (base, cap) = backoff_base_cap(class);
+    let mut tx = pool.begin().await.map_err(storage)?;
+    crate::store::postgres::publication::intent(&mut tx, intent_id)
+        .await.map_err(storage)?;
     // 单语句原子写回（复审 BLK-3）：计数、分类、退避三者在同一 UPDATE 内落库；
     // 指数退避在 SQL 内以递增后的 reconcile_attempt_count 计算并封顶。
     sqlx::query(
@@ -71,9 +74,10 @@ pub async fn notice_reconcile_failure(
     .bind(defer)
     .bind(base as f64)
     .bind(cap as f64)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(storage)?;
+    tx.commit().await.map_err(storage)?;
     let _ = backoff_ms(class, 1); // 纯核退避函数保留为对拍基准（单测/差分覆盖）
     Ok(())
 }
@@ -284,6 +288,8 @@ async fn materialize(
     intent: Uuid,
 ) -> Result<Option<Value>, OwnerError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    crate::store::postgres::publication::intent(&mut tx, intent)
+        .await.map_err(storage)?;
     // Same Domain fence as actual Owner replacement, before taking responsibility.
     let domain:Uuid=sqlx::query_scalar("SELECT d.domain_id FROM workflow_owner_obligation_intents i JOIN workflow_instances w ON w.workflow_instance_id=i.source_instance_id JOIN domains d USING(domain_id) WHERE i.intent_id=$1 FOR UPDATE OF d").bind(intent).fetch_one(&mut *tx).await.map_err(storage)?;
     let i: Value = sqlx::query_scalar(

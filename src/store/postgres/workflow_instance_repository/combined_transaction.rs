@@ -145,7 +145,9 @@ pub(crate) async fn revise_context_and_transition_atomically(
         }};
     }
 
-    // Fixed lock order: Receipt -> Instance -> DefinitionVersion.
+    super::super::publication::instance(&mut tx, instance_id)
+        .await.map_err(|e| ReviseContextAndTransitionError::StorageError(e.to_string()))?;
+    // Fixed lock order: Receipt -> publication -> Instance -> DefinitionVersion.
     let instance = domain_result!(transition_validation::lock_instance(&mut tx, instance_id)
         .await
         .map_err(ReviseContextAndTransitionError::from));

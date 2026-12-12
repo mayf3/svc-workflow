@@ -159,7 +159,8 @@ async fn audit_security(
     query_type: &str,
     reason: &str,
     domain_id: Option<Uuid>,
-) -> Result<(), WorkflowQueryError> {
+) -> Result<Uuid, WorkflowQueryError> {
+    let audit_id = Uuid::new_v4();
     let details = serde_json::json!({
         "queryType": query_type,
         "reason": reason,
@@ -170,7 +171,7 @@ async fn audit_security(
          (audit_id, principal_id, action, resource_type, resource_id, details)
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
-    .bind(Uuid::new_v4())
+    .bind(audit_id)
     .bind(actor)
     .bind(action)
     .bind(instance_id.map(|_| "WORKFLOW_INSTANCE"))
@@ -179,7 +180,7 @@ async fn audit_security(
     .execute(&mut **tx)
     .await
     .map_err(storage)?;
-    Ok(())
+    Ok(audit_id)
 }
 
 async fn actor_state(
@@ -532,4 +533,36 @@ pub(crate) async fn reject_restricted_history<T>(
 
 pub(crate) fn map_storage(error: sqlx::Error) -> WorkflowQueryError {
     storage(error)
+}
+
+/// Classify inside the authenticated transaction, retaining the native
+/// denial audit ID so a probe can bind it without a second lookup by time.
+pub(crate) async fn m5_visibility(
+    tx: &mut Transaction<'_, Postgres>,
+    base: &QueryBaseRow,
+    actor: Uuid,
+    is_detail_read: bool,
+) -> Result<(Option<QueryVisibility>, Option<Uuid>), WorkflowQueryError> {
+    let visibility = classify_visibility(tx, base, actor).await?;
+    let audit_id = if is_detail_read && visibility.is_none() {
+        Some(
+            audit_security(
+                tx,
+                actor,
+                "UNAUTHORIZED_WORKFLOW_READ",
+                Some(base.workflow_instance_id),
+                "GetWorkflowInstanceDetail",
+                "NO_VISIBILITY",
+                Some(base.domain_id),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    if visibility.is_some() {
+        validate_base(base)?;
+        validate_all_facts(tx, base).await?;
+    }
+    Ok((visibility, audit_id))
 }

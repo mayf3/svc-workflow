@@ -18,7 +18,7 @@ impl PgDefinitionRepository {
         let row: Option<(bool,)> =
             sqlx::query_as("SELECT enabled FROM principals WHERE principal_id = $1")
                 .bind(principal_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *self.connection().await?)
                 .await
                 .map_err(map_db_error)?;
 
@@ -29,10 +29,18 @@ impl PgDefinitionRepository {
         &self,
         domain_id: uuid::Uuid,
     ) -> Result<bool, DefinitionError> {
+        let mut connection = self.connection().await?;
+        if let super::connection::Lease::Receipt(tx) = &mut connection {
+            // Serialize the Domain and Owner checks with configuration
+            // changes, while leaving independent reads lock-free.
+            super::super::publication::domain(tx, domain_id)
+                .await
+                .map_err(map_db_error)?;
+        }
         let row: Option<(bool,)> =
             sqlx::query_as("SELECT enabled FROM domains WHERE domain_id = $1")
                 .bind(domain_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *connection)
                 .await
                 .map_err(map_db_error)?;
 
@@ -51,7 +59,7 @@ impl PgDefinitionRepository {
         .bind(domain_id)
         .bind(principal_id)
         .bind(role_key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -73,7 +81,7 @@ impl PgDefinitionRepository {
         )
         .bind(domain_id)
         .bind(principal_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -90,7 +98,7 @@ impl PgDefinitionRepository {
         )
         .bind(principal_id)
         .bind(role_key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -104,7 +112,7 @@ impl PgDefinitionRepository {
         let row: Option<(i64,)> =
             sqlx::query_as("SELECT COUNT(*) FROM principals WHERE principal_id = $1")
                 .bind(principal_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *self.connection().await?)
                 .await
                 .map_err(map_db_error)?;
 

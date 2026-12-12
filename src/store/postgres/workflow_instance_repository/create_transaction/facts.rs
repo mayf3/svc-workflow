@@ -26,6 +26,23 @@ pub(crate) async fn create_on_tx(
         };
     }
     validation_result!(validation_helpers::validate_request_sizes(&cmd));
+    // A managed caller may already hold its source domain. Reject a foreign
+    // target before acquiring any second domain or version lock. Keep the
+    // authoritative locked check below, including the original error order.
+    let target: Option<Uuid> = sqlx::query_scalar(
+        "SELECT d.domain_id FROM workflow_definitions d
+         JOIN workflow_definition_versions v USING(workflow_definition_id)
+         WHERE v.definition_version_id=$1",
+    )
+    .bind(definition_version_uuid)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
+    if target.ok_or(CreateWorkflowInstanceError::DefinitionVersionNotFound)? != domain_uuid {
+        return Err(CreateWorkflowInstanceError::CrossDomainViolation);
+    }
+    crate::store::postgres::publication::domain(tx, domain_uuid)
+        .await.map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
     let version_info = validation_result!(
         lock_and_validate_version(tx, definition_version_uuid, domain_uuid).await
     );

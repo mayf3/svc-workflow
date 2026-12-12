@@ -26,9 +26,6 @@ pub struct RsaTestKeyPair {
 // Mock JWKS server (runtime RSA key generation)
 // ---------------------------------------------------------------------------
 
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpListener;
-
 /// A mock JWKS server that serves a single RSA public key.
 ///
 /// The key pair is generated at runtime — no embedded private keys.
@@ -40,13 +37,14 @@ pub struct MockJwksServer {
 
 impl MockJwksServer {
     pub async fn start() -> Self {
-        use tokio::io::AsyncWriteExt;
-
         let key_pair = generate_rsa_key_pair();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = std::env::var("M503B_STUB_PORT_2")
+            .map(|p| p.parse::<u16>().expect("isolated JWKS port"))
+            .unwrap_or(0);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let url = format!("http://{addr}/.well-known/jwks.json");
-        let (shutdown, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let (shutdown, rx) = tokio::sync::oneshot::channel::<()>();
 
         let body = serde_json::json!({
             "keys": [{
@@ -57,27 +55,20 @@ impl MockJwksServer {
                 "n": key_pair.n_base64url,
                 "e": key_pair.e_base64url,
             }]
-        })
-        .to_string();
-
-        let body_clone = body.clone();
+        });
+        // Read a complete HTTP request before replying. Closing a TCP stream
+        // with the client's request still unread can reset a concurrent fetch.
+        let app = axum::Router::new().route(
+            "/.well-known/jwks.json",
+            axum::routing::get(move || async move { axum::Json(body) }),
+        );
         tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    result = listener.accept() => {
-                        if let Ok((stream, _)) = result {
-                            let resp = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                                body_clone.len(), body_clone
-                            );
-                            let mut writer = tokio::io::BufWriter::new(stream);
-                            let _ = writer.write_all(resp.as_bytes()).await;
-                            let _ = writer.flush().await;
-                        }
-                    }
-                    _ = &mut rx => break,
-                }
-            }
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await
+                .expect("test JWKS listener");
         });
 
         Self {

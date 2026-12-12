@@ -30,6 +30,8 @@ pub(crate) async fn ensure_provisioning_actor(
     principal_id: Uuid,
     source: &str,
 ) -> Result<(), ProvisioningError> {
+    // Self-provisioning may insert the actor before the common validation path.
+    super::publication::global(tx).await.map_err(storage)?;
     let display_name = format!("{}-{}", source, &principal_id.to_string()[..8]);
     sqlx::query(
         "INSERT INTO principals (principal_id, principal_type, display_name, email, enabled)
@@ -50,6 +52,10 @@ pub(crate) async fn validate_provisioning_actor(
     tx: &mut Transaction<'_, Postgres>,
     principal_id: Uuid,
 ) -> Result<(), ProvisioningError> {
+    // Even a domain-only change locks the actor FOR UPDATE. Take the global
+    // writer before the control-plane lock and receipt FK checks. The bootstrap
+    // path already owns this same transaction-scoped lock.
+    super::publication::global(tx).await.map_err(storage)?;
     // One control-plane lock makes disables and owner changes linearizable.
     sqlx::query("SELECT pg_advisory_xact_lock(8601117001)")
         .execute(&mut **tx)

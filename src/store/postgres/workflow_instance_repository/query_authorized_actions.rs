@@ -329,33 +329,46 @@ pub(crate) async fn get(
         "GetWorkflowInstanceDetail",
     )
     .await?;
-    let detail = if snapshot.visibility.is_full() {
-        let full =
-            query_detail::build_full(&mut snapshot.tx, &snapshot.base, query.actor_principal_id)
-                .await?;
+    let detail = project(
+        &mut snapshot.tx,
+        &snapshot.base,
+        snapshot.visibility,
+        query.actor_principal_id,
+        credential,
+    )
+    .await?;
+    snapshot
+        .tx
+        .commit()
+        .await
+        .map_err(query_visibility::map_storage)?;
+    Ok(detail)
+}
+
+/// Also used by negotiated reads with their own transaction and audit.
+pub(crate) async fn project(
+    tx: &mut Transaction<'_, Postgres>,
+    base: &QueryBaseRow,
+    visibility: query_visibility::QueryVisibility,
+    actor: Uuid,
+    credential: ActionCredential,
+) -> Result<AuthorizedInstanceDetail, WorkflowQueryError> {
+    let detail = if visibility.is_full() {
+        let full = query_detail::build_full(tx, base, actor).await?;
         let node_type = full.current_visit.node.node_type.clone();
         if !matches!(node_type.as_str(), "DRAFT" | "NORMAL" | "TASK" | "TERMINAL") {
             return Err(internal("unknown current node type"));
         }
-        let model = transition_validation::read_semantic_model_version(
-            &mut snapshot.tx,
-            snapshot.base.definition_version_id,
-        )
-        .await
-        .map_err(|e| match e {
-            TransitionError::StorageError(s) => WorkflowQueryError::StorageError(s),
-            e => internal(e),
-        })?;
+        let model =
+            transition_validation::read_semantic_model_version(tx, base.definition_version_id)
+                .await
+                .map_err(|e| match e {
+                    TransitionError::StorageError(s) => WorkflowQueryError::StorageError(s),
+                    e => internal(e),
+                })?;
         let supported = matches!(model, 1 | 3);
         let mut actions = if supported {
-            collect(
-                &mut snapshot.tx,
-                &snapshot.base,
-                query.actor_principal_id,
-                &full,
-                credential.max_returns_per_edge,
-            )
-            .await?
+            collect(tx, base, actor, &full, credential.max_returns_per_edge).await?
         } else {
             Vec::new()
         };
@@ -386,16 +399,10 @@ pub(crate) async fn get(
         }))
     } else {
         AuthorizedInstanceDetail::HistoricalParticipant(ParticipantWorkflowInstanceDetail {
-            instance: snapshot
-                .base
+            instance: base
                 .participant_summary()
                 .ok_or_else(|| internal("incomplete instance summary"))?,
         })
     };
-    snapshot
-        .tx
-        .commit()
-        .await
-        .map_err(query_visibility::map_storage)?;
     Ok(detail)
 }

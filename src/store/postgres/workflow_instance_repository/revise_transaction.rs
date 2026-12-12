@@ -211,6 +211,8 @@ pub(crate) async fn revise_workflow_context_atomically(
     // ---------------------------------------------------------------
     // Step 2: Lock the workflow instance
     // ---------------------------------------------------------------
+    super::super::publication::instance(&mut tx, instance_uuid)
+        .await.map_err(|e| ReviseWorkflowContextError::StorageError(e.to_string()))?;
     let instance = revise_validation::lock_instance(&mut tx, instance_uuid).await?;
 
     // Step 2a: VISIT_ACTIVATION_V1 instances never take Legacy-only revise

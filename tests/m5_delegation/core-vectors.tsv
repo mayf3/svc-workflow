@@ -1,0 +1,16 @@
+core.allowedDownstream	accepted	true
+core.sameSource	accepted	true
+core.beforeExpiry	accepted	true
+core.atExpiry	accepted	false
+core.afterExpiry	accepted	false
+core.root	accepted	false
+core.version	accepted	false
+core.hash	accepted	false
+core.unlistedDownstream	accepted	false
+core.epoch	accepted	false
+core.recipient	accepted	false
+core.purpose	accepted	false
+core.independentGrant	accepted	false
+core.instance	accepted	false
+core.visit	accepted	false
+core.stateVersion	accepted	false

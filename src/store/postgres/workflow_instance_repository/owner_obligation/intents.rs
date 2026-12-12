@@ -1,4 +1,5 @@
 //! Sidecar responsibility producers, always inside their real originating command.
+use super::super::assistance_transaction::OwnerActionKind;
 use crate::domain::workflow_instance::assistance::AssistanceError;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -178,8 +179,9 @@ pub(crate) async fn require_effect(
     tx: &mut Transaction<'_, Postgres>,
     case: Uuid,
     command: Uuid,
+    action: OwnerActionKind,
 ) -> Result<(), AssistanceError> {
-    require_effect_for_command(tx, case, Some(command)).await
+    require_effect_for_command(tx, case, Some(command), action).await
 }
 /// Read-only callers supply no command provenance; only the real writer may
 /// provide its actual STARTED effect command identity.
@@ -187,9 +189,37 @@ pub(crate) async fn require_effect_for_command(
     tx: &mut Transaction<'_, Postgres>,
     case: Uuid,
     command: Option<Uuid>,
+    action: OwnerActionKind,
 ) -> Result<(), AssistanceError> {
-    let (managed,claimed):(bool,bool)=sqlx::query_as("SELECT EXISTS(SELECT 1 FROM workflow_owner_obligation_intents WHERE case_id=$1 AND kind='INTAKE' AND state NOT IN ('STOPPED','RETIRED','COMPLETED')),EXISTS(SELECT 1 FROM workflow_operation_effects e JOIN workflow_owner_managed_instances m ON m.workflow_instance_id=e.managed_instance_id AND m.kind='REVIEW' WHERE e.case_id=$1 AND e.command_id=$2 AND e.state='STARTED')").bind(case).bind(command).fetch_one(&mut **tx).await.map_err(storage)?;
-    if managed && !claimed {
+    // A stopped REVIEW does not return its escalation to ordinary callers.
+    // This does not disable lawful resolution or cancellation of INTAKE.
+    let (managed, claimed, stopped): (bool, bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT FROM workflow_owner_obligation_intents
+           WHERE case_id=$1 AND kind IN ('INTAKE','REVIEW')
+           AND state NOT IN ('STOPPED','RETIRED','COMPLETED')),
+         EXISTS(SELECT FROM workflow_operation_effects e
+           JOIN workflow_owner_managed_instances m ON m.workflow_instance_id=e.managed_instance_id
+                AND m.kind='REVIEW' AND m.case_id=e.case_id
+           JOIN workflow_owner_obligation_intents i ON i.managed_instance_id=m.workflow_instance_id
+                AND i.case_id=e.case_id AND i.kind='REVIEW' AND i.state='MATERIALIZED'
+           JOIN workflow_command_receipts r ON r.command_id=e.command_id
+                AND r.principal_id=e.actor_principal_id AND r.receipt_status='PROCESSING'
+                AND r.idempotency_key='owner-effect:' || e.effect_id::text
+           WHERE e.case_id=$1 AND e.command_id=$2 AND e.state='STARTED'
+             AND (($3 AND e.descriptor_key='workflow.assistance.escalate_to_human'
+                   AND r.command_type='ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN')
+               OR (NOT $3 AND e.descriptor_key='workflow.assistance.resolve_current_review'
+                   AND r.command_type='RESOLVE_WORKFLOW_ASSISTANCE'))),
+         EXISTS(SELECT FROM workflow_owner_obligation_intents
+           WHERE $3 AND case_id=$1 AND kind='REVIEW' AND state='STOPPED')",
+    )
+    .bind(case)
+    .bind(command)
+    .bind(matches!(action, OwnerActionKind::Escalate))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    if stopped || (managed && !claimed) {
         return Err(AssistanceError::GovernedOperationRequired);
     }
     Ok(())
@@ -259,11 +289,13 @@ pub(crate) async fn policy_escalation(
     .await?;
     Ok(true)
 }
-/// Match the actual Owner-replacement Domain fence before instance locks.
+/// Publication precedes the conditional Owner-replacement Domain fence
+/// and the instance lock, even for instances outside managed policy.
 pub(crate) async fn fence(
     tx: &mut Transaction<'_, Postgres>,
     instance: Uuid,
 ) -> Result<(), sqlx::Error> {
+    crate::store::postgres::publication::instance(tx, instance).await?;
     sqlx::query("SELECT d.domain_id FROM workflow_instances w JOIN domains d USING(domain_id) WHERE w.workflow_instance_id=$1 AND (EXISTS(SELECT 1 FROM workflow_owner_policy_approvals p WHERE p.source_definition_version_id=w.definition_version_id) OR EXISTS(SELECT 1 FROM workflow_owner_managed_instances m WHERE m.workflow_instance_id=w.workflow_instance_id) OR EXISTS(SELECT 1 FROM workflow_owner_dependency_origins o WHERE o.created_instance_id=w.workflow_instance_id)) FOR UPDATE OF d").bind(instance).fetch_optional(&mut **tx).await?;
     Ok(())
 }

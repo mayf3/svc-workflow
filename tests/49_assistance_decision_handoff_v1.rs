@@ -19,6 +19,8 @@
 //! 8. Designation revocation immediately invalidates human reads (403/404).
 
 mod common;
+#[path = "m5_assistance/source.rs"]
+mod source;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -413,6 +415,22 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     assert_eq!(st, StatusCode::OK, "routing rev2={r2_body}");
     assert_eq!(r2_body["decisionRevision"], 2);
     assert_eq!(r2_body["questionDraftDigest"], draft_digest);
+
+    // A syntactically valid reference is not an independent decision witness.
+    let (st, missing) = send_json(
+        &app, Method::POST,
+        &format!("/internal/v1/assistance-cases/{case_id}/escalate-to-human"),
+        &owner_tok, Some("esc-personal-missing-source"),
+        Some(json!({
+            "expectedWorkflowStateVersion": 2,
+            "escalation": {"message": "已核验需本人新署名许可", "supportingPayload": {
+                "decisionRouting":{"decisionRevision":2,"questionDraftDigest":draft_digest}
+            }}
+        })),
+    ).await;
+    assert_eq!(st,StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing["error"]["code"],"decision_routing_guard_failed");
+    source::attest(&pool, case_id, "acceptance", "ac-release-1", None).await;
 
     let (st, esc_ok) = send_json(
         &app,
@@ -872,6 +890,7 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
     .await;
     assert_eq!(st, StatusCode::OK);
 
+    source::attest(&pool, case_id, "spec", "v1", None).await;
     let (st, _) = send_json(
         &app,
         Method::POST,

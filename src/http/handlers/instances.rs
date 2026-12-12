@@ -99,9 +99,25 @@ pub(crate) async fn create(
 
 pub(crate) async fn detail(
     State(state): State<AppState>,
-    principal: AuthenticatedPrincipal,
+    principal: Result<AuthenticatedPrincipal, ApiError>,
     Path(workflow_instance_id): Path<String>,
-) -> Result<impl IntoResponse, ApiError> {
+    headers: HeaderMap,
+    peer: Option<axum::Extension<crate::http::m5_channel::Peer>>,
+    uri: axum::http::Uri,
+    method: axum::http::Method,
+) -> Result<axum::response::Response, ApiError> {
+    if crate::http::m5::negotiated(&headers) {
+        return Ok(crate::http::m5::detail(
+            &state,
+            principal,
+            peer,
+            headers,
+            &workflow_instance_id,
+            uri.query().is_none() && method == axum::http::Method::GET,
+        )
+        .await);
+    }
+    let principal = principal?;
     require_scope(&principal, "workflow.read")?;
     let workflow_instance_id = path_uuid(&workflow_instance_id)?;
     let detail = state
@@ -119,7 +135,7 @@ pub(crate) async fn detail(
         )
         .await
         .map_err(ApiError::from_query)?;
-    Ok(Json(detail))
+    Ok(Json(detail).into_response())
 }
 
 /// GET /internal/v1/workflow-instances/domain

@@ -19,6 +19,9 @@ fn edge(key:&str,source:&str,target:&str,effect:&str)->RawTransitionDefinition {
 }
 pub async fn setup(pool:&PgPool,model:i16)->Fixture { setup_variant(pool,model,false).await }
 pub async fn setup_variant(pool:&PgPool,model:i16,work_owner:bool)->Fixture {
+    setup_with_gate(pool,model,work_owner,AdmissionGate::disabled()).await
+}
+pub async fn setup_with_gate(pool:&PgPool,model:i16,work_owner:bool,gate:AdmissionGate<'_>)->Fixture {
     let agent=Uuid::new_v4();let owner=Uuid::new_v4();let outsider=Uuid::new_v4();let coordinator=Uuid::new_v4();let domain=Uuid::new_v4();
     for (id,name) in [(agent,"agent"),(owner,"owner"),(outsider,"outsider"),(coordinator,"coordinator")] {
         sqlx::query("INSERT INTO principals(principal_id,principal_type,display_name,email,enabled) VALUES($1,'AGENT',$2,$3,TRUE)").bind(id).bind(name).bind(format!("{id}@example.test")).execute(pool).await.unwrap();
@@ -36,7 +39,7 @@ pub async fn setup_variant(pool:&PgPool,model:i16,work_owner:bool)->Fixture {
     service.replace_draft_graph(ReplaceDraftGraph{actor_principal_id:owner,definition_version_id:version,context_schema:Some(json!({"type":"object"})),nodes:vec![node("start",0,if model==3 {"TASK"}else if model==2 {"NORMAL"}else{"DRAFT"},if model==2 {None}else{Some("start_work")}),work,node("done",2,"TERMINAL",None)],transitions:{let mut e=vec![edge("start_work","start","work","ADVANCE"),edge("work_done","work","done","ADVANCE"),edge("work_return","work","start","RETURN")];if model!=2 {e.push(edge("work_terminate","work","done","TERMINATE"));}e}}).await.expect("real Definition graph replacement accepts legal fixture");
     let (nodes,transitions)=service.repo.get_complete_graph(version).await.unwrap();
     if model==1 {let v=validate_graph(&WorkflowGraph{nodes:nodes.clone(),transitions:transitions.clone(),context_schema:Some(json!({"type":"object"}))});assert!(v.valid,"Legacy graph validation: {:?}",v.errors);}
-    let published=service.publish_version(PublishVersion{actor_principal_id:owner,definition_version_id:version,expected_revision:None},AdmissionGate::disabled()).await.expect("real publication of legitimate graph");
+    let published=service.publish_version(PublishVersion{actor_principal_id:owner,definition_version_id:version,expected_revision:None},gate).await.expect("real publication of legitimate graph");
     super::support::persist_probe(&format!("graph-{version}"),&json!({"model":model,"publication":published,"nodes":nodes,"transitions":transitions}));
     let n=|k:&str|nodes.iter().find(|n|n.node_key==k).unwrap().node_id.into_uuid();let t=|k:&str|transitions.iter().find(|t|t.transition_key==k).unwrap().transition_id.into_uuid();
     Fixture{agent,owner,outsider,coordinator,domain,version,start:n("start"),work:n("work"),done:n("done"),advance:t("start_work"),finish:t("work_done"),ret:t("work_return"),terminate:if model==2 {t("work_done")}else{t("work_terminate")}}

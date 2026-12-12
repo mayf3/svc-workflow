@@ -300,6 +300,12 @@ pub async fn add_member(
         .begin()
         .await
         .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
+    // CTR-WPE-003 requires the domain FOR UPDATE gate before the receipt.
+    // Exclude receipt-first writers before taking that row, including peers
+    // using the same actor and idempotency key for another command.
+    crate::store::postgres::publication::global(&mut tx)
+        .await
+        .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
 
     // 1. Verify caller holds a governance write role (DOMAIN_OWNER OR
     // GLOBAL_WORKFLOW_COORDINATOR) — W-widening, CTR-CP-001.
@@ -364,7 +370,7 @@ pub async fn add_member(
 
     // 3. Verify target principal exists and is enabled
     let target_enabled =
-        domain_role_repository::check_principal_enabled(pool, target_principal_id).await?;
+        domain_role_repository::check_principal_enabled_tx(&mut tx, target_principal_id).await?;
     match target_enabled {
         None => {
             let err = DomainMembershipError::PrincipalNotRegistered;
@@ -494,6 +500,12 @@ pub async fn remove_member(
         .await
         .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
 
+    // Do not verify the previous role then wait behind its revocation at
+    // receipt entry. Role replacement precedes or follows this whole check.
+    crate::store::postgres::publication::identity_snapshot(&mut tx)
+        .await
+        .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
+
     // 1. Verify caller holds a governance write role (DOMAIN_OWNER OR
     // GLOBAL_WORKFLOW_COORDINATOR) — W-widening, CTR-CP-001.
     let is_owner = domain_role_repository::check_domain_write_role(&mut tx, actor_id, domain_id).await?;
@@ -524,6 +536,9 @@ pub async fn remove_member(
         return handle_receipt_result(receipt);
     }
 
+    crate::store::postgres::publication::domain(&mut tx, domain_id)
+        .await
+        .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
     // CTR-WPE-003: check only the actor, never the removal target.
     if crate::store::postgres::write_path_enabled::principal_enabled(&mut tx, actor_id)
         .await
