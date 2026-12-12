@@ -113,7 +113,16 @@ pub(crate) async fn detail(
     valid: bool,
 ) -> Response {
     let call = Call::get(&headers, target, valid);
-    serve(state, principal, peer, &headers, call, "negotiated-read").await
+    serve(
+        state,
+        principal,
+        peer,
+        &headers,
+        call,
+        "negotiated-read",
+        None,
+    )
+    .await
 }
 
 async fn endpoint(
@@ -124,13 +133,22 @@ async fn endpoint(
     uri: Uri,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
+    let coordinate = body.as_ref().ok().and_then(|b| wire::Coordinate::parse(b));
+    let operation = match uri.path() {
+        "/internal/v1/m5/denial-verifications/existence" => "existence",
+        "/internal/v1/m5/denial-verifications/denial" => "denial",
+        _ => "decisions",
+    };
     let call = body.map_err(|_| Failure::Bad).and_then(|body| {
         if uri.query().is_some() {
             return Err(Failure::Bad);
         }
         Call::post(&headers, uri.path(), &body)
     });
-    serve(&state, principal, peer, &headers, call, "decisions").await
+    serve(
+        &state, principal, peer, &headers, call, operation, coordinate,
+    )
+    .await
 }
 
 async fn serve(
@@ -140,6 +158,7 @@ async fn serve(
     headers: &HeaderMap,
     call: Result<Call, Failure>,
     fallback: &'static str,
+    coordinate: Option<wire::Coordinate>,
 ) -> Response {
     let principal = match principal {
         Ok(p) => p,
@@ -153,6 +172,7 @@ async fn serve(
         peer.as_ref().map(|Extension(p)| p),
         headers,
         call,
+        coordinate,
         &mut audit,
     )
     .await;
@@ -165,6 +185,9 @@ async fn serve(
             rejection.domain = audit.domain;
             rejection.channel = audit.channel;
             rejection.instance = audit.instance;
+            rejection.binding = audit.binding;
+            rejection.correlation = audit.correlation;
+            rejection.epoch = audit.epoch;
             match rejection.reject(&state.pool, failure).await {
                 Ok(()) => failure.response(),
                 Err(_) => Failure::Unavailable.response(),
@@ -197,16 +220,22 @@ async fn execute(
     peer: Option<&Peer>,
     headers: &HeaderMap,
     call: Result<Call, Failure>,
+    coordinate: Option<wire::Coordinate>,
     audit: &mut Audit,
 ) -> Result<Response, Failure> {
     let peer = peer.ok_or(Failure::Forbidden)?;
-    if !principal.has_scope("workflow.read")
-        || principal.auth_context.token_use != "access"
-        || principal.auth_context.subject != principal.principal_id
-    {
-        return Err(Failure::Forbidden);
-    }
-    let mut deadline = peer.credential_not_after().min(token_deadline(headers)?);
+    audit.channel = Some(peer.fingerprint().to_string());
+    // Burn even the first rejected/aborted attempt. Duplicate coordinates
+    // cannot reach a lookup. A malformed request still has its normal 400.
+    let reserved = if let Some(key) = coordinate {
+        if peer.domain() != key.domain_id {
+            return Err(Failure::Forbidden);
+        }
+        audit.domain = Some(key.domain_id);
+        audit.reserve(&state.pool, key.correlation_id).await?
+    } else {
+        true
+    };
     let call = call?;
     let (domain, instance, operation, correlation) = match &call {
         Call::Detail {
@@ -242,13 +271,21 @@ async fn execute(
             Some(q.correlation_id),
         ),
     };
-    if peer.domain() != domain {
+    audit.operation = operation;
+    if !reserved {
+        return Err(Failure::Duplicate);
+    }
+    if peer.domain() != domain || correlation != audit.correlation {
         return Err(Failure::Forbidden);
     }
-    audit.operation = operation;
     audit.domain = Some(domain);
-    audit.channel = Some(peer.fingerprint().to_string());
-    audit.correlation = correlation;
+    if !principal.has_scope("workflow.read")
+        || principal.auth_context.token_use != "access"
+        || principal.auth_context.subject != principal.principal_id
+    {
+        return Err(Failure::Forbidden);
+    }
+    let mut deadline = peer.credential_not_after().min(token_deadline(headers)?);
     let mut tx = query_visibility::begin_snapshot(&state.pool).await?;
     let (epoch, now): (Option<i64>, DateTime<Utc>) = sqlx::query_as(
         "SELECT e.authority_epoch,clock_timestamp() FROM domains d
@@ -349,6 +386,24 @@ impl Audit {
             correlation: None,
             original: None,
         }
+    }
+
+    async fn reserve(&mut self, pool: &PgPool, correlation: Uuid) -> Result<bool, Failure> {
+        // Deliberately autocommit before the decision transaction: a rollback
+        // or lost reply must not return this key to the caller.
+        let claimed = sqlx::query(
+            "INSERT INTO workflow_m5_correlations(domain_id,channel_id,correlation_id)
+             VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.domain)
+        .bind(&self.channel)
+        .bind(correlation)
+        .execute(pool)
+        .await?
+        .rows_affected()
+            == 1;
+        self.correlation = claimed.then_some(correlation);
+        Ok(claimed)
     }
 
     async fn reject(&self, pool: &PgPool, failure: Failure) -> Result<(), Failure> {

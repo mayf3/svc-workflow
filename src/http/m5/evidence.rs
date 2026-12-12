@@ -100,6 +100,7 @@ pub(super) async fn verify(
              AND x.actor_principal_id=$5 AND x.instance_id=$6 AND x.operation='workflow_instance_detail'
              AND a.operation='probe' AND a.verdict='masked'
              AND a.created_at + interval '8760 hours' > clock_timestamp()
+             AND NOT EXISTS (SELECT FROM workflow_m5_lost_denials l WHERE l.decision_id=u.decision_id)
              AND s.action='UNAUTHORIZED_WORKFLOW_READ' AND s.principal_id=x.actor_principal_id
              AND s.resource_type='WORKFLOW_INSTANCE' AND s.resource_id=x.instance_id::text
              AND s.details->>'domainId'=x.domain_id::text
@@ -117,7 +118,8 @@ pub(super) async fn verify(
         Err(Failure::Duplicate) => {
             verdict = "UNKNOWN";
             audit.original = None;
-            audit.correlation = None;
+            // The probe/type is spent, and this attempt's fresh correlation
+            // must still be recorded. A spent correlation cannot enter here.
             audit.save(tx, "rejected", "duplicate").await?;
         }
         Err(other) => return Err(other),

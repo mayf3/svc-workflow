@@ -122,6 +122,7 @@ pub enum AssistanceError {
     OwnerPolicyApprovalMissing,
     IntentActive,
     GovernedOperationRequired,
+    UnprovenCaseBirth,
     GlobalCoordinatorRequired,
     InvalidPayload(String),
     DecisionRoutingGuardFailed(String),
@@ -163,7 +164,7 @@ impl AssistanceError {
             Self::SizeLimitExceeded => 413,
             Self::CommandStillProcessing => 425,
             Self::InternalConsistency(_) => 500,
-            Self::StorageError(_) => 503,
+            Self::StorageError(_) | Self::UnprovenCaseBirth => 503,
         }
     }
 
@@ -198,6 +199,7 @@ impl AssistanceError {
             Self::CommandStillProcessing => "command_still_processing",
             Self::InternalConsistency(_) => "internal_consistency_error",
             Self::StorageError(_) => "service_unavailable",
+            Self::UnprovenCaseBirth => "unavailable",
         }
     }
 }

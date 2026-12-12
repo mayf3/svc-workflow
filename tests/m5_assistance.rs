@@ -11,6 +11,8 @@ mod http_support;
 mod review;
 #[path = "m5_assistance/source.rs"]
 mod source;
+#[path = "m5_assistance/source_controls.rs"]
+mod source_controls;
 #[path = "owner_obligations/support.rs"]
 #[allow(dead_code)]
 mod support;
@@ -311,7 +313,21 @@ async fn compare(p: &PgPool, m: &common::MockJwksServer, name: &str, row: &Row) 
     } else {
         "0".repeat(64)
     };
-    let second = c.switch(p, flag("input_second")).await;
+    // For both flip vectors the second setting owns the exclusive fence
+    // while the HTTP request starts. Observe the actual lock wait, then release.
+    // No read of the current switch takes part in the business decision.
+    let mut flip = None;
+    let second =
+        if name.starts_with("gate.flip_") {
+            let mut tx = p.begin().await.unwrap();
+            let result: bool = sqlx::query_scalar(
+            "UPDATE workflow_decision_cohorts SET enabled=$2 WHERE domain_id=$1 RETURNING enabled",
+        ).bind(c.domain).bind(flag("input_second")).fetch_one(&mut *tx).await.unwrap();
+            flip = Some(tx);
+            result
+        } else {
+            c.switch(p, flag("input_second")).await
+        };
     let birth: bool = sqlx::query_scalar(
         "SELECT managed FROM workflow_m5_case_births WHERE assistance_case_id=$1",
     )
@@ -346,7 +362,16 @@ async fn compare(p: &PgPool, m: &common::MockJwksServer, name: &str, row: &Row) 
         && sources == i64::from(n);
     let before = c.snapshot(p).await;
     let body = c.payload(requested, &sent);
-    let (status, reply) = c.execute(p, m, actor, name, body.clone()).await;
+    let execute = c.execute(p, m, actor, name, body.clone());
+    tokio::pin!(execute);
+    if let Some(mut tx) = flip {
+        tokio::select! {
+            r = &mut execute => panic!("execution escaped cohort fence: {r:?}"),
+            () = boundaries::wait_for_writer(&mut tx) => {}
+        }
+        tx.commit().await.unwrap();
+    }
+    let (status, reply) = execute.await;
     let after = c.snapshot(p).await;
     let (again, readback) = c.execute(p, m, actor, name, body.clone()).await;
     let replay = c.snapshot(p).await;
@@ -409,6 +434,7 @@ async fn compare(p: &PgPool, m: &common::MockJwksServer, name: &str, row: &Row) 
         assert_eq!(before, after);
     }
     if name == "gate.managed_ok" {
+        boundaries::internal_replay(p, &c, name, &body).await;
         let mut changed = body;
         changed["escalation"]["message"] = json!("different");
         let (code, error) = c.execute(p, m, actor, name, changed).await;
@@ -441,9 +467,11 @@ async fn m5_assistance_contract() {
     for (name, row) in rows() {
         compare(&p, &m, name, &row).await;
     }
+    source_controls::run(&p, &m).await;
     boundaries::first_enrollment(&p).await;
     boundaries::temporal(&p, &m).await;
     boundaries::system_and_processing(&p, &m).await;
+    boundaries::all_dispositions(&p, &m).await;
     boundaries::history(&p, &url, &m).await;
     println!("temporal, system, command and historical controls PASS");
     for mode in ["denied", "success", "unknown", "rollback"] {

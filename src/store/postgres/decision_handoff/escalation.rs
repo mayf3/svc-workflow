@@ -156,26 +156,88 @@ async fn current_proof(
         {
             return Err(denied());
         }
-        // Source rows are independently published, sealed per R and revision,
-        // revocable under the same domain barrier and never derived from the DTO.
-        let (version,until):(i64,Option<DateTime<Utc>>)=sqlx::query_as(
-            "SELECT s.source_version,s.expires_at FROM workflow_m5_escalation_sources s
-             JOIN principals p ON p.principal_id=s.verified_by AND p.enabled
-             JOIN domain_role_bindings b ON b.principal_id=p.principal_id AND b.domain_id=s.domain_id
+        // Membership is necessary but never sufficient. Re-fetch this exact
+        // verifier permission and all four independent observations under the
+        // domain publication fence. The draft hash has already been recomputed
+        // from the actual prompt, recipient, options and consequences above.
+        let (edition, until): (Value, Option<DateTime<Utc>>) = sqlx::query_as(
+            "SELECT jsonb_build_object('sourceType',s.source_type,'id',s.source_id,
+                    'version',s.source_version,'authorityRef',a.authority_ref,
+                    'eligibilityEpoch',a.eligibility_epoch,'acceptanceRef',s.acceptance_ref,
+                    'attemptResultRef',s.attempt_result_ref,'nonCoverageRef',s.non_coverage_ref,
+                    'necessityRef',s.necessity_ref),
+                    LEAST(s.expires_at,a.expires_at,proof.deadline)
+             FROM workflow_m5_escalation_sources s
+             JOIN workflow_m5_escalation_authorities a
+               ON a.authority_ref=s.authority_ref AND a.domain_id=s.domain_id
+              AND a.assistance_case_id=s.assistance_case_id AND a.node_visit_id=s.node_visit_id
+              AND a.workflow_instance_id=s.workflow_instance_id AND a.decision_revision=s.decision_revision
+              AND a.verifier_id=s.verified_by AND a.owner_id=s.owner_id
+              AND a.source_type=s.source_type AND a.source_id=s.source_id AND a.source_version=s.source_version
+              AND a.human_principal_id=s.human_principal_id AND a.designation_epoch=s.designation_epoch
+              AND a.workflow_state_version=s.workflow_state_version AND a.question_draft_digest=s.question_draft_digest
+              AND NOT a.revoked AND a.valid_from<=clock_timestamp()
+             JOIN workflow_m5_epochs g ON g.domain_id=a.domain_id AND g.eligibility_epoch=a.eligibility_epoch
+             JOIN principals p ON p.principal_id=a.verifier_id AND p.enabled
+             JOIN domain_role_bindings b ON b.principal_id=p.principal_id AND b.domain_id=a.domain_id
                  AND b.enabled AND b.role_key='DOMAIN_MEMBER'
+             JOIN workflow_assistance_cases c ON c.assistance_case_id=a.assistance_case_id
+              AND c.workflow_instance_id=a.workflow_instance_id AND c.node_visit_id=a.node_visit_id
+             JOIN workflow_m5_case_births birth ON birth.assistance_case_id=c.assistance_case_id
+              AND birth.request_command_id=c.request_command_id
+             JOIN workflow_command_receipts rc ON rc.command_id=c.request_command_id
+              AND rc.principal_id=c.requested_by_principal_id AND rc.command_type='REQUEST_WORKFLOW_ASSISTANCE'
+              AND rc.receipt_status='COMPLETED' AND rc.response_status BETWEEN 200 AND 299
+             JOIN workflow_events ev ON ev.event_id=a.request_event_id AND ev.command_id=rc.command_id
+              AND ev.event_type='ASSISTANCE_REQUESTED' AND ev.workflow_instance_id=a.workflow_instance_id
+              AND ev.source_node_visit_id=a.node_visit_id AND ev.target_node_visit_id=a.node_visit_id
+              AND ev.actor_principal_id=c.requested_by_principal_id
+              AND ev.event_data->>'assistanceCaseId'=c.assistance_case_id::text
+              AND ev.event_data->>'payloadDigest'=c.request_payload_digest
+             JOIN workflow_instances w ON w.workflow_instance_id=a.workflow_instance_id
+              AND w.domain_id=a.domain_id AND w.current_context_revision_id=a.context_revision_id
+             JOIN workflow_context_revisions ctx ON ctx.workflow_instance_id=w.workflow_instance_id
+              AND ctx.context_revision_id=a.context_revision_id
+             JOIN LATERAL (
+                 SELECT min(f.expires_at) AS deadline
+                 FROM (VALUES
+                    (s.acceptance_ref,'ACCEPTANCE',c.request_payload_digest,'VERIFY_ORIGINAL_GOAL','GOAL_CONFIRMED'),
+                    (s.attempt_result_ref,'ATTEMPT_RESULT',a.question_draft_digest,'EVALUATE_OPTIONS','NO_DELEGABLE_OPTION'),
+                    (s.non_coverage_ref,'NON_COVERAGE',ctx.payload_digest,'CHECK_PRIOR_DECISIONS','NO_APPLICABLE_DECISION'),
+                    (s.necessity_ref,'NECESSITY',a.question_draft_digest,'CHECK_HUMAN_REQUIREMENT',s.need)
+                 ) AS required(id,kind,subject,operation,outcome)
+                 JOIN workflow_m5_escalation_facts f ON f.proof_ref=required.id AND f.kind=required.kind
+                  AND f.authority_ref=a.authority_ref AND f.domain_id=a.domain_id
+                  AND f.subject_digest=required.subject AND f.operation=required.operation AND f.outcome=required.outcome
+                  AND NOT f.revoked AND f.valid_from<=clock_timestamp()
+                 HAVING count(*)=4
+             ) proof ON true
              WHERE s.assistance_case_id=$1 AND s.decision_revision=$2 AND s.source_type=$3 AND s.source_id=$4
                AND s.owner_id=$5 AND s.workflow_state_version=$6 AND s.question_draft_digest=$7
                AND s.human_principal_id=$8 AND s.designation_epoch=$9 AND NOT s.revoked
-               AND s.valid_from<=clock_timestamp()",
-        ).bind(case_id).bind(routing.decision_revision).bind(&reference.source_type).bind(&reference.id)
-          .bind(actor).bind(routing.workflow_state_version).bind(&routing.question_draft_digest)
-          .bind(routing.recipient).bind(routing.designation_epoch)
-          .fetch_optional(&mut **tx).await.map_err(storage)?.ok_or_else(denied)?;
+               AND s.valid_from<=clock_timestamp()
+               AND NOT EXISTS (SELECT 1 FROM workflow_m5_escalation_authorities newer
+                    WHERE newer.assistance_case_id=a.assistance_case_id AND newer.decision_revision=a.decision_revision
+                      AND newer.source_type=a.source_type AND newer.source_id=a.source_id
+                      AND newer.source_version>a.source_version)",
+        )
+        .bind(case_id)
+        .bind(routing.decision_revision)
+        .bind(&reference.source_type)
+        .bind(&reference.id)
+        .bind(actor)
+        .bind(routing.workflow_state_version)
+        .bind(&routing.question_draft_digest)
+        .bind(routing.recipient)
+        .bind(routing.designation_epoch)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(storage)?
+        .ok_or_else(denied)?;
         if let Some(end) = until {
             deadline = Some(deadline.map_or(end, |old: DateTime<Utc>| old.min(end)));
         }
-        versions
-            .push(json!({"sourceType":reference.source_type,"id":reference.id,"version":version}));
+        versions.push(edition);
     }
     let lock = if writing { " FOR SHARE OF e" } else { "" };
     let (authority_epoch, issued_at): (i64, DateTime<Utc>) = sqlx::query_as(&format!(
@@ -228,11 +290,7 @@ pub(crate) async fn verify_escalation_guard_on_tx(
     payload: &AssistancePayload,
 ) -> Result<Option<ApprovedEscalationDraft>, AssistanceError> {
     match birth(tx, case_id).await? {
-        None => {
-            return Err(AssistanceError::StorageError(
-                "unproven assistance birth".into(),
-            ))
-        }
+        None => return Err(AssistanceError::UnprovenCaseBirth),
         Some(false) => {
             legacy_t7(tx, case_id).await?;
             return Ok(None);

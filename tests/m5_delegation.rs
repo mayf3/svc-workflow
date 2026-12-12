@@ -3,6 +3,8 @@
 mod common;
 #[path = "m5_delegation/denials.rs"]
 mod denials;
+#[path = "m5_delegation/eligibility.rs"]
+mod eligibility;
 #[path = "authorized_actions_r4/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
@@ -102,6 +104,18 @@ async fn fixture_state(pool: PgPool, http: Server, f: Fixture) -> FixtureState {
 
 impl FixtureState {
     async fn grant(&self, actor: Uuid, operation: &str, instance: Uuid, secondary: bool) -> Uuid {
+        self.try_grant(actor, operation, instance, secondary)
+            .await
+            .unwrap()
+    }
+
+    async fn try_grant(
+        &self,
+        actor: Uuid,
+        operation: &str,
+        instance: Uuid,
+        secondary: bool,
+    ) -> Result<Uuid, sqlx::Error> {
         let id = Uuid::new_v4();
         let channel = if secondary {
             self.http.other_channel_id()
@@ -112,8 +126,8 @@ impl FixtureState {
             (grant_id,domain_id,actor_principal_id,channel_id,operation,instance_id,approved_by,approval_id,valid_from,expires_at)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),now()+interval '10 minutes')")
             .bind(id).bind(self.f.domain).bind(actor).bind(channel).bind(operation)
-            .bind(instance).bind(self.f.owner).bind(Uuid::new_v4()).execute(&self.pool).await.unwrap();
-        id
+            .bind(instance).bind(self.f.owner).bind(Uuid::new_v4()).execute(&self.pool).await?;
+        Ok(id)
     }
 
     async fn disclosure(&self, summary: &str, seconds: i32) -> Uuid {
@@ -338,6 +352,7 @@ async fn real_mtls_jwt_and_database_bound_decisions() {
     cross["domain_id"] = json!(Uuid::new_v4());
     s.post(DECISIONS, &s.issuer, &cross, 403).await;
     native_compatibility(&s).await;
+    correlation_rejections(&s).await;
     vectors::run(&s).await;
     denials::run(&s).await;
     retention_and_failure(&s).await;
@@ -356,9 +371,73 @@ async fn real_mtls_jwt_and_database_bound_decisions() {
         .bind(s.f.domain).fetch_one(&s.pool).await.unwrap();
     assert!(!leaked);
     publication::verify(&s).await;
+    eligibility::run(&s).await;
     let f = fixture::setup_with_gate(&s.pool, 1, true, common::admitting_gate()).await;
     let handoff = fixture_state(s.pool, s.http, f).await;
+    denials::foreign(&handoff, s.instance).await;
     publication::reassign(&handoff).await;
+}
+
+async fn correlation_rejections(s: &FixtureState) {
+    let body = s.check("fresh-read", s.f.agent);
+    let mut swapped = body.clone();
+    swapped["actor_principal_id"] = json!(s.f.outsider);
+    s.post(DECISIONS, &s.issuer, &swapped, 403).await;
+    s.post(DECISIONS, &s.issuer, &body, 403).await;
+    let mut other = body.clone();
+    other["action"] = json!("workflow_instance_detail");
+    s.post(DECISIONS, &s.issuer, &other, 403).await;
+    let rejected: i64=sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_m5_audits WHERE domain_id=$1 AND channel_id=$2 AND correlation_id=$3
+          AND verdict='rejected' AND reason='forbidden' AND operation='fresh-read'")
+        .bind(s.f.domain).bind(s.http.channel_id()).bind(Uuid::parse_str(body["correlation_id"].as_str().unwrap()).unwrap())
+        .fetch_one(&s.pool).await.unwrap();
+    assert_eq!(rejected, 1);
+
+    let body = s.check("fresh-read", s.f.agent);
+    let mut malformed = body.clone();
+    malformed["role"] = json!("DOMAIN_OWNER");
+    s.post(DECISIONS, &s.issuer, &malformed, 400).await;
+    s.post(DECISIONS, &s.issuer, &body, 403).await;
+
+    let body = s.check("fresh-read", s.f.agent);
+    s.post(
+        DECISIONS,
+        &s.http.token(s.f.agent, "workflow.execute"),
+        &body,
+        403,
+    )
+    .await;
+    s.post(DECISIONS, &s.issuer, &body, 403).await;
+
+    // A rejection on another Domain or trusted channel cannot burn this
+    // Domain/channel's coordinate. The two concurrent submissions here
+    // must then yield just one successful decision.
+    let body = s.check("fresh-read", s.f.agent);
+    let mut cross = body.clone();
+    cross["domain_id"] = json!(Uuid::new_v4());
+    s.post(DECISIONS, &s.issuer, &cross, 403).await;
+    let other = s
+        .http
+        .request_other_peer("POST", DECISIONS, &s.issuer)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), 403);
+    let send = || {
+        s.http
+            .request("POST", DECISIONS, &s.issuer)
+            .json(&body)
+            .send()
+    };
+    let (left, right) = tokio::join!(send(), send());
+    let mut responses = [read(left.unwrap()).await, read(right.unwrap()).await];
+    responses.sort_by_key(|r| r.0);
+    assert_eq!(responses[0].0, 200);
+    assert_eq!(responses[0].1["verdict"], "allowed");
+    assert_eq!(responses[1].0, 403);
+    assert!(responses[1].1.get("verdict").is_none());
 }
 
 async fn business(s: &FixtureState) -> (i64, i64, Vec<Uuid>, i64) {
@@ -432,6 +511,8 @@ async fn retention_and_failure(s: &FixtureState) {
     assert_eq!(status, 503);
     assert_eq!(body["error"]["code"], "unavailable");
     assert!(body.get("detail").is_none());
+    let burned = s.check("fresh-read", s.f.agent);
+    s.post(DECISIONS, &s.issuer, &burned, 503).await;
     sqlx::query(&format!(
         "ALTER TABLE workflow_m5_audits DROP CONSTRAINT no_m5_audit_{}",
         s.f.agent.simple()
@@ -439,6 +520,7 @@ async fn retention_and_failure(s: &FixtureState) {
     .execute(&s.pool)
     .await
     .unwrap();
+    s.post(DECISIONS, &s.issuer, &burned, 403).await;
 }
 
 async fn native_compatibility(s: &FixtureState) {

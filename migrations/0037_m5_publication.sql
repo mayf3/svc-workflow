@@ -3,6 +3,10 @@
 -- can only add contention. No authorization decision depends on a hash match.
 CREATE TABLE workflow_m5_epochs (
     domain_id UUID PRIMARY KEY,
+    -- Eligibility changes end all earlier grants. Ordinary mutations such as
+    -- adding a second grant only invalidate already issued response snapshots.
+    eligibility_epoch BIGINT NOT NULL DEFAULT 1
+        CHECK (eligibility_epoch BETWEEN 1 AND 9007199254740991),
     authority_epoch BIGINT NOT NULL DEFAULT 1
         CHECK (authority_epoch BETWEEN 1 AND 9007199254740991)
 );
@@ -17,10 +21,12 @@ BEGIN
     END IF;
 END $$;
 
-CREATE FUNCTION workflow_m5_invalidate(target UUID) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION workflow_m5_invalidate(target UUID, expire_grants boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM workflow_m5_writer(target);
-    UPDATE workflow_m5_epochs SET authority_epoch = authority_epoch + 1
+    UPDATE workflow_m5_epochs SET authority_epoch = authority_epoch + 1,
+        eligibility_epoch = eligibility_epoch + CASE WHEN expire_grants THEN 1 ELSE 0 END
      WHERE target IS NULL OR domain_id = target;
     IF NOT FOUND AND target IS NOT NULL THEN
         RAISE EXCEPTION 'missing M5 domain generation';
@@ -30,7 +36,8 @@ END $$;
 CREATE FUNCTION workflow_m5_keep_generation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP <> 'UPDATE' OR OLD.domain_id IS DISTINCT FROM NEW.domain_id
-       OR NEW.authority_epoch <= OLD.authority_epoch THEN
+       OR NEW.authority_epoch <= OLD.authority_epoch
+       OR NEW.eligibility_epoch < OLD.eligibility_epoch THEN
         RAISE EXCEPTION 'cannot discard or rewind M5 generation';
     END IF;
     PERFORM workflow_m5_writer(OLD.domain_id);
@@ -49,7 +56,8 @@ BEGIN
     PERFORM workflow_m5_writer(NEW.domain_id);
     INSERT INTO workflow_m5_epochs(domain_id) VALUES (NEW.domain_id)
     ON CONFLICT (domain_id) DO UPDATE
-        SET authority_epoch = workflow_m5_epochs.authority_epoch + 1;
+        SET authority_epoch = workflow_m5_epochs.authority_epoch + 1,
+            eligibility_epoch = workflow_m5_epochs.eligibility_epoch + 1;
     RETURN NEW;
 END $$;
 
@@ -91,9 +99,13 @@ CREATE FUNCTION workflow_m5_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     previous_domain UUID;
     current_domain UUID;
+    expire_grants boolean;
 BEGIN
+    expire_grants := TG_OP = 'TRUNCATE' OR
+        (TG_TABLE_NAME IN ('domains','principals','domain_role_bindings','global_role_bindings')
+            AND TG_OP <> 'INSERT') OR TG_TABLE_NAME='workflow_identity_successor_lines';
     IF TG_OP = 'TRUNCATE' OR TG_ARGV[0] = 'global' THEN
-        PERFORM workflow_m5_invalidate(NULL);
+        PERFORM workflow_m5_invalidate(NULL, expire_grants);
         RETURN NULL;
     END IF;
     IF TG_ARGV[0] = 'domain' THEN
@@ -112,6 +124,15 @@ BEGIN
         END IF;
         IF TG_OP <> 'DELETE' THEN
             current_domain := workflow_m5_link_domain(NEW.parent_managed_instance_id, NEW.created_instance_id);
+        END IF;
+    ELSIF TG_ARGV[0] IN ('source','managed') THEN
+        IF TG_OP <> 'INSERT' THEN
+            SELECT domain_id INTO previous_domain FROM workflow_instances
+             WHERE workflow_instance_id = (to_jsonb(OLD)->>TG_ARGV[1])::uuid;
+        END IF;
+        IF TG_OP <> 'DELETE' THEN
+            SELECT domain_id INTO current_domain FROM workflow_instances
+             WHERE workflow_instance_id = (to_jsonb(NEW)->>TG_ARGV[1])::uuid;
         END IF;
     ELSIF TG_ARGV[0] IN ('activation','definition','version') THEN
         IF TG_OP <> 'INSERT' THEN
@@ -134,13 +155,13 @@ BEGIN
     END IF;
     IF (TG_OP <> 'INSERT' AND previous_domain IS NULL)
         OR (TG_OP <> 'DELETE' AND current_domain IS NULL) THEN
-        PERFORM workflow_m5_invalidate(NULL);
+        PERFORM workflow_m5_invalidate(NULL, expire_grants);
     ELSE
         IF previous_domain IS NOT NULL THEN
-            PERFORM workflow_m5_invalidate(previous_domain);
+            PERFORM workflow_m5_invalidate(previous_domain, expire_grants);
         END IF;
         IF current_domain IS NOT NULL AND current_domain IS DISTINCT FROM previous_domain THEN
-            PERFORM workflow_m5_invalidate(current_domain);
+            PERFORM workflow_m5_invalidate(current_domain, expire_grants);
         END IF;
     END IF;
     RETURN NULL;
@@ -158,6 +179,11 @@ BEGIN
         ('workflow_instances', 'domain'),
         ('workflow_decision_cohorts', 'domain'),
         ('workflow_decision_human_designations', 'domain'),
+        ('workflow_decision_routings', 'domain'),
+        ('workflow_decision_questions', 'domain'),
+        ('workflow_owner_obligation_intents', 'source'),
+        ('workflow_operation_effects', 'managed'),
+        ('workflow_owner_policy_approvals', 'domain'),
         ('workflow_definitions', 'domain'),
         ('workflow_node_visits', 'instance'),
         ('workflow_context_revisions', 'instance'),
@@ -189,6 +215,8 @@ BEGIN
                             THEN '' ELSE 'INSERT OR ' END,
                        item.tbl, item.scope,
                        CASE item.scope WHEN 'activation' THEN 'activation_id'
+                           WHEN 'source' THEN 'source_instance_id'
+                           WHEN 'managed' THEN 'managed_instance_id'
                            WHEN 'definition' THEN 'workflow_definition_id'
                            WHEN 'version' THEN 'definition_version_id' ELSE '' END);
         EXECUTE format('CREATE TRIGGER m5_clear AFTER TRUNCATE ON %I

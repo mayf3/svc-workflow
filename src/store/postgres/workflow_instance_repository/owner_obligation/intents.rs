@@ -188,7 +188,29 @@ pub(crate) async fn require_effect_for_command(
     case: Uuid,
     command: Option<Uuid>,
 ) -> Result<(), AssistanceError> {
-    let (managed,claimed):(bool,bool)=sqlx::query_as("SELECT EXISTS(SELECT 1 FROM workflow_owner_obligation_intents WHERE case_id=$1 AND kind='INTAKE' AND state NOT IN ('STOPPED','RETIRED','COMPLETED')),EXISTS(SELECT 1 FROM workflow_operation_effects e JOIN workflow_owner_managed_instances m ON m.workflow_instance_id=e.managed_instance_id AND m.kind='REVIEW' WHERE e.case_id=$1 AND e.command_id=$2 AND e.state='STARTED')").bind(case).bind(command).fetch_one(&mut **tx).await.map_err(storage)?;
+    let (managed, claimed): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT FROM workflow_owner_obligation_intents
+           WHERE case_id=$1 AND kind IN ('INTAKE','REVIEW')
+           AND state NOT IN ('STOPPED','RETIRED','COMPLETED')),
+         EXISTS(SELECT FROM workflow_operation_effects e
+           JOIN workflow_owner_managed_instances m ON m.workflow_instance_id=e.managed_instance_id
+                AND m.kind='REVIEW' AND m.case_id=e.case_id
+           JOIN workflow_owner_obligation_intents i ON i.managed_instance_id=m.workflow_instance_id
+                AND i.case_id=e.case_id AND i.kind='REVIEW' AND i.state='MATERIALIZED'
+           JOIN workflow_command_receipts r ON r.command_id=e.command_id
+                AND r.principal_id=e.actor_principal_id AND r.receipt_status='PROCESSING'
+                AND r.idempotency_key='owner-effect:' || e.effect_id::text
+           WHERE e.case_id=$1 AND e.command_id=$2 AND e.state='STARTED'
+             AND ((e.descriptor_key='workflow.assistance.escalate_to_human'
+                   AND r.command_type='ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN')
+               OR (e.descriptor_key='workflow.assistance.resolve_current_review'
+                   AND r.command_type='RESOLVE_WORKFLOW_ASSISTANCE')))",
+    )
+    .bind(case)
+    .bind(command)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
     if managed && !claimed {
         return Err(AssistanceError::GovernedOperationRequired);
     }

@@ -17,6 +17,26 @@ fn id<'de, D: Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
     parse_uuid(&String::deserialize(d)?).map_err(|_| D::Error::custom("invalid UUID"))
 }
 
+// Extract only an unambiguous one-use coordinate. Malformed actions, bad
+// bindings and unknown fields are still rejected by the closed parser below.
+// Do not accept duplicate coordinates or positional arrays for reservation.
+#[derive(Deserialize)]
+pub(super) struct Coordinate {
+    #[serde(deserialize_with = "id")]
+    pub domain_id: Uuid,
+    #[serde(deserialize_with = "id")]
+    pub correlation_id: Uuid,
+}
+
+impl Coordinate {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return None;
+        }
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
 fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     if s.trim().is_empty() {

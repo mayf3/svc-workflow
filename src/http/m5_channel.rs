@@ -3,7 +3,7 @@
 //! publication fence belongs to the transport, not the handler committing audit.
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use axum::body::{to_bytes, Body};
@@ -16,7 +16,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::timeout;
@@ -163,7 +163,9 @@ fn request_domain(request: &Request<Body>, bytes: &[u8]) -> Option<Uuid> {
     }
 }
 
-type Guard = Arc<Mutex<Option<Transaction<'static, Postgres>>>>;
+mod handoff;
+use handoff::{FencedIo, Publication};
+type Guard = Arc<OnceLock<Mutex<Publication>>>;
 
 async fn publish(
     app: Router,
@@ -219,25 +221,13 @@ async fn publish(
     let Some(release) = release else {
         return if required { unavailable() } else { response };
     };
-    let deadline = release.deadline.min(valid_until);
-    // This is the original, continuously fenced backend, after the audit
-    // commit on a second backend. Every relevant state mutation also bumps
-    // this domain generation. A disconnected transaction cannot be replaced.
-    let current = sqlx::query_scalar::<_, bool>(
-        "SELECT NOT pg_is_in_recovery() AND authority_epoch = $2
-            AND clock_timestamp() < $3 FROM workflow_m5_epochs WHERE domain_id=$1",
-    )
-    .bind(domain)
-    .bind(release.epoch)
-    .bind(deadline)
-    .fetch_one(&mut *tx)
-    .await;
-    if !matches!(current, Ok(true)) || Utc::now() >= deadline {
+    let mut publication =
+        Publication::new(tx, domain, release.epoch, release.deadline.min(valid_until));
+    // Still able to send a redacted 503 here. After returning to Hyper the
+    // transport must abort on failure, never emit a second HTTP response.
+    if !publication.current().await || guard.set(Mutex::new(publication)).is_err() {
         return unavailable();
     }
-    // The service hands the decision to the authenticated channel here. Keep
-    // the guard alive through the connection flush, including on cancellation.
-    *guard.lock().await = Some(tx);
     response
 }
 
@@ -268,7 +258,7 @@ async fn connection(
         )
         .map_err(io::Error::other)?;
     let fingerprint = hex::encode(Sha256::digest(leaf.as_ref()));
-    let guard: Guard = Arc::new(Mutex::new(None));
+    let guard: Guard = Arc::new(OnceLock::new());
     let held = guard.clone();
     let service = service_fn(move |req| {
         let result = publish(
@@ -289,7 +279,7 @@ async fn connection(
     });
     let result = http1::Builder::new()
         .keep_alive(false)
-        .serve_connection(TokioIo::new(stream), service)
+        .serve_connection(TokioIo::new(FencedIo::new(stream, guard.clone())), service)
         .await;
     drop(guard);
     result.map_err(io::Error::other)
