@@ -28,6 +28,7 @@ SECTIONS = {
     "Origin",
     "Dispatch",
     "Observation",
+    "Timing",
 }
 
 
@@ -588,6 +589,46 @@ def publication_vectors(folder, batch, witness, inventory):
         require(rejects(lambda changed=changed: read_publication(here, changed)), "missing immutability check")
 
 
+def timing_vectors(folder, batch):
+    from copy import deepcopy
+    from origin_checks import rejects
+    from schedules import _execution
+
+    schedule = batch["schedule"]
+    if schedule["phase"] == "withheld":
+        return
+    root = folder / ("local-" + batch["scenario"]) / "scheduler"
+    original = json.loads((root / "jobs.json").read_bytes())
+    logged = [json.loads(line) for line in (root / "runs.jsonl").read_bytes().splitlines()]
+    actions = [e for e in logged if e["action"] != "self_service_mutation"]
+    call = batch["planned"]
+    tick = call["slot"] + 1200
+    # Independent C-025 default with no override. Try drifting both clocks
+    # together as well as changing each clock or history entry in isolation.
+    for change in ("none", "schema", "deadline", "reservation", "paired", "slot", 0, 1, 2):
+        doc, events = deepcopy((original, actions))
+        (record,) = doc["occurrences"]
+        (reservation,) = (e for e in events if e["action"] == "occurrence_reserved")
+        if change == "schema":
+            record["recordSchemaVersion"] = 2
+        if change in ("deadline", "paired", "slot"):
+            record["executionDeadlineAtMs"] += -1200 if change == "slot" else 1
+        if change in ("reservation", "paired", "slot"):
+            reservation["executionDeadlineAtMs"] += -1200 if change == "slot" else 1
+        if type(change) is int:
+            record["history"][change]["at"] += 1
+        history = ",".join(str(item["at"]) for item in record["history"])
+        expr = (
+            f"Timing.valid {tick} 3600000 ⟨{record['recordSchemaVersion']},"
+            f"{record['executionDeadlineAtMs']},{reservation['executionDeadlineAtMs']},[{history}]⟩"
+        )
+        accepted = not rejects(
+            lambda doc=doc, events=events: _execution(doc, events, call, schedule["deliveryStatus"])
+        )
+        require(accepted == (change == "none"), "native clock mutation did not discriminate")
+        yield "timing", expr, accepted
+
+
 def native_vectors(folder):
     from evaluation import audit
     from exercise import measured
@@ -642,6 +683,7 @@ def native_vectors(folder):
             "independent post-run validation failed",
         )
         yield from publication_vectors(folder, run, witness, inventory)
+        yield from timing_vectors(folder, run)
         yield from origin_vectors(run)
         yield from dispatch_vectors(run, inventory)
         schedule = run["schedule"]

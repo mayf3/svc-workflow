@@ -16,6 +16,9 @@ from sources import INSTALL, NODE, PINS, scratch, stage, sha, sandbox, env, enco
 # Fixed synthetic Shanghai test slot. No real business time is inferred.
 TEST_SLOT_MS = 1_797_178_020_000  # 2026-12-14 00:07:00 +08:00
 TEST_CREATED_MS = TEST_SLOT_MS - 10_000
+# The fixture has no timeoutSeconds override. Both pinned versions of
+# occurrence-reservation.js therefore use this C-025 default.
+AGENT_TURN_SAFETY_TIMEOUT_MS = 3600 * 1000
 CASES = ("deliver", "fail-before", "lost-ack")
 AGENT = "agt_fixture_author"
 DIRECTORIES = ("revisions", "artifacts", "attempts", "inbox")
@@ -163,7 +166,8 @@ def _versions(data, events, start, call, admitted):
     for revision, version in enumerate(versions, 1):
         checkpoint = _json(data[f"revisions/{revision}.json"])
         require(
-            checkpoint["version"] == 3
+            type(checkpoint["version"]) is int
+            and checkpoint["version"] == 3
             and len(checkpoint["jobs"]) == 1
             and checkpoint["occurrences"] == []
             and checkpoint["fences"] == {},
@@ -234,22 +238,53 @@ def _execution(doc, events, call, status):
         payloadHash=occurrence["payloadHash"],
         slot=occurrence["nominalScheduledAt"],
     )
+    # _versions independently checks the original slot and exact payload.
+    # C-026 starts the deadline after taking the admission lock.
+    # This synthetic scheduler holds its clock still for the entire turn.
     tick = call["slot"] + 1200
+    deadline = tick + AGENT_TURN_SAFETY_TIMEOUT_MS
+    history = [
+        {"at": tick, "from": None, "to": "admitted", "reason": "natural occurrence reserved"},
+        {
+            "at": tick,
+            "from": "admitted",
+            "to": "running",
+            "reason": "turn start evidence from invoker seam",
+        },
+        {
+            "at": tick,
+            "from": "running",
+            "to": "succeeded",
+            "reason": "invoker returned terminal success",
+        },
+    ]
+    # Both pinned buildOccurrenceRecord implementations write v3 for new
+    # admissions. Only legacy migration can produce a v2 record here.
+    require(
+        type(occurrence["recordSchemaVersion"]) is int
+        and occurrence["recordSchemaVersion"] == 3
+        and type(occurrence["executionDeadlineAtMs"]) is int
+        and occurrence["executionDeadlineAtMs"] == deadline
+        and encode(occurrence["history"]) == encode(history),
+        "wrong native occurrence schema, deadline or history",
+    )
     require(
         encode(observed) == encode(call)
         and occurrence["kind"] == "natural"
         and occurrence["ownerAgentId"] == AGENT
         and occurrence["nativeSessionId"] == "cron-run-" + call["occurrence"]
-        and occurrence["admittedAt"] == occurrence["startedAt"] == occurrence["endedAt"] == tick
+        and all(
+            type(occurrence[field]) is int and occurrence[field] == tick
+            for field in ("admittedAt", "startedAt", "endedAt")
+        )
         and occurrence["state"] == occurrence["executionOutcome"] == "succeeded"
-        and occurrence["deliveryStatus"] == status
-        and [(e["from"], e["to"]) for e in occurrence["history"]]
-        == [(None, "admitted"), ("admitted", "running"), ("running", "succeeded")],
+        and occurrence["deliveryStatus"] == status,
         "scheduler did not complete this natural occurrence",
     )
     job_state = doc["jobs"][0]["state"]
     require(
         job_state["lastRunStatus"] == job_state["lastStatus"] == "succeeded"
+        and type(job_state["lastRunAtMs"]) is int
         and job_state["lastRunAtMs"] == tick
         and job_state["lastDeliveryStatus"] == status
         and job_state.get("lastDelivered", False) is (status == "delivered")
@@ -273,6 +308,7 @@ def _execution(doc, events, call, status):
         and all(
             e["occurrenceId"] == call["occurrence"]
             and e["runId"] == call["run"]
+            and type(e["ts"]) is int
             and e["ts"] == tick
             for e in events
         ),
@@ -281,12 +317,22 @@ def _execution(doc, events, call, status):
     entry = {e["action"]: e for e in events}
     reserved, outcome = entry["occurrence_reserved"], entry["outcome"]
     router = [e for e in events if e["action"] == "router_admission"]
+    expected_reservation = dict(
+        action="occurrence_reserved",
+        ts=tick,
+        occurrenceId=call["occurrence"],
+        runId=call["run"],
+        jobId=call["job"],
+        kind="natural",
+        nominal=call["slot"],
+        scheduleRevision=call["revision"],
+        payloadHash=call["payloadHash"],
+        executionDeadlineAtMs=deadline,
+    )
     require(
-        reserved["jobId"] == outcome["jobId"] == call["job"]
-        and reserved["kind"] == "natural"
-        and reserved["nominal"] == call["slot"]
-        and reserved["scheduleRevision"] == call["revision"]
-        and reserved["payloadHash"] == call["payloadHash"]
+        encode(reserved) == encode(expected_reservation)
+        and outcome["jobId"] == call["job"]
+        and outcome["reason"] == history[-1]["reason"]
         and {r["phase"] for r in router} == {"attempted", "accepted"}
         and all(r["requestId"] == call["request"] for r in router)
         and outcome["state"] == outcome["executionOutcome"] == "succeeded"
@@ -320,7 +366,8 @@ def _observe(evidence, start, call, receipt, delivery_case):
     events = [_json(line) for line in data["runs.jsonl"].splitlines()]
     doc = _json(data["jobs.json"])
     require(
-        doc["version"] == 3
+        type(doc["version"]) is int
+        and doc["version"] == 3
         and len(doc["jobs"]) == 1
         and doc["fences"] == {}
         and len(doc["occurrences"]) == int(admitted)

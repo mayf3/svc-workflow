@@ -120,6 +120,69 @@ def _trial(root, key, case):
     return dict(planned=planned, result=result, observed=disk)
 
 
+TIMING_CHANGES = (
+    "schema-v2",
+    "schema-missing",
+    "schema-type",
+    "store-version-type",
+    "deadline",
+    "reserved-deadline",
+    "paired-deadlines",
+    "missing-deadline",
+    "missing-reserved-deadline",
+    "history.0",
+    "history.1",
+    "history.2",
+    "history-missing",
+    "history-type",
+    "paired-reasons",
+)
+
+
+def _change_timing(folder, change):
+    storage, audit = folder / "jobs.json", folder / "runs.jsonl"
+    doc = json.loads(storage.read_bytes())
+    record = doc["occurrences"][0]
+    events = [json.loads(line) for line in audit.read_bytes().splitlines()]
+    reserved = next(e for e in events if e["action"] == "occurrence_reserved")
+    if change == "schema-v2":
+        record["recordSchemaVersion"] = 2
+    elif change == "schema-missing":
+        del record["recordSchemaVersion"]
+    elif change == "schema-type":
+        record["recordSchemaVersion"] = 3.0
+    elif change == "store-version-type":
+        doc["version"] = 3.0
+    elif change == "deadline":
+        record["executionDeadlineAtMs"] += 1
+    elif change == "reserved-deadline":
+        reserved["executionDeadlineAtMs"] += 1
+    elif change == "missing-reserved-deadline":
+        del reserved["executionDeadlineAtMs"]
+    elif change == "paired-deadlines":
+        # Same wrong nominal origin in both places instead of locked admission.
+        span = record["executionDeadlineAtMs"] - record["admittedAt"]
+        record["executionDeadlineAtMs"] = reserved["executionDeadlineAtMs"] = (
+            reserved["nominal"] + span
+        )
+    elif change == "missing-deadline":
+        del record["executionDeadlineAtMs"]
+    elif change == "history-missing":
+        del record["history"][1]["at"]
+    elif change == "history-type":
+        record["history"][1]["at"] = float(record["startedAt"])
+    elif change == "paired-reasons":
+        outcome = next(e for e in events if e["action"] == "outcome")
+        record["history"][-1]["reason"] = outcome["reason"] = "unrelated success"
+    else:
+        record["history"][int(change.split(".")[1])]["at"] += 1
+    audit_only = change in ("reserved-deadline", "missing-reserved-deadline")
+    if not audit_only:
+        storage.write_bytes(encode(doc))
+    if audit_only or change in ("paired-deadlines", "paired-reasons"):
+        audit.write_bytes(b"".join(encode(e) + b"\n" for e in events))
+
+
 def _reject(root, key, cases):
     # All substitutions are on copies after exit. The original evidence
     # remains available to distinguish lost acknowledgement from absence.
@@ -140,6 +203,7 @@ def _reject(root, key, cases):
         "log",
         "lost-ack",
         "withheld",
+        *TIMING_CHANGES,
     ]
     for change in changes:
         case = change if change in ("lost-ack", "withheld") else "deliver"
@@ -150,7 +214,9 @@ def _reject(root, key, cases):
             folder = temp / "scheduler"
             shutil.copytree(root / (key + "-" + case) / "scheduler", folder)
             inbox = folder / "inbox/1.json"
-            if change == "withheld":
+            if change in TIMING_CHANGES:
+                _change_timing(folder, change)
+            elif change == "withheld":
                 shutil.copyfile(root / (key + "-deliver") / "scheduler/inbox/1.json", inbox)
                 inbox.chmod(0o600)
             elif change == "lost-ack" or change == "missing":
