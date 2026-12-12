@@ -1,6 +1,12 @@
 ---
 authority_id: SVC_WORKFLOW_ARCHITECTURE_V0_4_10
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-13"
+accepted_at: "2026-12-13T00:56:31+08:00"
+accepted_proposal_head: 4623eafbd56efbf1aadbf959bfa9f90a9a6039de
+accepted_proposal_spec_sha256: 46f5c969ba4b00a57d4549dd47205eeb19c68a2dc0fc7997963ab90ca375d202
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/160
 authority_kind: architecture
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

@@ -1,6 +1,6 @@
 ---
 authority_id: SVC_WORKFLOW_ARCHITECTURE_V0_4_9
-status: accepted
+status: superseded
 accepted_by: Root
 accepted_date: "2026-12-12"
 accepted_proposal_head: 1badce7ccbf99fb1f3b88a49f51a7cf4f752f5d2
@@ -14,7 +14,7 @@ governed_by:
   - SVC_WORKFLOW_PRODUCT_BOUNDARY_V15
 supersedes:
   - SVC_WORKFLOW_ARCHITECTURE_V0_4_8
-superseded_by: null
+superseded_by: SVC_WORKFLOW_ARCHITECTURE_V0_4_10
 owners:
   - mayf3
 date: 2026-12-12

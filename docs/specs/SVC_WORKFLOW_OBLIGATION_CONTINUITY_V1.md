@@ -1,7 +1,13 @@
 ---
 spec_id: SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1
 title: 原单履约、材料取件和升级恢复
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-13"
+accepted_at: "2026-12-13T00:56:31+08:00"
+accepted_proposal_head: 4623eafbd56efbf1aadbf959bfa9f90a9a6039de
+accepted_proposal_spec_sha256: 1d8b54cded4f14f2df16b0b0b7deb7a07ba6cff2339f0fa616e4ba7bd02413d7
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/160
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
