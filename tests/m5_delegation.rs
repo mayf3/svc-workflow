@@ -11,6 +11,8 @@ mod fixture;
 mod m5_delegation_transport;
 #[path = "m5_delegation/publication.rs"]
 mod publication;
+#[path = "m5_delegation/replicas.rs"]
+mod replicas;
 #[path = "m5_delegation/vectors.rs"]
 mod vectors;
 
@@ -60,7 +62,9 @@ async fn setup() -> FixtureState {
         .unwrap();
     assert_eq!(options.get_socket(), Some(&socket));
     assert!(env::var("M503B_TLS_DIR").is_ok() && env::var("M503B_STUB_PORT_3").is_ok());
-    let pool = PgPool::connect_with(options).await.unwrap();
+    let pool = PgPool::connect_with(options.application_name("m5-svc-a"))
+        .await
+        .unwrap();
     sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
         .await
         .unwrap()
@@ -181,11 +185,12 @@ impl FixtureState {
     }
 
     async fn projection(&self, id: Uuid) -> (Value, Value) {
-        let response = self
-            .detail("snapshot-v1", id, self.instance, &self.issuer)
-            .send()
+        self.read_projection(self.detail("snapshot-v1", id, self.instance, &self.issuer))
             .await
-            .unwrap();
+    }
+
+    async fn read_projection(&self, request: RequestBuilder) -> (Value, Value) {
+        let response = request.send().await.unwrap();
         assert_eq!(response.status(), 200);
         let headers = response.headers();
         let encoded = headers["workflow-m5-snapshot"].to_str().unwrap();
@@ -370,6 +375,7 @@ async fn real_mtls_jwt_and_database_bound_decisions() {
              AND (to_jsonb(a)::text LIKE '%Approved task summary.%' OR to_jsonb(a)::text LIKE '%Bearer %'))")
         .bind(s.f.domain).fetch_one(&s.pool).await.unwrap();
     assert!(!leaked);
+    replicas::verify(&s).await;
     publication::verify(&s).await;
     eligibility::run(&s).await;
     let f = fixture::setup_with_gate(&s.pool, 1, true, common::admitting_gate()).await;

@@ -285,7 +285,7 @@ async fn execute(
     {
         return Err(Failure::Forbidden);
     }
-    let mut deadline = peer.credential_not_after().min(token_deadline(headers)?);
+    let deadline = peer.credential_not_after().min(token_deadline(headers)?);
     let mut tx = query_visibility::begin_snapshot(&state.pool).await?;
     let (epoch, now): (Option<i64>, DateTime<Utc>) = sqlx::query_as(
         "SELECT e.authority_epoch,clock_timestamp() FROM domains d
@@ -311,6 +311,7 @@ async fn execute(
         channel: peer.fingerprint(),
         actor: audit.actor,
         epoch,
+        not_before: now,
         deadline,
     };
     let mut response = match call {
@@ -326,25 +327,12 @@ async fn execute(
         Call::Consume(q) => disclosure::consume(&mut tx, &mut ctx, audit, *q).await?,
         Call::Verify(q, _) => evidence::verify(&mut tx, &mut ctx, audit, q).await?,
     };
-    deadline = ctx.deadline;
-    // Recheck at commit. The transport also checks the live barrier and
-    // deadline after this transaction, immediately before publication.
-    let fresh: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT FROM workflow_m5_epochs WHERE domain_id=$1
-            AND authority_epoch=$2 AND clock_timestamp() < $3)",
-    )
-    .bind(domain)
-    .bind(epoch)
-    .bind(deadline)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !fresh {
+    let release = Release::new(ctx.not_before..ctx.deadline, epoch);
+    if !release.current_at_commit(&mut tx, domain).await? {
         return Err(Failure::Unavailable);
     }
     tx.commit().await?;
-    response
-        .extensions_mut()
-        .insert(Release::until(deadline, epoch));
+    response.extensions_mut().insert(release);
     Ok(response)
 }
 
@@ -354,6 +342,7 @@ struct Context<'a> {
     channel: &'a str,
     actor: Uuid,
     epoch: i64,
+    not_before: DateTime<Utc>,
     deadline: DateTime<Utc>,
 }
 

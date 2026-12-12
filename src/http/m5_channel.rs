@@ -95,13 +95,29 @@ impl Peer {
 /// Copied into the response only after durable audit and authorization checks.
 #[derive(Clone)]
 pub(crate) struct Release {
-    deadline: DateTime<Utc>,
+    window: std::ops::Range<DateTime<Utc>>,
     epoch: i64,
 }
 
 impl Release {
-    pub(crate) fn until(deadline: DateTime<Utc>, epoch: i64) -> Self {
-        Self { deadline, epoch }
+    pub(crate) fn new(window: std::ops::Range<DateTime<Utc>>, epoch: i64) -> Self {
+        Self { window, epoch }
+    }
+
+    pub(crate) async fn current_at_commit(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        domain: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        let tick = sqlx::query_scalar::<_, DateTime<Utc>>(
+            "SELECT clock_timestamp() FROM workflow_m5_epochs
+             WHERE domain_id=$1 AND authority_epoch=$2",
+        )
+        .bind(domain)
+        .bind(self.epoch)
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(tick.is_some_and(|now| self.window.contains(&now)))
     }
 }
 
@@ -218,11 +234,11 @@ async fn publish(
             .headers()
             .keys()
             .any(|k| k.as_str().starts_with("workflow-m5-"));
-    let Some(release) = release else {
+    let Some(mut release) = release else {
         return if required { unavailable() } else { response };
     };
-    let mut publication =
-        Publication::new(tx, domain, release.epoch, release.deadline.min(valid_until));
+    release.window.end = release.window.end.min(valid_until);
+    let mut publication = Publication::new(tx, domain, release);
     // Still able to send a redacted 503 here. After returning to Hyper the
     // transport must abort on failure, never emit a second HTTP response.
     if !publication.current().await || guard.set(Mutex::new(publication)).is_err() {

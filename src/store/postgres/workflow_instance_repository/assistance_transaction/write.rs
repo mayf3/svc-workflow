@@ -384,7 +384,7 @@ pub(crate) async fn owner_action_on_tx_with_event(
         match active.as_slice() {
             [] => {}
             [(intent, kind)] if kind == "REVIEW" => {
-                intents::require_effect(tx, case_id, command_id).await?;
+                intents::require_effect(tx, case_id, command_id, OwnerActionKind::Escalate).await?;
                 if cancel_ref.is_some_and(|v| v.as_str() != Some(intent.to_string().as_str())) {
                     return Err(AssistanceError::IntentActive);
                 }
@@ -396,7 +396,7 @@ pub(crate) async fn owner_action_on_tx_with_event(
             _ => return Err(AssistanceError::IntentActive),
         }
     }
-    intents::require_effect(tx, case_id, command_id).await?;
+    intents::require_effect(tx, case_id, command_id, OwnerActionKind::from(&action)).await?;
     // CTR-ADH-007: For opt-in cohort domains, enforce pre-escalation PERSONAL_DECISION
     // classification + active human designation atomically inside the escalation tx.
     let approved_decision_draft = if let OwnerAction::Escalate(ref esc_payload) = action {

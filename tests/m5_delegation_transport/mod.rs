@@ -1,5 +1,5 @@
 //! Isolated M5 transport. JWT subject and authenticated TLS peer vary independently.
-//! Use the two reserved loopback ports serially, with no shared services or roots.
+//! Two Svc listeners, test JWKS and admission each own a reserved loopback port.
 
 use std::{
     env, fs,
@@ -28,11 +28,12 @@ const JWKS_PATH: &str = "/.well-known/jwks.json";
 pub struct Server {
     pub native: Router,
     addr: SocketAddr,
+    replica: SocketAddr,
     signing_key: RsaTestKeyPair,
     primary: Peer,
     other: Peer,
     no_cert: Client,
-    // Dropping the set aborts both accept loops, including on test panic.
+    // Dropping the set aborts all three accept loops, including on test panic.
     _listeners: JoinSet<std::io::Result<()>>,
 }
 
@@ -83,11 +84,17 @@ impl Server {
         self.other.id.clone()
     }
 
-    fn build(&self, client: &Client, method: &str, path: &str, token: &str) -> RequestBuilder {
+    fn build(
+        addr: SocketAddr,
+        client: &Client,
+        method: &str,
+        path: &str,
+        token: &str,
+    ) -> RequestBuilder {
         assert!(path.starts_with('/') && !path.starts_with("//"));
         let request = client.request(
             method.parse().expect("HTTP method"),
-            format!("https://{}{path}", self.addr),
+            format!("https://{addr}{path}"),
         );
         if token.is_empty() {
             request
@@ -97,11 +104,15 @@ impl Server {
     }
 
     pub fn request(&self, method: &str, path: &str, token: &str) -> RequestBuilder {
-        self.build(&self.primary.client, method, path, token)
+        Self::build(self.addr, &self.primary.client, method, path, token)
+    }
+
+    pub fn replica_request(&self, method: &str, path: &str, token: &str) -> RequestBuilder {
+        Self::build(self.replica, &self.primary.client, method, path, token)
     }
 
     pub fn request_other_peer(&self, method: &str, path: &str, token: &str) -> RequestBuilder {
-        self.build(&self.other.client, method, path, token)
+        Self::build(self.addr, &self.other.client, method, path, token)
     }
 
     pub fn request_without_client_cert(
@@ -110,7 +121,7 @@ impl Server {
         path: &str,
         token: &str,
     ) -> RequestBuilder {
-        self.build(&self.no_cert, method, path, token)
+        Self::build(self.addr, &self.no_cert, method, path, token)
     }
 }
 
@@ -127,7 +138,15 @@ pub async fn start(pool: &PgPool) -> Server {
     assert_eq!(env::var("M503B_STUB_HOST").unwrap(), "127.0.0.1");
     let addr = address("M503B_STUB_PORT_1");
     let jwks_addr = address("M503B_STUB_PORT_2");
-    assert_ne!(addr, jwks_addr);
+    let admission = address("M503B_STUB_PORT_3");
+    let replica = address("M503B_STUB_PORT_4");
+    let ports = [addr, jwks_addr, admission, replica];
+    for (i, port) in ports.iter().enumerate() {
+        assert!(
+            !ports[..i].contains(port),
+            "reserved ports must be distinct"
+        );
+    }
     let socket = PathBuf::from(env::var_os("PGHOST").expect("isolated Unix socket directory"));
     assert!(socket.is_absolute());
     assert_eq!(pool.connect_options().get_socket(), Some(&socket));
@@ -148,6 +167,9 @@ pub async fn start(pool: &PgPool) -> Server {
     let no_cert = client(&ca, None);
 
     let listener = TcpListener::bind(addr).await.expect("reserved M5 listener");
+    let second = TcpListener::bind(replica)
+        .await
+        .expect("reserved M5 replica listener");
     let keys = TcpListener::bind(jwks_addr)
         .await
         .expect("reserved JWKS listener");
@@ -193,10 +215,36 @@ pub async fn start(pool: &PgPool) -> Server {
         "local JWKS unavailable"
     );
     let app = http::router(state, &config);
-    listeners.spawn(m5_channel::serve(listener, app.clone(), pool.clone(), tls));
+    // Same primary DB and test trust roots, but no shared pool or Router
+    // state. PostgreSQL labels identify the two sets of backends at the fence.
+    let options = pool
+        .connect_options()
+        .as_ref()
+        .clone()
+        .application_name("m5-svc-b");
+    assert_eq!(options.get_socket(), Some(&socket));
+    let second_pool = PgPool::connect_with(options).await.unwrap();
+    let second_config = HttpConfig {
+        bind_addr: replica,
+        ..config
+    };
+    let second_state = AppState::new(second_pool.clone(), &second_config);
+    assert!(
+        second_state.auth_verifier.is_ready().await,
+        "replica JWKS unavailable"
+    );
+    let second_app = http::router(second_state, &second_config);
+    listeners.spawn(m5_channel::serve(
+        listener,
+        app.clone(),
+        pool.clone(),
+        tls.clone(),
+    ));
+    listeners.spawn(m5_channel::serve(second, second_app, second_pool, tls));
     Server {
         native: app,
         addr,
+        replica,
         signing_key,
         primary,
         other,

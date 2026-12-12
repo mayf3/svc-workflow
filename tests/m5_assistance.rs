@@ -373,7 +373,21 @@ async fn compare(p: &PgPool, m: &common::MockJwksServer, name: &str, row: &Row) 
     }
     let (status, reply) = execute.await;
     let after = c.snapshot(p).await;
+    let rejected = if lawful && birth && status == 422 {
+        boundaries::assert_guard_http(status, &reply);
+        Some(boundaries::guard_receipt(p, &c, actor, name, &body).await)
+    } else {
+        None
+    };
     let (again, readback) = c.execute(p, m, actor, name, body.clone()).await;
+    if let Some(original) = rejected {
+        boundaries::assert_guard_http(again, &readback);
+        assert_eq!(
+            boundaries::guard_receipt(p, &c, actor, name, &body).await,
+            original,
+            "{name}"
+        );
+    }
     let replay = c.snapshot(p).await;
     let delta = |key: &str| after[key].as_i64().unwrap() - before[key].as_i64().unwrap();
     let actual = [
@@ -406,26 +420,10 @@ async fn compare(p: &PgPool, m: &common::MockJwksServer, name: &str, row: &Row) 
     assert_eq!(after["witnesses"], after["questions"]);
     if lawful {
         assert_eq!(status, again, "{name} {readback}");
-        if status == 422 {
-            let expected = if birth {
-                "decision_routing_guard_failed"
-            } else {
-                "t3_escalation_locked"
-            };
-            assert_eq!(reply["error"]["code"], expected);
-            assert_eq!(readback["error"]["code"], expected);
-            if birth {
-                assert_eq!(
-                    reply["error"]["details"]["detail"],
-                    "decision routing guard failed"
-                );
-                assert_eq!(
-                    readback["error"]["details"]["detail"],
-                    "decision routing guard failed"
-                );
-            }
-        } else {
-            assert_eq!(reply, readback);
+        assert_eq!(reply, readback);
+        if status == 422 && !birth {
+            // Legacy T7 uses its own handler-specific message.
+            assert_eq!(reply["error"]["code"], "t3_escalation_locked");
         }
     } else {
         assert_eq!(status, 403);

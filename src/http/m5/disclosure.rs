@@ -135,6 +135,7 @@ pub(super) async fn issue(
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut **tx)
         .await?;
+    ctx.not_before = ctx.not_before.max(now);
     ctx.deadline = ctx.deadline.min(now + Duration::seconds(60));
     if now >= ctx.deadline {
         return Err(Failure::Unavailable);
@@ -280,6 +281,7 @@ pub(super) async fn consume(
     if !inside_window(start, end, now) || end > p.expires_at {
         return audit.verdict(tx, false).await;
     }
+    ctx.not_before = ctx.not_before.max(start);
     ctx.deadline = ctx.deadline.min(end);
     let Some(base) = decision::target(tx, ctx).await? else {
         return audit.verdict(tx, false).await;

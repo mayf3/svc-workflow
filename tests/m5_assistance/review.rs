@@ -274,6 +274,7 @@ async fn scenario(p: &PgPool, m: &common::MockJwksServer, mode: &str) {
         )
         .await;
     assert_eq!(rev, 1);
+    let approved_digest = hash.clone();
     let (stored, human): (String, Option<Uuid>) = sqlx::query_as(
         "SELECT classification::text,(question_draft->>'recipientDesignationRef')::uuid
          FROM workflow_decision_routings WHERE assistance_case_id=$1 AND decision_revision=$2",
@@ -608,6 +609,36 @@ async fn scenario(p: &PgPool, m: &common::MockJwksServer, mode: &str) {
     assert_eq!(r.facts().await, original);
     assert_eq!(r.recover(owner).await.1, projection);
     assert_eq!(c.snapshot(p).await, after);
+    if mode == "wrong-digest" {
+        // Even with the right digest, a new ordinary key must not retry the
+        // rejected managed escalation after its original REVIEW has stopped.
+        let ordinary = c.payload(rev, &approved_digest);
+        let (status, refusal) = c
+            .execute(p, m, owner, "after-stopped-review", ordinary)
+            .await;
+        assert_eq!(
+            status, 409,
+            "stopped REVIEW must retain its original effect"
+        );
+        assert_eq!(refusal["error"]["code"], "governed_operation_required");
+        assert_eq!(c.snapshot(p).await, after);
+        assert_eq!(r.facts().await, original);
+        let (rc, detail) = http_support::http(
+            r.app.clone(),
+            owner,
+            m,
+            "GET",
+            &format!("/internal/v1/workflow-instances/{}", w.workflow_instance_id),
+            None,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(rc, 200);
+        let actions = detail["detail"]["authorized_actions"].as_array().unwrap();
+        assert!(!actions
+            .iter()
+            .any(|a| a["operation"] == "escalate_assistance"));
+    }
     if mode == "no-proof" {
         let next = replace_owner(p, domain).await;
         assert_eq!(r.recover(next).await.1, projection);

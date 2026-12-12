@@ -36,7 +36,7 @@ python3 -I -S -B tests/m5_delegation_transport/fixtures.py "$M5_TSV"
 
 ## 2. 每个目标单独运行
 
-每次使用新的数据库集群和独立证书。提供仅含离线工具绝对路径的 `M5_TOOL_PATH`、预装依赖的独立 `M5_CARGO_HOME`、`M5_RUSTUP_HOME`、短且绝对的私有 `TMPDIR` 以及上一步的 `M5_TSV` 绝对路径。下面示例清空继承环境并为测试创建空的 HOME。三个示例高端口须空闲且仅供本进程的本地替身使用，端口冲突时停止并重新分配。
+每次使用新的数据库集群和独立证书。提供仅含离线工具绝对路径的 `M5_TOOL_PATH`、预装依赖的独立 `M5_CARGO_HOME`、`M5_RUSTUP_HOME`、短且绝对的私有 `TMPDIR` 以及上一步的 `M5_TSV` 绝对路径。下面示例清空继承环境并为测试创建空的 HOME。预留四个互异、空闲的回环高端口，仅供本次测试使用。端口冲突时停止并重新分配。
 
 ```bash
 env -i PATH="${M5_TOOL_PATH:?}" TMPDIR="${TMPDIR:?}" \
@@ -58,7 +58,7 @@ mkdir "$HOME" "$CARGO_TARGET_DIR"
 export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=3
 export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 GIT_OPTIONAL_LOCKS=0
 export M503B_STUB_HOST=127.0.0.1
-export M503B_STUB_PORT_1=61221 M503B_STUB_PORT_2=61222 M503B_STUB_PORT_3=61223
+export M503B_STUB_PORT_1=61221 M503B_STUB_PORT_2=61222 M503B_STUB_PORT_3=61223 M503B_STUB_PORT_4=61225
 
 run_one() (
   root=$(mktemp -d "$scratch/m5.XXXXXXXX")
@@ -114,7 +114,8 @@ RUN
 
 ## 3. 核验输出与边界
 
-- `M503B_STUB_PORT_1` 承载真正的 HTTP/1.1 双向 TLS，`_2` 仅供随机测试密钥对应的 JWKS，`_3` 仅供本地身份准入替身。测试不应从外部取令牌或信任系统 CA。助手按次生成一日有效 P-256 CA 和 `server`、`client`、`other` 三对独立的 PEM 证书与 PKCS#8 私钥。仅 `server` 含 serverAuth 和 localhost、127.0.0.1 SAN。两个 clientAuth 叶证书的 DER SHA-256 是不同通道。签发后销毁 CA 私钥。仅向测试提供临时目录中的七个文件，不归档凭据。
+- `M503B_STUB_PORT_1` 和 `M503B_STUB_PORT_4` 分别承载 Svc 副本 A 和 B 的 HTTP/1.1 双向 TLS，`_2` 仅供随机测试密钥对应的 JWKS，`_3` 仅供本地身份准入替身。测试不应从外部取令牌或信任系统 CA。助手按次生成一日有效 P-256 CA 和 `server`、`client`、`other` 三对独立的 PEM 证书与 PKCS#8 私钥。仅 `server` 含 serverAuth 和 localhost、127.0.0.1 SAN。两个 clientAuth 叶证书的 DER SHA-256 是不同通道。签发后销毁 CA 私钥。仅向测试提供临时目录中的七个文件，不归档凭据。
+- [ACC-M5B-002 双副本用例](../m5_delegation/replicas.rs) 在 `m5_delegation` 内运行。两个副本位于同一测试进程，各有独立监听器、Router、认证状态和连接池，共享同一临时 PostgreSQL 主库。A、B 互相消费对方签发的快照。测试暂停审计插入，通过 `pg_locks` 与 `pg_blocking_pids` 观察 `m5-svc-a`、`m5-svc-b` 同时等待审计且共同阻塞撤销写。释放后两次授权须分别关联原签发审计。撤销持锁时两端应返回 503，提交后 epoch 递增，旧快照在两端均被拒绝。新授权下双端并发提交同一关联号只允许一次成功。保留 `ACC-M5B-002 two pools` 开头的通过记录。这一用例没有启动两个操作系统进程，不能单独证明跨进程故障恢复。
 - `m5_publication` 验证并发发布屏障与 epoch。`m5_delegation` 逐组打印 `workspace`、`svc` 和 `accepted`。16 组要比较的是独立 Workspace 条件与 Svc 判定的合取，不能把 Svc 单独放行记作组合成功。
 - `m5_assistance` 按组核对 11 个输入和 7 个输出，共 252 个字段，另验 HTTP、重放、时间和历史边界。其进程内 T7 替身只控制既有政策输入，不能证明原生 T7 程序已执行。`49_assistance_decision_handoff_v1` 是历史回归，库测试只选 `m5`。
 - 逐项保留测试名、非零用例计数、退出码和脱敏差分结果。零用例、失败、缺失或跳过不可记为通过。只有 16 + 14 组全部字段一致才能对该差分范围标记 `IMPLEMENTATION_CONFORMANT`。这些离线结果不提供部署、生产授权或业务验收证据。

@@ -1,6 +1,6 @@
 //! Serialize on the final handoff into the authenticated TLS stream. A ready
 //! response can sit in Hyper while the network or executor is stalled.
-use super::Guard;
+use super::{Guard, Release};
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
 use std::{
@@ -15,43 +15,36 @@ use uuid::Uuid;
 pub(super) struct Publication {
     tx: Transaction<'static, Postgres>,
     domain: Uuid,
-    epoch: i64,
-    deadline: DateTime<Utc>,
+    release: Release,
 }
 
 impl Publication {
-    pub(super) fn new(
-        tx: Transaction<'static, Postgres>,
-        domain: Uuid,
-        epoch: i64,
-        deadline: DateTime<Utc>,
-    ) -> Self {
+    pub(super) fn new(tx: Transaction<'static, Postgres>, domain: Uuid, release: Release) -> Self {
         Self {
             tx,
             domain,
-            epoch,
-            deadline,
+            release,
         }
     }
 
     pub(super) async fn current(&mut self) -> bool {
         // This must be the same transaction. Never reacquire a lost lock or
         // replace a failed backend with a connection from the pool.
-        let live = sqlx::query_scalar::<_, bool>(
-            "SELECT NOT pg_is_in_recovery() AND authority_epoch=$2
-                AND clock_timestamp() < $3 AND 2=(
+        let tick = sqlx::query_scalar::<_, DateTime<Utc>>(
+            "SELECT clock_timestamp() FROM workflow_m5_epochs
+             WHERE domain_id=$1 AND NOT pg_is_in_recovery() AND authority_epoch=$2
+                AND 2=(
                    SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid()
                     AND locktype='advisory' AND granted AND mode='ShareLock' AND objsubid=2
                     AND ((classid=51303 AND objid=1)
-                       OR (classid=51304 AND objid=hashtext($1::uuid::text)::oid)))
-             FROM workflow_m5_epochs WHERE domain_id=$1",
+                       OR (classid=51304 AND objid=hashtext($1::uuid::text)::oid)))",
         )
         .bind(self.domain)
-        .bind(self.epoch)
-        .bind(self.deadline)
+        .bind(self.release.epoch)
         .fetch_one(&mut *self.tx)
         .await;
-        matches!(live, Ok(true)) && Utc::now() < self.deadline
+        tick.is_ok_and(|now| self.release.window.contains(&now))
+            && self.release.window.contains(&Utc::now())
     }
 }
 
@@ -141,7 +134,7 @@ mod tests {
             .run(&pool)
             .await
             .unwrap();
-        for lost_lock in [true, false] {
+        for failure in ["lost_lock", "expired", "before_issue"] {
             let domain = Uuid::new_v4();
             sqlx::query("INSERT INTO domains(domain_id, domain_key, display_name) VALUES ($1,$1::uuid::text,'fixture')")
                 .bind(domain).execute(&pool).await.unwrap();
@@ -154,8 +147,14 @@ mod tests {
             .execute(&mut *tx)
             .await
             .unwrap();
-            let mut permit =
-                Publication::new(tx, domain, 1, Utc::now() + chrono::Duration::seconds(20));
+            let now = Utc::now();
+            let mut release = Release::new(now..now + chrono::Duration::seconds(30), 1);
+            let future = now + chrono::Duration::seconds(20);
+            release.window.start = future;
+            assert!(!release.current_at_commit(&mut tx, domain).await.unwrap());
+            release.window.start = now;
+            assert!(release.current_at_commit(&mut tx, domain).await.unwrap());
+            let mut permit = Publication::new(tx, domain, release);
             assert!(permit.current().await);
             let guard = Guard::default();
             assert!(guard.set(Mutex::new(permit)).is_ok());
@@ -175,14 +174,18 @@ mod tests {
             .await;
             {
                 let mut permit = guard.get().unwrap().lock().await;
-                if lost_lock {
+                if failure == "lost_lock" {
                     // Abort only this fixture transaction; no other backend is signalled.
                     assert!(sqlx::query("SELECT 1/0")
                         .execute(&mut *permit.tx)
                         .await
                         .is_err());
+                } else if failure == "expired" {
+                    permit.release.window.end = Utc::now();
                 } else {
-                    permit.deadline = Utc::now();
+                    // Simulate a clock rollback relative to issuance, without
+                    // changing either the host clock or the PostgreSQL clock.
+                    permit.release.window.start = future;
                 }
             }
             assert_eq!(reader.read_u8().await.unwrap(), b'a');

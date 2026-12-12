@@ -45,6 +45,69 @@ pub async fn internal_replay(p: &PgPool, c: &Case, key: &str, body: &Value) {
     assert_eq!(result.status, AssistanceCaseStatus::HumanRequired);
 }
 
+const ESCALATION: &str = "ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN";
+
+fn escalation_hash(case_id: Uuid, actor: Uuid, body: &Value) -> String {
+    jcs_canonicalize::sha256_jcs_hex(&json!({
+        "commandSchemaVersion":"v1","commandType":ESCALATION,
+        "routeParameters":{"assistanceCaseId":case_id},
+        "requestBody":{"principalId":actor,"body":body}
+    }))
+    .unwrap()
+}
+
+pub(super) fn assert_guard_http(status: u16, reply: &Value) {
+    assert_eq!(status, 422, "{reply}");
+    assert_eq!(
+        reply,
+        &json!({"error":{
+            "code":"decision_routing_guard_failed",
+            "message":"workflow assistance request failed",
+            "details":{"detail":"decision routing guard failed"}
+        }})
+    );
+}
+
+// Read independently of the HTTP response. The stored command failure is a
+// compact code, even when the caller receives a redacted details envelope.
+async fn original_receipt(p: &PgPool, actor: Uuid, key: &str) -> Value {
+    let mut rows: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(r) FROM workflow_command_receipts r
+         WHERE r.principal_id=$1 AND r.idempotency_key=$2",
+    )
+    .bind(actor)
+    .bind(key)
+    .fetch_all(p)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    rows.pop().unwrap()
+}
+
+pub(super) async fn guard_receipt(
+    p: &PgPool,
+    c: &Case,
+    actor: Uuid,
+    key: &str,
+    body: &Value,
+) -> Value {
+    let row = original_receipt(p, actor, key).await;
+    assert_eq!(row["principal_id"], json!(actor));
+    assert_eq!(row["idempotency_key"], key);
+    assert!(row["command_id"].is_string() && row["completed_at"].is_string());
+    assert_eq!(row["command_type"], ESCALATION);
+    assert_eq!(row["receipt_status"], "COMPLETED");
+    assert_eq!(row["request_hash"], escalation_hash(c.id, actor, body));
+    assert_eq!(row["response_status"], 422);
+    let failure = json!({"error":"decision_routing_guard_failed"});
+    assert_eq!(row["response_body"], failure);
+    assert_eq!(
+        row["response_digest"],
+        jcs_canonicalize::sha256_jcs_hex(&failure).unwrap()
+    );
+    row
+}
+
 pub async fn all_dispositions(p: &PgPool, m: &common::MockJwksServer) {
     for class in [
         "TECHNICAL",
@@ -57,8 +120,7 @@ pub async fn all_dispositions(p: &PgPool, m: &common::MockJwksServer) {
         let (rev, hash) = c.route(p, class, 1, true, false, None).await;
         let before = c.snapshot(p).await;
         let (status, reply) = c.execute(p, m, c.owner, class, c.payload(rev, &hash)).await;
-        assert_eq!(status, 422, "{class} {reply}");
-        assert_eq!(reply["error"]["code"], "decision_routing_guard_failed");
+        assert_guard_http(status, &reply);
         assert_eq!(c.snapshot(p).await, before);
     }
 }
@@ -110,37 +172,92 @@ pub async fn history(pool: &PgPool, url: &str, m: &common::MockJwksServer) {
     };
     let pending = request_assistance(&p, original.clone(), 5).await.unwrap();
     let id = pending.assistance_case_id;
+    let system = support::create(&p, owner, domain, def, json!({}))
+        .await
+        .unwrap();
+    let instance = system.workflow_instance_id;
+    let visit = system.current_node_visit_id;
+    let system_id = create_case(&p, owner, instance, visit, true, "old-system")
+        .await
+        .unwrap();
+    let ordinary_receipt = original_receipt(&p, owner, "old-request").await;
+    let system_receipt = original_receipt(&p, owner, "old-system").await;
+    assert_eq!(
+        ordinary_receipt["command_type"],
+        "REQUEST_WORKFLOW_ASSISTANCE"
+    );
+    assert_eq!(
+        system_receipt["command_type"],
+        "SYSTEM_EXECUTION_ESCALATION"
+    );
     sqlx::raw_sql(include_str!("../../migrations/0039_m5_assistance.sql"))
         .execute(&p)
         .await
         .unwrap();
-    let c = Case {
+    let ordinary = Case {
         owner,
         domain,
         id,
         version: 2,
     };
-    assert!(c.switch(&p, true).await);
-    refuse_predecessor_write(&p, &c).await;
+    let policy = Case {
+        owner,
+        domain,
+        id: system_id,
+        version: 2,
+    };
+    assert!(ordinary.switch(&p, true).await);
     let replay = request_assistance(&p, original, 5).await.unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.assistance_case_id, id);
-    let before = c.snapshot(&p).await;
+    assert_eq!(
+        original_receipt(&p, owner, "old-request").await,
+        ordinary_receipt
+    );
+    exercise_history(&p, m, &ordinary, "request").await;
+    assert!(!policy.switch(&p, false).await);
+    assert_eq!(
+        create_case(&p, owner, instance, visit, true, "old-system")
+            .await
+            .unwrap(),
+        system_id
+    );
+    assert_eq!(
+        original_receipt(&p, owner, "old-system").await,
+        system_receipt
+    );
+    exercise_history(&p, m, &policy, "system").await;
+    p.close().await;
+}
+
+async fn exercise_history(p: &PgPool, m: &common::MockJwksServer, c: &Case, origin: &str) {
+    let (owner, id) = (c.owner, c.id);
+    let key = format!("unproven-{origin}");
+    let before = c.snapshot(p).await;
+    assert_eq!(before["case_status"], "OWNER_PENDING");
+    assert_eq!(before["version"], 2);
+    refuse_predecessor_write(p, c).await;
     for _ in 0..2 {
-        let (status, reply) = c.execute(&p, m, owner, "unproven", c.payload(0, "")).await;
+        let (status, reply) = c.execute(p, m, owner, &key, c.payload(0, "")).await;
         assert_eq!(status, 503);
-        assert_eq!(reply["error"]["code"], "unavailable");
+        assert_eq!(
+            reply,
+            json!({"error":{"code":"unavailable","message":"workflow assistance request failed"}})
+        );
+        assert_eq!(c.snapshot(p).await, before);
+        assert!(!sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM workflow_command_receipts WHERE principal_id=$1 AND idempotency_key=$2)
+                 OR EXISTS(SELECT FROM workflow_m5_case_births WHERE assistance_case_id=$3)")
+            .bind(owner).bind(&key).bind(id).fetch_one(p).await.unwrap());
     }
-    assert!(!sqlx::query_scalar::<_,bool>(
-        "SELECT EXISTS(SELECT FROM workflow_command_receipts WHERE principal_id=$1 AND idempotency_key='unproven')")
-        .bind(owner).fetch_one(&p).await.unwrap());
-    assert_eq!(c.snapshot(&p).await, before);
-    get_assistance_case(&p, owner, id).await.unwrap();
+    let readable = get_assistance_case(p, owner, id).await.unwrap();
+    assert_eq!(readable.assistance_case_id, id);
+    assert_eq!(readable.status, AssistanceCaseStatus::OwnerPending);
     let result = resolve_assistance(
-        &p,
+        p,
         ResolveAssistanceCommand {
             principal_id: PrincipalId::from_uuid(owner),
-            idempotency_key: "resolve-legacy".into(),
+            idempotency_key: format!("resolve-legacy-{origin}"),
             command_schema_version: "v1".into(),
             assistance_case_id: AssistanceCaseId::from_uuid(id),
             expected_workflow_state_version: 2,
@@ -153,7 +270,11 @@ pub async fn history(pool: &PgPool, url: &str, m: &common::MockJwksServer) {
     .await
     .unwrap();
     assert_eq!(result.status, AssistanceCaseStatus::Resolved);
-    p.close().await;
+    let resolved = c.snapshot(p).await;
+    assert_eq!(resolved["case_status"], "RESOLVED");
+    for field in ["events", "questions", "witnesses", "linked_deadlines"] {
+        assert_eq!(resolved[field], 0, "{origin}.{field}");
+    }
 }
 
 // Model the old UPDATE on the expanded schema. Check only the new
@@ -181,6 +302,40 @@ async fn refuse_predecessor_write(p: &PgPool, c: &Case) {
     );
     old.rollback().await.unwrap();
     assert_eq!(before, c.snapshot(p).await);
+}
+
+// Only the evidence changes. The same principal, key, revision and draft
+// must still recover the original refusal before consulting the now-valid proof.
+async fn replay_after_evidence(
+    p: &PgPool,
+    m: &common::MockJwksServer,
+    c: &Case,
+    key: &str,
+    body: Value,
+) {
+    let before = c.snapshot(p).await;
+    let first = guard_receipt(p, c, c.owner, key, &body).await;
+    source::attest(p, c.id, "acceptance", "release", None).await;
+    let (status, reply) = c.execute(p, m, c.owner, key, body.clone()).await;
+    assert_guard_http(status, &reply);
+    assert_eq!(guard_receipt(p, c, c.owner, key, &body).await, first);
+    assert_eq!(c.snapshot(p).await, before);
+    for (field, value) in [
+        ("decisionRevision", json!(2)),
+        ("questionDraftDigest", json!("0".repeat(64))),
+    ] {
+        let mut changed = body.clone();
+        changed["escalation"]["supportingPayload"]["decisionRouting"][field] = value;
+        assert_ne!(changed, body);
+        let (rc, error) = c.execute(p, m, c.owner, key, changed).await;
+        assert_eq!(rc, 409);
+        assert_eq!(
+            error,
+            json!({"error":{"code":"idempotency_conflict","message":"workflow assistance request failed"}})
+        );
+        assert_eq!(guard_receipt(p, c, c.owner, key, &body).await, first);
+        assert_eq!(c.snapshot(p).await, before);
+    }
 }
 
 pub async fn temporal(p: &PgPool, m: &common::MockJwksServer) {
@@ -239,8 +394,7 @@ pub async fn temporal(p: &PgPool, m: &common::MockJwksServer) {
             .unwrap();
             barrier.commit().await.unwrap();
             let (status, refusal) = write.await;
-            assert_eq!(status, 422, "{refusal}");
-            assert_eq!(refusal["error"]["code"], "decision_routing_guard_failed");
+            assert_guard_http(status, &refusal);
             assert_eq!(before, c.snapshot(p).await);
             continue;
         }
@@ -265,7 +419,7 @@ pub async fn temporal(p: &PgPool, m: &common::MockJwksServer) {
             }
             pending.commit().await.unwrap();
             let (rc, err) = fut.await;
-            assert_eq!(rc, 422, "{err}");
+            assert_guard_http(rc, &err);
             assert_eq!(before, c.snapshot(p).await);
             continue;
         }
@@ -301,6 +455,12 @@ pub async fn temporal(p: &PgPool, m: &common::MockJwksServer) {
                 "{mode} {result}"
             );
             assert_eq!(before, c.snapshot(p).await);
+            if status == 422 {
+                assert_guard_http(status, &result);
+            }
+            if mode == "missing" {
+                replay_after_evidence(p, m, &c, mode, c.payload(rev, &digest)).await;
+            }
         }
     }
 }
@@ -316,16 +476,14 @@ pub async fn system_and_processing(p: &PgPool, m: &common::MockJwksServer) {
             .execute(p, m, c.owner, "system-born", c.payload(0, ""))
             .await;
         assert_eq!(rc, if birth { 422 } else { 200 }, "{body}");
+        if birth {
+            assert_guard_http(rc, &body);
+        }
     }
     let c = Case::new(p, true, false, false).await;
     let body = c.payload(0, "");
-    let kind = "ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN";
-    let hash = jcs_canonicalize::sha256_jcs_hex(&json!({
-        "commandSchemaVersion":"v1","commandType":kind,
-        "routeParameters":{"assistanceCaseId":c.id},
-        "requestBody":{"principalId":c.owner,"body":body}
-    }))
-    .unwrap();
+    let kind = ESCALATION;
+    let hash = escalation_hash(c.id, c.owner, &body);
     sqlx::query(
         "INSERT INTO workflow_command_receipts(command_id,principal_id,idempotency_key,command_type,request_hash,receipt_status)
          VALUES($1,$2,'processing',$3,$4,'PROCESSING')"
@@ -349,11 +507,7 @@ pub async fn system_and_processing(p: &PgPool, m: &common::MockJwksServer) {
     .await
     .unwrap();
     let body = c.payload(0, "");
-    let hash = jcs_canonicalize::sha256_jcs_hex(&json!({
-        "commandSchemaVersion":"v1","commandType":kind,
-        "routeParameters":{"assistanceCaseId":c.id},"requestBody":{"principalId":former,"body":body}
-    }))
-    .unwrap();
+    let hash = escalation_hash(c.id, former, &body);
     sqlx::query("INSERT INTO workflow_command_receipts(command_id,principal_id,idempotency_key,command_type,request_hash,receipt_status)
          VALUES($1,$2,'held',$3,$4,'PROCESSING')")
         .bind(Uuid::new_v4()).bind(former).bind(kind).bind(hash).execute(p).await.unwrap();
@@ -374,6 +528,8 @@ pub async fn system_and_processing(p: &PgPool, m: &common::MockJwksServer) {
             assert_eq!(rc, if enabled { status } else { 403 }, "{error}");
             if !enabled {
                 assert_eq!(error["error"]["code"], "not_domain_owner");
+            } else if status == 422 {
+                assert_guard_http(rc, &error);
             }
         }
     }

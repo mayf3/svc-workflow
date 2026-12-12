@@ -125,7 +125,8 @@ pub(crate) async fn evaluate_owner_identity_state(
     case: Uuid,
     action: OwnerActionKind,
 ) -> Result<(), AssistanceError> {
-    super::super::owner_obligation::intents::require_effect_for_command(tx, case, None).await?;
+    super::super::owner_obligation::intents::require_effect_for_command(tx, case, None, action)
+        .await?;
     let instance = load_instance(tx, instance, false).await?;
     validate_actor_enabled(tx, actor).await?;
     owner_actor(
