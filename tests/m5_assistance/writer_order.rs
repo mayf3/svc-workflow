@@ -3,6 +3,8 @@
 use super::*;
 use sqlx::{Postgres, Transaction};
 use std::time::Duration;
+#[path = "writer_order/members.rs"]
+mod members;
 
 // The observer holds exactly one two-key M5 domain writer lock. Match its
 // full lock tag, not unrelated waits (including the shared global fence).
@@ -132,6 +134,77 @@ pub(super) async fn run(p: &PgPool, m: &common::MockJwksServer) {
     tokio::time::timeout(Duration::from_secs(15), provisioning_race(p, m))
         .await
         .expect("M5 provisioning writer order timeout");
+    members::run(p).await;
+    foreign_version(p).await;
+}
+
+// Even a well-formed but foreign definition cannot introduce an A -> B
+// edge while the caller holds its source domain. Hold B until validation ends.
+async fn foreign_version(p: &PgPool) {
+    use svc_workflow::domain::workflow_instance::errors::CreateWorkflowInstanceError;
+    let (owner, domain) = support::seed(p).await;
+    let (foreign_owner, foreign) = support::seed(p).await;
+    let (v, _) = support::version(p, foreign, foreign_owner, json!({"type":"object"})).await;
+    let mut gate = p.begin().await.unwrap();
+    sqlx::query("SELECT workflow_m5_writer($1)")
+        .bind(foreign)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        support::create(p, owner, domain, v, json!({})),
+    )
+    .await;
+    gate.rollback().await.unwrap();
+    assert!(matches!(
+        result.unwrap(),
+        Err(CreateWorkflowInstanceError::CrossDomainViolation)
+    ));
+    println!("M5 foreign version refused without competing for foreign domain");
+}
+
+pub(super) async fn backoff(p: &PgPool, domain: Uuid, intent: Uuid) {
+    use svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::{
+        reconcile::notice_reconcile_failure, OwnerError,
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut gate = p.begin().await.unwrap();
+        sqlx::query("SELECT workflow_m5_writer($1)")
+            .bind(domain)
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let failure = OwnerError::new(503, "service_unavailable");
+        let notice = notice_reconcile_failure(p, intent, &failure);
+        tokio::pin!(notice);
+        tokio::select! {
+            r=&mut notice=>panic!("notice skipped publication: {r:?}"),
+            _=queued(&mut gate,1)=>{}
+        }
+        let before = sqlx::query_as::<_, (i32, String)>(
+            "SELECT reconcile_attempt_count,state FROM workflow_owner_obligation_intents
+             WHERE intent_id=$1 FOR UPDATE NOWAIT",
+        )
+        .bind(intent)
+        .fetch_one(&mut *gate)
+        .await;
+        gate.rollback().await.unwrap();
+        notice.await.unwrap();
+        let (count, state) = before.expect("notice locked intent before its domain");
+        let after = sqlx::query_as::<_, (i32, String, bool)>(
+            "SELECT reconcile_attempt_count,state,reconcile_error_class IS NOT NULL
+             FROM workflow_owner_obligation_intents WHERE intent_id=$1",
+        )
+        .bind(intent)
+        .fetch_one(p)
+        .await
+        .unwrap();
+        assert_eq!(after, (count + 1, state, true));
+        println!("M5 backoff queued before intent, one update");
+    })
+    .await
+    .expect("M5 backoff writer timeout");
 }
 
 // Hold the global exclusive writer in a third session. Follow the two

@@ -27,28 +27,30 @@ pub async fn governance_publish_version_with_actor(
         return handle_receipt_result(receipt, &hash);
     }
     let command = receipt.command_id();
-    let service = DefinitionService::new(PgDefinitionRepository::new(pool.clone()));
+    let service = DefinitionService::new(PgDefinitionRepository::for_receipt(tx));
     let cmd = PublishVersion {
         actor_principal_id: actor_id,
         definition_version_id: version,
         expected_revision: expected_revision.clone(),
     };
+    // Preparation performs only reads. Keep them on the receipt backend,
+    // then use the original savepoint and error handling for publication.
+    let prepared = service.prepare_publish(&cmd, admission).await;
+    let mut tx = service.repo.into_receipt()?;
     let mut facts = tx.begin().await.map_err(map)?;
     let result = async {
-        let digest = service.prepare_publish(&cmd, admission).await?;
-        let result = service
-            .repo
-            .publish_on_tx(
-                &mut facts,
-                version,
-                actor_id,
-                &digest,
-                expected_revision.as_deref(),
-                admission,
-                Some(command),
-                policy_actor,
-            )
-            .await?;
+        let digest = prepared?;
+        let result = PgDefinitionRepository::publish_on_tx(
+            &mut facts,
+            version,
+            actor_id,
+            &digest,
+            expected_revision.as_deref(),
+            admission,
+            Some(command),
+            policy_actor,
+        )
+        .await?;
         admission
             .check_commit_budget()
             .map_err(DefinitionError::AdmissionFailed)?;

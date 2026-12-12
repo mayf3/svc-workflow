@@ -335,6 +335,7 @@ async fn scenario(p: &PgPool, m: &common::MockJwksServer, mode: &str) {
     let before = c.snapshot(p).await;
     if mode == "success" {
         boundaries::stop_under_publication(p, domain, intent).await;
+        writer_order::backoff(p, domain, intent).await;
         let mut ordinary = c.payload(rev, &hash);
         ordinary["intentCancelRef"] = json!(intent);
         let (rc, refusal) = c.execute(p, m, owner, "ordinary-review", ordinary).await;

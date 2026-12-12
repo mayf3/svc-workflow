@@ -370,7 +370,7 @@ pub async fn add_member(
 
     // 3. Verify target principal exists and is enabled
     let target_enabled =
-        domain_role_repository::check_principal_enabled(pool, target_principal_id).await?;
+        domain_role_repository::check_principal_enabled_tx(&mut tx, target_principal_id).await?;
     match target_enabled {
         None => {
             let err = DomainMembershipError::PrincipalNotRegistered;
@@ -497,6 +497,12 @@ pub async fn remove_member(
 ) -> Result<serde_json::Value, DomainMembershipError> {
     let mut tx = pool
         .begin()
+        .await
+        .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
+
+    // Do not verify the previous role then wait behind its revocation at
+    // receipt entry. Role replacement precedes or follows this whole check.
+    crate::store::postgres::publication::identity_snapshot(&mut tx)
         .await
         .map_err(|e| DomainMembershipError::StorageError(e.to_string()))?;
 

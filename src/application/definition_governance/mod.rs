@@ -181,7 +181,7 @@ pub async fn governance_create_definition(
         idempotency_key,
         COMMAND_TYPE_CREATE_DEFINITION,
         request_id,
-        |service, _cmd: serde_json::Value| async move {
+        async move |service| {
             let cmd = CreateDefinition {
                 actor_principal_id: actor_id,
                 owner_domain_id: domain_id,
@@ -190,8 +190,7 @@ pub async fn governance_create_definition(
                 description: description_owned,
                 metadata: metadata_owned,
             };
-            let result = service.create_definition(cmd).await?;
-            Ok(result)
+            service.create_definition(cmd).await
         },
         serde_json::json!({"domainId": domain_id, "definitionKey": definition_key}),
         None,
@@ -224,7 +223,7 @@ pub async fn governance_create_draft_version(
         idempotency_key,
         COMMAND_TYPE_CREATE_DRAFT,
         request_id,
-        |service, _cmd: serde_json::Value| async move {
+        async move |service| {
             let cmd = CreateDraftVersion {
                 actor_principal_id: actor_id,
                 workflow_definition_id: def_id,
@@ -234,8 +233,7 @@ pub async fn governance_create_draft_version(
                 metadata: md,
                 semantic_model_version,
             };
-            let result = service.create_draft_version(cmd).await?;
-            Ok(result)
+            service.create_draft_version(cmd).await
         },
         serde_json::json!({"workflowDefinitionId": def_id}),
         None,
@@ -272,7 +270,7 @@ pub async fn governance_replace_draft_graph(
         idempotency_key,
         COMMAND_TYPE_REPLACE_DRAFT,
         request_id,
-        |service, _cmd: serde_json::Value| async move {
+        async move |service| {
             let cmd = ReplaceDraftGraph {
                 actor_principal_id: actor_id,
                 definition_version_id: version_id,
@@ -280,8 +278,7 @@ pub async fn governance_replace_draft_graph(
                 nodes: nd,
                 transitions: tr,
             };
-            service.replace_draft_graph(cmd).await?;
-            Ok(())
+            service.replace_draft_graph(cmd).await
         },
         serde_json::json!({"definitionVersionId": version_id}),
         Some(graph_input_hash),
@@ -333,13 +330,12 @@ pub async fn governance_archive_definition(
         idempotency_key,
         COMMAND_TYPE_ARCHIVE,
         request_id,
-        |service, _cmd: serde_json::Value| async move {
+        async move |service| {
             let cmd = ArchiveDefinition {
                 actor_principal_id: actor_id,
                 workflow_definition_id: def_id,
             };
-            let result = service.archive_definition(cmd).await?;
-            Ok(result)
+            service.archive_definition(cmd).await
         },
         serde_json::json!({"workflowDefinitionId": def_id}),
         None,
@@ -360,7 +356,7 @@ pub async fn governance_archive_definition(
 /// 5. Write security audit
 /// 6. Complete receipt
 /// 7. Commit
-async fn governance_with_receipt<F, Fut, T>(
+async fn governance_with_receipt<F, T>(
     pool: &PgPool,
     actor_id: Uuid,
     idempotency_key: &str,
@@ -371,8 +367,7 @@ async fn governance_with_receipt<F, Fut, T>(
     graph_input_hash: Option<String>,
 ) -> Result<T, DefinitionGovernanceError>
 where
-    F: FnOnce(DefinitionService<PgDefinitionRepository>, serde_json::Value) -> Fut,
-    Fut: std::future::Future<Output = Result<T, DefinitionError>>,
+    F: AsyncFnOnce(&DefinitionService<PgDefinitionRepository>) -> Result<T, DefinitionError>,
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
     let mut tx = pool
@@ -403,10 +398,14 @@ where
         return handle_receipt_result(receipt, &diagnostic_hash);
     }
 
-    let repo = PgDefinitionRepository::new(pool.clone());
-    let service = DefinitionService::new(repo);
-
-    let result = business_logic(service, command).await;
+    // The receipt already holds the publication entry lock. Another backend
+    // could queue behind a writer waiting on this very receipt. Lend the
+    // service only this transaction, then recover it for audit and completion.
+    // Each repository write uses a nested SQLx savepoint so a deterministic
+    // rejection (including a constraint error) leaves the receipt usable.
+    let service = DefinitionService::new(PgDefinitionRepository::for_receipt(tx));
+    let result = business_logic(&service).await;
+    let mut tx = service.repo.into_receipt()?;
 
     match result {
         Ok(response) => {

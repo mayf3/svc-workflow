@@ -4,6 +4,7 @@
 pub use super::repository_rows;
 
 mod authorization_queries;
+mod connection;
 mod definition_crud;
 mod error_mapping;
 mod graph_read;
@@ -17,18 +18,8 @@ use crate::domain::definition::model::{
     NodeDefinition, TransitionDefinition, WorkflowDefinition, WorkflowDefinitionVersion,
 };
 use crate::domain::enums::DefinitionVersionStatus;
-use sqlx::{PgPool, Postgres, Transaction};
-
-/// PostgreSQL-backed implementation of [`DefinitionRepository`].
-pub struct PgDefinitionRepository {
-    pool: PgPool,
-}
-
-impl PgDefinitionRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-}
+pub use connection::PgDefinitionRepository;
+use sqlx::{Postgres, Transaction};
 
 #[allow(async_fn_in_trait)]
 impl DefinitionRepository for PgDefinitionRepository {

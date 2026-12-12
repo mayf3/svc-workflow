@@ -6,6 +6,13 @@ use uuid::Uuid;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
+pub(crate) async fn identity_snapshot(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(51303, 1)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn global(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT workflow_m5_writer(NULL)")
         .execute(&mut **tx)

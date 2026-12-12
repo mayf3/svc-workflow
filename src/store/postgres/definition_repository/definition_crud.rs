@@ -7,12 +7,29 @@ use crate::domain::definition::error::DefinitionError;
 use crate::domain::definition::model::{
     SemanticModelVersion, WorkflowDefinition, WorkflowDefinitionVersion,
 };
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
+use super::super::publication;
 use super::error_mapping::map_db_error;
 use super::repository_rows::*;
 use super::PgDefinitionRepository;
 
 impl PgDefinitionRepository {
+    pub(super) async fn fence_definition(
+        tx: &mut Transaction<'_, Postgres>,
+        id: uuid::Uuid,
+    ) -> Result<(), DefinitionError> {
+        let domain = sqlx::query_scalar(
+            "SELECT domain_id FROM workflow_definitions WHERE workflow_definition_id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(map_db_error)?
+        .ok_or(DefinitionError::DefinitionNotFound)?;
+        publication::domain(tx, domain).await.map_err(map_db_error)
+    }
+
     pub(super) async fn create_definition_inner(
         &self,
         id: uuid::Uuid,
@@ -22,6 +39,12 @@ impl PgDefinitionRepository {
         description: Option<&str>,
         metadata: Option<&serde_json::Value>,
     ) -> Result<WorkflowDefinition, DefinitionError> {
+        let mut connection = self.connection().await?;
+        // BEGIN for standalone writes, SAVEPOINT on an owned receipt.
+        let mut tx = connection.begin().await.map_err(map_db_error)?;
+        publication::domain(&mut tx, domain_id)
+            .await
+            .map_err(map_db_error)?;
         sqlx::query(
             r#"
             INSERT INTO workflow_definitions (workflow_definition_id, domain_id, definition_key, display_name, description, metadata)
@@ -34,7 +57,7 @@ impl PgDefinitionRepository {
         .bind(display_name)
         .bind(description)
         .bind(metadata)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             if let sqlx::Error::Database(ref db_err) = e {
@@ -47,7 +70,9 @@ impl PgDefinitionRepository {
             map_db_error(e)
         })?;
 
-        self.get_definition_inner(id).await
+        let definition = Self::load_definition(&mut tx, id).await?;
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(definition)
     }
 
     #[allow(dead_code)]
@@ -61,7 +86,7 @@ impl PgDefinitionRepository {
         )
         .bind(domain_id)
         .bind(definition_key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -72,11 +97,18 @@ impl PgDefinitionRepository {
         &self,
         id: uuid::Uuid,
     ) -> Result<WorkflowDefinition, DefinitionError> {
+        Self::load_definition(&mut *self.connection().await?, id).await
+    }
+
+    pub(super) async fn load_definition(
+        connection: &mut PgConnection,
+        id: uuid::Uuid,
+    ) -> Result<WorkflowDefinition, DefinitionError> {
         let row: Option<WorkflowDefinition> = sqlx::query_as::<_, WorkflowDefinitionRow>(
             "SELECT * FROM workflow_definitions WHERE workflow_definition_id = $1",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(connection)
         .await
         .map_err(map_db_error)?
         .map(|r| r.into_domain());
@@ -92,7 +124,7 @@ impl PgDefinitionRepository {
             "SELECT domain_id FROM workflow_definitions WHERE workflow_definition_id = $1",
         )
         .bind(definition_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -107,7 +139,7 @@ impl PgDefinitionRepository {
             "SELECT workflow_definition_id FROM workflow_definition_versions WHERE definition_version_id = $1",
         )
         .bind(version_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -119,11 +151,18 @@ impl PgDefinitionRepository {
         &self,
         version_id: uuid::Uuid,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        Self::load_version(&mut *self.connection().await?, version_id).await
+    }
+
+    async fn load_version(
+        connection: &mut PgConnection,
+        version_id: uuid::Uuid,
+    ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
         let row: Option<WorkflowDefinitionVersion> = sqlx::query_as::<_, WorkflowDefinitionVersionRow>(
             "SELECT definition_version_id, workflow_definition_id, version_number, version_status::TEXT AS version_status, semantic_model_version, definition_digest, json_schema_dialect, validator_version, context_schema, submission_schema, metadata, created_at, updated_at, published_at, deprecated_at, revoked_at, published_by_principal_id, deprecated_by_principal_id, revoked_by_principal_id FROM workflow_definition_versions WHERE definition_version_id = $1",
         )
         .bind(version_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(connection)
         .await
         .map_err(map_db_error)?
         .map(|r| r.into_domain());
@@ -142,6 +181,9 @@ impl PgDefinitionRepository {
         metadata: Option<&serde_json::Value>,
         semantic_model_version: i16,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await.map_err(map_db_error)?;
+        Self::fence_definition(&mut tx, workflow_definition_id).await?;
         sqlx::query(
             r#"
             INSERT INTO workflow_definition_versions (definition_version_id, workflow_definition_id, version_number, version_status, semantic_model_version, context_schema, json_schema_dialect, validator_version, metadata)
@@ -156,7 +198,7 @@ impl PgDefinitionRepository {
         .bind(json_schema_dialect)
         .bind(validator_version)
         .bind(metadata)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| {
             if let sqlx::Error::Database(ref db_err) = e {
@@ -171,7 +213,9 @@ impl PgDefinitionRepository {
             map_db_error(e)
         })?;
 
-        self.get_version_inner(id).await
+        let version = Self::load_version(&mut tx, id).await?;
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(version)
     }
 
     pub(super) async fn next_version_number_inner(
@@ -182,7 +226,7 @@ impl PgDefinitionRepository {
             "SELECT MAX(version_number) FROM workflow_definition_versions WHERE workflow_definition_id = $1",
         )
         .bind(workflow_definition_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?;
 
@@ -227,7 +271,7 @@ impl PgDefinitionRepository {
                 .bind(before_created_at)
                 .bind(before_id)
                 .bind(query_limit)
-                .fetch_all(&self.pool)
+                .fetch_all(&mut *self.connection().await?)
                 .await
                 .map_err(map_db_error)?
                 .into_iter()
@@ -252,7 +296,7 @@ impl PgDefinitionRepository {
             "SELECT definition_version_id, workflow_definition_id, version_number, version_status::TEXT AS version_status, semantic_model_version, definition_digest, json_schema_dialect, validator_version, context_schema, submission_schema, metadata, created_at, updated_at, published_at, deprecated_at, revoked_at, published_by_principal_id, deprecated_by_principal_id, revoked_by_principal_id FROM workflow_definition_versions WHERE workflow_definition_id = $1 ORDER BY version_number DESC",
         )
         .bind(workflow_definition_id)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *self.connection().await?)
         .await
         .map_err(map_db_error)?
         .into_iter()

@@ -74,3 +74,11 @@ Rust 1.98.1，PostgreSQL 16.16，`Cargo.lock` SHA-256 为 `c5b6befdad8d8702070e3
 - `tests/m5_assistance/writer_order.rs` 通过真实锁标签、`pg_blocking_pids` 与 NOWAIT 检查等待中的命令。解案和取消各自先入队，随后是升级。释放屏障后断言前者 HTTP 200、后者版本冲突 409、一个业务事件、无升级副作用。另对普通命令与配置主体写入检查两笔回执和唯一业务效果。
 - 首轮新夹具收到过一次 401 unknown_kid，原参数复跑通过。旧测试 JWKS 直接写回复并关闭未读的客户端请求。现由测试用 HTTP 路由完整接收请求再返回公钥。不能从一次失败推断重置连接为唯一原因。未变更生产鉴权。
 - 扩展回归另含 `18_self_projection_and_domain_members`、`21_instance_cancel_archive`、`23_global_coordinator`、`24_coordinator_domain_management --skip canonical_principal_create_chain`、`35_coordinator_control_plane`。每组使用独立临时主库、受限端口与串行测试线程。需要真实主体验证的测试未执行。最终候选的精确计数、退出结果和独立复跑记录以 PR 所附的固定提交回执为准。
+
+## 定义、成员与退避的事务边界
+
+上轮扩大到 15 组 106 项仍未覆盖连接池耗尽和反向等待。独立复审发现回执事务持共享屏障时，定义业务另取连接，可能与排队的排他发布者互等。意图退避也可能先写行再等屏障。该候选暂缓合并。
+
+- 定义创建、创建草稿、图替换、发布与归档复用原回执连接，在同一事务检查权限和读写业务。仓储持回执连接时不能再借池连接。嵌套写入以保存点保留确定性拒绝的记录能力。单连接池下五条命令、重复键冲突 409 和六次原键重放均核对了业务与审计。定点注入完成回执失败，确认业务、审计、代次和回执同时回滚。见 `tests/m5_assistance/definition_order.rs`。
+- 成员新增复用原事务。移除在等待后复核权限。单连接新增和重放、锁等待中撤销 Owner 后移除被拒绝见 `tests/m5_assistance/writer_order/members.rs`。跨域版本在等待外域业务锁前拒绝，同域后续继续受锁复核。退避先取得发布屏障，再更新意图行。以真实等待顺序及单次更新验证，见 `tests/m5_assistance/review.rs` 和 `writer_order.rs`。
+- 另纳入 `13_definition_service_tests`、`14_definition_lifecycle_tests` 与 `19_domain_owner_definition_governance`。隔离回归覆盖所列命令、角色与竞争顺序。外部写者、实际负载下的锁等待和故障切换仍需独立实证。
