@@ -10,7 +10,14 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 METHOD = HERE.parents[1] / "unattended"
 OLD = METHOD / "commitments"
+PRIOR = "bec3aebe5f11aa6545ab957b554791a8adabc291"
 BASE = "bac87deb34f6a3c2ba800cdf750134c46d5fa3d0"
+# SHA-256 of the sorted file/digest manifest of Cargo inputs, build.rs,
+# src and migrations from each fixed Git archive (excluding test helpers).
+PRODUCT = {
+    PRIOR: "40ecf30c75b80a27b6f77c3f4b3cd474784bd476bc532d7e81a3efc97c2cb3ce",
+    BASE: "db4ea57bc612647a6a8df1102edf2c50028a43ab663d6842ac62bf4d0eadb6ee",
+}
 INPUT = "f849d42d59f2975f1563db28da28da7399fc86115392c20b9620beb018cdfae8"
 PINS = {
     "graphs.json": "c13a381ef26321b8156fc23209268acd84700cd971f405cd1867c9fef8ab6349",
@@ -32,7 +39,7 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def crate():
+def crate(prior=False):
     # Include the original graph creation and runner methods, omitting the
     # former suite's drivers. Reuse a Domain/Owner binding within each group.
     seed = (OLD / "paths.rs").read_text().split("async fn demonstrate(", 1)[0]
@@ -62,7 +69,19 @@ async fn seed(pool: &PgPool, graph: Value, version: i32) -> Task {
     fork = (OLD / "duplicates.rs").read_text().replace(
         'include_str!("all.json")', 'include_str!("fixture/all.json")').replace(
         "common::create_pool().await", 'connect_private("fork").await')
-    return seed + reads + fork + "".join((HERE / f).read_text() for f in ("driver.rs", "controls.rs", "upgrade.rs", "canary.rs"))
+    # The 35-migration service lacks the HUMAN census method and birth types.
+    # Only its private test entry points differ. Never rewrite application code.
+    probes = ("prior.rs",) if prior else ("controls.rs", "history.rs")
+    parts = ("driver.rs", *probes, "upgrade.rs", "canary.rs")
+    return seed + reads + fork + "".join((HERE / f).read_text() for f in parts)
+
+
+def product(source):
+    keys = [source / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    for folder in ("src", "migrations"):
+        keys.extend((source / folder).rglob("*"))
+    files = {str(p.relative_to(source)): digest(p) for p in keys if p.is_file()}
+    return sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
 def main():
@@ -78,22 +97,40 @@ def main():
     graphs = compiled()
     if sign(graphs) != INPUT:
         raise RuntimeError("changed compiled graph")
+    if sys.argv[1:] not in ([], ["prior"]):
+        raise RuntimeError("unexpected test build")
+    prior = bool(sys.argv[1:])
+    revision, label = (PRIOR, "prior35") if prior else (BASE, "oc_native")
     with tempfile.TemporaryDirectory(dir=b.WORK, prefix="oc-native-") as tmp:
         source = Path(tmp)
-        b.archive(BASE, source)
+        b.archive(revision, source)
+        frozen = product(source)
+        # The private UDS admission stub was added after the old release.
+        helpers = ("tests/common/mod.rs", "tests/common/admission.rs")
+        if prior:
+            for name in helpers:
+                (source / name).write_bytes(b.git("show", BASE + ":" + name))
         support = source / "tests/fixture"
         support.mkdir()
         shutil.copyfile(source / "tests/25_workflow_assistance/helpers.rs", support / "mod.rs")
         test = source / "tests/oc_native.rs"
-        test.write_text(crate())
+        test.write_text(crate(prior))
         (support / "all.json").write_text(json.dumps(graphs, ensure_ascii=False, sort_keys=True))
-        binary = b.build(source, "oc_native", ["oc_native"])["oc_native"]
-        print(json.dumps(dict(svc=BASE, binary_sha256=binary, graph_sha256=INPUT,
-                              fixture_sha256=PINS["definitions.json"], crate_sha256=digest(test),
-                              driver_sha256=digest(HERE / "driver.rs"), controls_sha256=digest(HERE / "controls.rs"),
-                              upgrade_sha256=digest(HERE / "upgrade.rs"),
-                              canary_sha256=digest(HERE / "canary.rs"),
-                              migrations={p.name: digest(p) for p in sorted((source / "migrations").glob("*.sql"))})))
+        binary = b.build(source, label, ["oc_native"])["oc_native"]
+        if product(source) != frozen or frozen != PRODUCT[revision]:
+            raise RuntimeError("Svc source changed")
+        proof = dict(svc=revision, binary_sha256=binary, graph_sha256=INPUT,
+                     fixture_sha256=PINS["definitions.json"], crate_sha256=digest(test),
+                     driver_sha256=digest(HERE / "driver.rs"),
+                     upgrade_sha256=digest(HERE / "upgrade.rs"), canary_sha256=digest(HERE / "canary.rs"),
+                     product_sha256=frozen, build_sha256=digest(HERE / "build.py"),
+                     support={name: digest(source / name) for name in (*helpers, "tests/fixture/mod.rs")},
+                     migrations={p.name: digest(p) for p in sorted((source / "migrations").glob("*.sql"))})
+        if prior:
+            proof["prior_sha256"] = digest(HERE / "prior.rs")
+        else:
+            proof.update(controls_sha256=digest(HERE / "controls.rs"), history_sha256=digest(HERE / "history.rs"))
+        print(json.dumps(proof))
 
 
 if __name__ == "__main__":

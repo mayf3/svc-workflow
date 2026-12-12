@@ -96,7 +96,11 @@ WITH successes AS (
            c.resolved_by_principal_id AS resolver,req.proof AS request,res.proof AS resolution,
            w.workflow_state_version AS version,n.node_key AS node,v.node_visit_id AS current_visit,
            n.node_type='TERMINAL' AS terminal,v.assignee_principal_id AS current_assignee,
-           n0.node_key AS origin_node,b.managed,b.rule_version,b.source AS ingress,
+           n0.node_key AS origin_node,
+           EXISTS(SELECT FROM workflow_owner_managed_instances m WHERE m.workflow_instance_id=o.root) AS managed,
+           CASE WHEN b.assistance_case_id IS NULL THEN 'unproven'
+                WHEN NOT b.managed THEN 'legacy' ELSE 'managed' END AS birth,
+           b.rule_version,b.source AS ingress,
            block.command_id AS blocked_command, block.error AS blocked_error, stock.command_id AS adoption_command,
            stock.error AS adoption_error, x.trail AS submissions, ac.activation_id IS NULL AS original_active,
            (SELECT count(*) FROM workflow_submissions s WHERE s.workflow_instance_id=o.root
@@ -135,9 +139,7 @@ WITH successes AS (
     LEFT JOIN workflow_activation_closures ac ON ac.activation_id=a.activation_id
     JOIN workflow_assistance_cases c ON c.workflow_instance_id=o.root AND c.node_visit_id=o.visit
        AND c.requested_by_principal_id=o.actor AND c.escalation_command_id IS NULL
-    JOIN workflow_m5_case_births b ON b.assistance_case_id=c.assistance_case_id AND b.domain_id=o.domain_id
-       AND b.workflow_instance_id=o.root AND b.node_visit_id=o.visit AND b.request_command_id=c.request_command_id
-       AND b.initial_owner_id=o.owner_id
+    LEFT JOIN workflow_m5_case_births b ON b.assistance_case_id=c.assistance_case_id
     JOIN assists req ON req.command_id=c.request_command_id AND req.assistance_case_id=c.assistance_case_id
     LEFT JOIN assists res ON res.command_id=c.resolution_command_id AND res.assistance_case_id=c.assistance_case_id
     JOIN denied block ON block.principal_id=o.actor AND block.idempotency_key='oc-block:'||c.assistance_case_id::text
@@ -151,6 +153,8 @@ WITH successes AS (
       AND NOT EXISTS (SELECT 1 FROM domain_role_bindings f WHERE f.principal_id=o.owner_id AND f.enabled
                        AND (f.domain_id<>o.domain_id OR f.role_key<>'DOMAIN_OWNER'))
       AND NOT EXISTS (SELECT 1 FROM global_role_bindings g WHERE g.principal_id=o.owner_id AND g.enabled)
+      AND (b.assistance_case_id IS NULL OR (b.domain_id=o.domain_id AND b.workflow_instance_id=o.root
+           AND b.node_visit_id=o.visit AND b.request_command_id=c.request_command_id AND b.initial_owner_id=o.owner_id))
       AND (SELECT count(*) FROM workflow_instances)=4 AND (SELECT count(*) FROM workflow_assistance_cases)=4
 )
 SELECT coalesce(jsonb_agg(to_jsonb(observed) ORDER BY slot),'[]'::jsonb) FROM observed;
