@@ -5,7 +5,7 @@ import os
 
 from . import BASE, _require, laboratory
 from .canary import run_canary, verify_canary
-from .check import TestAuthority, _hash, _reject
+from .check import TestAuthority, _hash, _reject, identity_probes
 from .history import verify_history
 
 
@@ -158,6 +158,7 @@ def run():
             h["old44"]["version"] = 42
         _reject(lambda batch=batch: verify_history(batch))
     return dict(held=held, completed=completed, canary=canary, rejected=changes,
+                identities=dict(held=identity_probes(held), completed=identity_probes(completed)),
                 substitutions=_substitutions(held, completed))
 
 

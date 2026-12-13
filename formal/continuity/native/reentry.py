@@ -3,7 +3,7 @@ from hashlib import sha256
 
 from . import _require
 from .build import HERE, digest
-from .history import _IDENTITY, _row, _verify
+from .history import _IDENTITY, _row, _verify, distinct_identities, native_identities
 from .runs import SQL_ONLY, _Journal, _key
 from .upgrade import _sign
 from .views import _detail, _stamp, _uuid, equal, owner
@@ -87,6 +87,16 @@ def _cases(rows, first, resolved, opened, resolution, payload, new):
     return result
 
 
+def reentry_identities(report):
+    """Add the resolution and subsequent commands once, across all rereads."""
+    ids = native_identities(report["opening"])
+    for record in report["after"]["commands"]:
+        ids["commands"].append(record["command"])
+        if record["event"] is not None:
+            ids["events"].append(record["event"]["id"])
+    return ids
+
+
 def _actions(report, rows, grant, first):
     row = rows[0]
     old, root, visit, actor, holder = (row[k] for k in ("case", "root", "visit", "assignee", "owner"))
@@ -128,11 +138,9 @@ def _actions(report, rows, grant, first):
                  422, dict(error="decision_routing_guard_failed")),
     ]
     equal(recorded, expected, "unbound command, denial or event")
-    for field in ("command", "event", "idempotency_sha256"):
-        ids = [r["request"][field] for r in rows]
-        ids += [c["event"]["id"] if field == "event" else c[field]
-                for c in recorded if field != "event" or c["event"] is not None]
-        _require(len(set(ids)) == len(ids), "reused original identity")
+    _require(distinct_identities(reentry_identities(report)), "invalid or reused reentry command or event")
+    keys = [r["request"]["idempotency_sha256"] for r in rows] + [c["idempotency_sha256"] for c in recorded]
+    _require(len(set(keys)) == len(keys), "reused original idempotency key")
     proof = {k: done[k] for k in ("command", "actor", "idempotency_sha256", "request_sha256",
                                  "response", "response_sha256")}
     equal(resolution, dict(proof, event=done["event"]["id"], sequence=version, type="ASSISTANCE_RESOLVED",

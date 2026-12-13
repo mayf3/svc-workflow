@@ -7,7 +7,7 @@ import json
 from . import ROOT, _binary, _correlate, _require, _sha
 from .build import BASE, PRIOR, HERE, INPUT, PINS, PRODUCT, crate, digest
 from .upgrade import _sign
-from .views import NATIVE, equal as _equal, owner as _owner, planning
+from .views import NATIVE, _uuid, equal as _equal, owner as _owner, planning
 
 
 # Each SQL inspection runs in its own read-only repeatable-read process.
@@ -194,6 +194,53 @@ def _remedies(row, prior, proof, denial):
     return expected
 
 
+def native_identities(batch):
+    """List observed facts once per database, retaining collisions for the checker.
+
+    The final rows include the complete submission prefix and original case.
+    _verify and the process journal bind every earlier copy to these rows.
+    An opening has no later rows yet. The canary has its own database.
+    """
+    build = batch["build"]
+    commands, events = [], []
+    for row in batch.get("after", batch["opened"]):
+        commands.extend((row["request"]["command"], row["blocked_command"], row["adoption_command"]))
+        events.append(row["request"]["event"])
+        for edge in row["submissions"]:
+            commands.append(edge["command"])
+            events.append(edge["event"])
+        if row["resolution"] is not None:
+            commands.append(row["resolution"]["command"])
+            events.append(row["resolution"]["event"])
+    if "cross_domain" in build:
+        commands.extend(d["command"] for d in build["cross_domain"]["denials"])
+    if "historical" in build:
+        commands.extend(d[1] for d in build["historical"]["held"]["denials"])
+    release = batch.get("release", build.get("loss_control", {}).get("publication"))
+    if release is not None:
+        commands.extend(release[key + "_command"] for key in ("draft", "graph", "publish"))
+        if "cross_domain" in build:
+            commands.append(release["foreign_publish_command"])
+    return dict(commands=commands, events=events)
+
+
+def distinct_identities(ids):
+    """Require a canonical UUID for each fact in its own nonempty namespace."""
+    if type(ids) is not dict or set(ids) != {"commands", "events"}:
+        return False
+    for values in ids.values():
+        if type(values) is not list or not values:
+            return False
+        try:
+            for value in values:
+                _uuid(value)
+        except (RuntimeError, ValueError):
+            return False
+        if len(set(values)) != len(values):
+            return False
+    return True
+
+
 def _verify(batch, *, at_open=False):
     from .runs import verify_runs
 
@@ -220,6 +267,11 @@ def _verify(batch, *, at_open=False):
         for later in (final,) if resolved is None else (resolved, final):
             _row(i, later, past)
             _equal({k: later[k] for k in _IDENTITY}, {k: row[k] for k in _IDENTITY}, "original replaced")
+    release = batch.get("release")
+    _require((release is not None) == ("upgrade_process" in build) and
+             (release is None or ("foreign_publish_command" in release) == ("cross_domain" in build)),
+             "wrong publication receipt scope")
+    _require(distinct_identities(native_identities(batch)), "invalid or reused native command or event")
     if not past:
         _build(build, False, embedded=True)
         verify_runs(batch, at_open)

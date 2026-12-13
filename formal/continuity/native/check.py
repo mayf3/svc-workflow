@@ -83,6 +83,71 @@ def _lose_reply(lab, phase, index):
     return actual, {"phase": phase, "slot": index, "exit": result, "post_state": _hash(actual)}
 
 
+def identity_probes(batch):
+    """Change one independent fact and refresh every affected process digest."""
+    from .history import verify_history
+    from .runs import _Journal, verify_runs
+
+    original = _sign(batch)
+    build = batch["build"]
+    divided, past = "cross_domain" in build, "historical" in build
+    control = build.get("loss_control")
+    release = control["publication"] if control else batch["release"]
+    rejected = []
+
+    def reject(label, field, other, stage="prior"):
+        trial = deepcopy(batch)
+        full = trial
+        if control:
+            loss = trial["build"]["loss_control"]
+            full = dict(trial, release=loss["publication"],
+                        resolved={str(i): r for i, r in enumerate(loss["bridges"])})
+        # Slot 2 never carries a killed client's independent post-state hash.
+        bridge = full["resolved"].get("2")
+        final = full["after"][2]
+        if stage == "prior":
+            for row in (full["opened"][2], bridge, final):
+                if row is not None:
+                    row["submissions"][0][field] = other
+        elif stage == "resolution":
+            bridge["resolution"][field] = final["resolution"][field] = other
+        else:
+            final["submissions"][-1][field] = other
+        journal = _Journal(full)
+        journal.start(divided, past)
+        if control:
+            journal.lost_control(divided)
+        else:
+            journal.exercise(full["scenario"], standalone=set(full) == {
+                "opened", "after", "build", "scenario", "resolved", "release"})
+        trial["build"]["processes"] = journal.steps
+        verify_runs(full, False)
+        _reject(lambda: verify_history(trial))
+        rejected.append(label)
+
+    first = batch["opened"][0]
+    for field in ("command", "event"):
+        reject("request-" + field, field, first["request"][field])
+        reject("original-" + field, field, first["submissions"][0][field])
+        if batch["after"][2]["resolution"]:
+            reject("decision-" + field, field, first["request"][field], "resolution")
+            reject("advance-" + field, field, batch["after"][2]["resolution"][field], "advance")
+    for key in ("blocked_command", "adoption_command"):
+        reject(key, "command", first[key])
+    if divided:
+        reject("foreign-refusal", "command", build["cross_domain"]["denials"][0]["command"])
+    if past:
+        reject("late-refusal", "command", build["historical"]["held"]["denials"][0][1])
+    if release:
+        for key in ("draft_command", "graph_command", "publish_command", "foreign_publish_command"):
+            if key in release:
+                reject(key, "command", release[key])
+    reject("nil-event", "event", "00000000-0000-0000-0000-000000000000")
+    reject("malformed-command", "command", False)
+    _require(_sign(batch) == original, "identity probes changed original evidence")
+    return rejected
+
+
 def _loss_control(lab, original, resolved, final, interruptions, publication=None):
     from .history import verify_history
 
@@ -93,6 +158,7 @@ def _loss_control(lab, original, resolved, final, interruptions, publication=Non
     proof["loss_control"] = dict(interruptions=interruptions, bridges=resolved, publication=publication)
     batch = dict(opened=original, after=final, build=proof)
     _require(verify_history(batch) is False, "wrong control profile")
+    identity_probes(batch)
     forged = deepcopy(batch)
     forged["build"]["loss_control"]["interruptions"][0]["exit"] = 0
     _reject(lambda: verify_history(forged))

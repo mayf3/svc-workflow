@@ -42,11 +42,12 @@ def probes(report):
     summary = verify_reentry(report)
     rejected = []
 
-    def reject(name, path, value):
+    def substitute(path, value):
         changed = deepcopy(report)
         # When a repeated fact changes, alter all its copies and re-digest
         # the SQL/Rust observations. A matching digest cannot confer a role.
-        sides = {"snapshot": ("before", "after", "end"), "authority": ("views", "reread")}
+        sides = {"snapshot": ("before", "after", "end"), "post": ("after", "end"),
+                 "authority": ("views", "reread")}
         for side in sides.get(path[0], (path[0],)):
             target = changed
             for field in (side, *path[1:-1]):
@@ -56,6 +57,10 @@ def probes(report):
         for step, label in zip(changed["steps"][-6:], ("before", "views", "controls", "after", "reread", "end"),
                                strict=True):
             step["result_sha256"] = _sign(changed[label] if step["phase"] == "reentry-sql" else [changed[label]])
+        return changed
+
+    def reject(name, path, value):
+        changed = substitute(path, value)
         try:
             verify_reentry(changed)
         except RuntimeError:
@@ -106,6 +111,29 @@ def probes(report):
         ("wrong-credit", ("summary", "residual"), 3),
     ):
         reject(name, path, value)
+    # The new request event occurs in all three snapshots. The stale
+    # refusal appears only in the last two. Keep every copy consistent.
+    event = ("snapshot", "commands", 2, "event", "id")
+    command = ("post", "commands", 3, "command")
+    build = report["opening"]["build"]
+    for i, row in enumerate(report["opening"]["opened"]):
+        reject(f"request-command-{i}", command, row["request"]["command"])
+        if i:  # slot zero's original request is already the old-event control
+            reject(f"request-event-{i}", event, row["request"]["event"])
+        for field in ("blocked_command", "adoption_command"):
+            reject(f"{field}-{i}", command, row[field])
+        reject(f"foreign-{i}", command, build["cross_domain"]["denials"][i]["command"])
+        reject(f"late-{i}", command, build["historical"]["held"]["denials"][i][1])
+        for j, edge in enumerate(row["submissions"]):
+            reject(f"prior-command-{i}-{j}", command, edge["command"])
+            reject(f"prior-event-{i}-{j}", event, edge["event"])
+    for i, record in enumerate(report["after"]["commands"]):
+        if i != 3:
+            reject(f"reentry-command-{i}", command, record["command"])
+    reject("resolution-event", event, report["resolved"]["resolution"]["event"])
+    # A UUID may identify one command and one event in different tables.
+    for path, other_id in ((event, first["blocked_command"]), (command, first["request"]["event"])):
+        _require(verify_reentry(substitute(path, other_id)) == summary, "mixed identity namespaces")
     _require(_sign(report) == original and len(rejected) == len(set(rejected)), "probe altered its source")
     return rejected
 
