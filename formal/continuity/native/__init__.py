@@ -246,7 +246,8 @@ class _Lab:
             _require(digest(binary) == record["binary_sha256"], "changed binary")
             command = [binary, "--test-threads=1", "--nocapture", "--exact",
                        "lifecycle_fork" if phase == "fork" else "native_session"]
-            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade", "v10-plan", "v10-apply"):
+            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade", "v10-plan", "v10-apply",
+                         "reentry-missing"):
                 # The real admission client has only this process's built-in
                 # synthetic directory stub. Nothing else on TCP is available.
                 with socket.socket() as lease:

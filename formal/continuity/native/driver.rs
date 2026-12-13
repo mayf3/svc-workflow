@@ -86,7 +86,7 @@ async fn connect_private(phase: &str) -> PgPool {
         opt.get_database(),
         Some("svc_prereq_20261029_impl_unattended")
     );
-    if matches!(phase, "read" | "plan") {
+    if matches!(phase, "read" | "plan" | "reentry-read") {
         opt = opt.options([("default_transaction_read_only", "on")]);
     }
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -101,7 +101,7 @@ async fn connect_private(phase: &str) -> PgPool {
          AND current_setting('server_version_num')::int / 10000 = 16
          AND current_setting('transaction_read_only')=$1",
     )
-    .bind(if matches!(phase, "read" | "plan") {
+    .bind(if matches!(phase, "read" | "plan" | "reentry-read") {
         "on"
     } else {
         "off"
@@ -114,6 +114,9 @@ async fn connect_private(phase: &str) -> PgPool {
         assert!(
             historical() && matches!(phase, "prepare" | "plan" | "open" | "read" | "old-check")
         );
+    }
+    if phase.starts_with("reentry-") {
+        assert!(historical() && TIP == 44);
     }
     if matches!(
         phase,
@@ -785,7 +788,8 @@ async fn native_session() {
         "prepare" => prepare(&pool, &graphs).await,
         "plan" => rows = plan(&pool, &graphs).await,
         "open" => open_cases(&pool, &graphs).await,
-        "human" | "old-check" | "conflict42" | "migrate" | "late-control" => {
+        "human" | "old-check" | "conflict42" | "migrate" | "late-control" | "reentry-missing"
+        | "reentry-request" | "reentry-read" | "reentry-control" => {
             rows = migration_control(&pool, &graphs, &phase).await;
         }
         "upgrade" => rows.push(publish_upgrade(&pool, &graphs).await),

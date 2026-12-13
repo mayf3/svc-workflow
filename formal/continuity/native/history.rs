@@ -7,6 +7,8 @@ async fn migration_control(pool: &PgPool, graphs: &Value, phase: &str) -> Vec<Va
         "migrate" => vec![],
         "late-control" => late_control(pool, graphs).await,
         "conflict42" => vec![lock_conflict(pool).await],
+        "reentry-missing" | "reentry-request" => vec![request_again(pool, graphs, phase).await],
+        "reentry-read" | "reentry-control" => vec![inspect_reentry(pool, graphs, phase).await],
         _ => panic!("unknown test phase"),
     }
 }

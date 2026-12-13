@@ -71,7 +71,7 @@ async fn seed(pool: &PgPool, graph: Value, version: i32) -> Task {
         "common::create_pool().await", 'connect_private("fork").await')
     # The 35-migration service lacks the HUMAN census method and birth types.
     # Only its private test entry points differ. Never rewrite application code.
-    probes = ("prior.rs",) if prior else ("controls.rs", "history.rs")
+    probes = ("prior.rs",) if prior else ("controls.rs", "history.rs", "reentry.rs")
     parts = ("driver.rs", *probes, "upgrade.rs", "canary.rs")
     return seed + reads + fork + "".join((HERE / f).read_text() for f in parts)
 
@@ -129,7 +129,8 @@ def main():
         if prior:
             proof["prior_sha256"] = digest(HERE / "prior.rs")
         else:
-            proof.update(controls_sha256=digest(HERE / "controls.rs"), history_sha256=digest(HERE / "history.rs"))
+            proof.update(controls_sha256=digest(HERE / "controls.rs"), history_sha256=digest(HERE / "history.rs"),
+                         reentry_sha256=digest(HERE / "reentry.rs"))
         print(json.dumps(proof))
 
 

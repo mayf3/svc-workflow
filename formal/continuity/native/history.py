@@ -88,7 +88,7 @@ def _prefix(snap, tip, first, name):
 def _build(record, prior, *, embedded=False):
     rev = PRIOR if prior else BASE
     files = ("driver", "upgrade", "canary", "prior") if prior else (
-        "driver", "upgrade", "canary", "controls", "history")
+        "driver", "upgrade", "canary", "controls", "history", "reentry")
     helpers = {name: digest(ROOT / name) for name in ("tests/common/mod.rs", "tests/common/admission.rs")}
     helpers["tests/fixture/mod.rs"] = digest(ROOT / "tests/25_workflow_assistance/helpers.rs")
     names = sorted((ROOT / "migrations").glob("*.sql"))[:35 if prior else 44]

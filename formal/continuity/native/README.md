@@ -88,3 +88,27 @@ The independent SQL reader returns the current open activation, three scheduling
 [The journal checker](runs.py) replays the prescribed observation order in memory. Each process has a phase, exit status, source or binary identity and a canonical result digest. The fixed publication record keeps its original wire shape, with its index, binary and digest in `build.upgrade_process`. Every resolution and advance also binds its slot, root, case, current visit, state version and test receipt. The verifier reconstructs each SQL and Rust four-row result from the relevant checkpoint. It checks the resolution and each submission against the assigned actor, transition and original command key. The private supervisor must still verify the external seal and the independent publication snapshot.
 
 Only the standalone loss controls in `native.check` record the wait status of a killed test client and the committed original-key readback in `build.loss_control`. The end-to-end exercise cannot use that exception. Its withheld path has no successful remedy process. Its successful paths require the prescribed observation and command order for each authorized slot. Run `native.check_history` to exercise substituted due fields, mixed sibling views, stale visits, scope changes, missing and unexpected commands, and displaced readbacks.
+
+## A second request on the same visit
+
+The following standalone control uses a new private cluster and the existing two-Domain migration fixture. No original dispatch was delivered. Run from the checkout root, using a fresh private report path.
+
+```sh
+umask 077
+python3 -B -S -m formal.continuity.native.check_reentry > target/oc-reentry.json
+python3 -B -S - <<'PY'
+import json
+from pathlib import Path
+from formal.continuity.native.check_reentry import probes
+from formal.continuity.native.reentry import verify_reentry
+report = json.loads(Path("target/oc-reentry.json").read_bytes())
+print(verify_reentry(report))
+print(len(probes(report)))
+PY
+```
+
+The synthetic repair Owner authorizes resolution of the old case only. The actor executes the original transition with no submission and receives a durable rejection. With that refusal in hand, the same actor requests assistance on the same visit under a fresh key, then retries that exact command. This is a deliberate fixture action to reproduce a failure. It gives the continuity component no authority to create another case.
+
+The observer records five assistance cases on four original roots. The former repair case is resolved and lacks birth evidence. The new case has its own managed decision-routing birth. The separate managed-instance, intake, governance and delivery counts remain zero. The new Owner wake and forum entry remain queued in the private database. Neither is delivery. The old command can return its original response. Reusing its key against the new case fails. The missing submission, stale state version, foreign Owner and missing routing evidence are checked against service responses and committed receipts.
+
+`verify_reentry(report)` independently checks the original migration evidence, distinct command and event identities, exact birth, scoped native views, SQL snapshots before and after the denial controls, and a fresh read from a separate process. It returns a newly computed summary or raises on a mismatch. `probes(report)` edits private copies, including repeated facts and their process digests. In the summary, `residual` counts original roots still owing work, and `old_receipt_reused` refers specifically to applying the old resolution to the new case. The isolated experiment proves no real delivery, deployment, approval or operational recovery.
