@@ -1,6 +1,12 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-13"
+accepted_at: "2026-12-13T13:11:29+08:00"
+accepted_proposal_head: 002a58cced9ddc393f76974540f4fa08f8546abf
+accepted_proposal_spec_sha256: c6d7695e21224772ada492078a67ddc9fbd5a4d71314894435735ad89a66ab0d
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
 authority_kind: product_direction
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

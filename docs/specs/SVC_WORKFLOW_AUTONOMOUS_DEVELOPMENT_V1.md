@@ -1,7 +1,13 @@
 ---
 spec_id: SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1
 title: 无现成解时的自主开发、开发链恢复与原单验收
-status: proposed
+status: accepted
+accepted_by: Root
+accepted_date: "2026-12-13"
+accepted_at: "2026-12-13T13:11:29+08:00"
+accepted_proposal_head: 002a58cced9ddc393f76974540f4fa08f8546abf
+accepted_proposal_spec_sha256: 07dc300ad82e6448c124a9b8694348dd8dd695a60ca7455b9e35c0d882fd67a2
+acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
