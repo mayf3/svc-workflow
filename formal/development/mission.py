@@ -87,7 +87,10 @@ class Custodian:
         builtins = home / ".zcode/v2"
         builtins.mkdir(mode=0o700, parents=True)
         store(builtins / "zcode-builtin.json", {})
-        intent = self.begin(["development", seal(gap), seal(task)])
+        discovery = dict(gap=seal(gap), task=seal(task), baseline=seal(read(run / "baseline.exit")),
+                         at=time.time_ns())
+        store(run / "discovery", discovery)
+        intent = self.begin(["development", seal(discovery)])
         request = dict(intent=intent, examples=challenge.examples(task["layout"]),
                        until=self.grant.expires)
         store(work / "request", request)
@@ -109,7 +112,9 @@ class Custodian:
         need(successor["pid"] == attached["controller"] == released["controller"]
              and successor["pid"] != death["pid"] and claim == attached["claim"] == released["claim"]
              and claim["pid"] == read(work / "developed")["writer"], "lost development binding")
-        raw, attempts = host.verify_inference(home, request)
+        # Require the whole observed sequence even before staging a release.
+        from post import controller
+        raw, attempts = controller(run, request, read(run / "native/exercise/trace.json"))
         self.finish(intent, released)
         checked = challenge.check_source(raw, task["layout"], task["seed"])
         store(run / "exam", dict(checked=checked, attempts=attempts))

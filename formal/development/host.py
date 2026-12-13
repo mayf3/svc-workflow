@@ -184,11 +184,13 @@ def verify_inference(home, req):
         need(type(engine["pid"]) is int and engine["pid"] > 1 and engine["pid"] not in engines
              and type(engine["time"]) is int and tick < engine["time"] < req["until"], "engine identity")
         engines.add(engine["pid"])
-        tick = engine["time"]
+        need(type(receipt["at"]) is int and engine["time"] < receipt["at"] < req["until"],
+             "engine interval")
+        tick = receipt["at"]
         need(prompt.encode() == read_bytes(work / f"prompt{i}") and 0 < len(output) <= 16384
              and pack(engine) == pack(dict(pid=engine["pid"], writer=result["writer"], time=tick,
                                            input=sha(prompt.encode()), command=seal(argv)))
-             and pack(receipt) == pack(dict(code=0, hash=sha(output), log=sha(diagnostic))),
+             and pack(receipt) == pack(dict(code=0, hash=sha(output), log=sha(diagnostic), at=tick)),
              "engine drift")
         outputs.append(sha(output))
         try:

@@ -1,7 +1,8 @@
 """Independent expected receipts for typed, complete post-run comparison."""
+from datetime import datetime, timezone
 import os
 from uuid import UUID
-from ledger import decode, digest_id, need, pack, seal, sha, read_bytes
+from ledger import Refused, decode, digest_id, need, pack, seal, sha, read_bytes
 import host
 import pure
 from challenge import stock, encode, projection
@@ -91,17 +92,61 @@ def actual_result(work, task, claim, result):
     need(len(lines) == 2 and type(lines[0].get("timestamp")) is int, "writer events")
     exact(lines, [dict(type="turn.started", timestamp=lines[0]["timestamp"], **common),
                   dict(type="result", response=seal(result), eventCount=2, **common)], "writer stream")
+    return lines[0]["timestamp"]
 
 
-def handover(first, second, engine, proof, started, attached, released, takeover, trace):
+def window(stamp, scale=1):
+    need(type(stamp) is int and stamp > 0 and scale in (1, 1000, 1_000_000), "invalid clock")
+    return (stamp * scale, (stamp + 1) * scale)
+
+
+def controller_time(text):
+    need(type(text) is str, "controller clock")
+    try:
+        date = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise Refused("unrecognized controller time") from exc
+    need(date.tzinfo == timezone.utc and date.isoformat() == text, "noncanonical controller clock")
+    delta = date - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    # Integer arithmetic preserves the entire microsecond; no float conversion.
+    return window((delta.days * 86400 + delta.seconds) * 10**6 + delta.microseconds, 1000)
+
+
+def ordered_windows(events):
+    need(len(events) >= 2 and all(type(v) is int and v > 0 for e in events for v in e)
+         and all(lo < hi for lo, hi in events)
+         and all(a[1] <= b[0] for a, b in zip(events, events[1:], strict=False)),
+         "overlapping, reversed or missing event windows")
+
+
+def handover(first, second, engine, proof, started, attached, released, takeover):
     exact([first["code"], second["code"]], [-9, 0], "unexpected controller status")
     exact([started["controller"], attached["controller"], released["controller"],
            takeover["controller"], takeover["writer"], engine["writer"], engine["pid"]],
           [pid(first["pid"]), pid(second["pid"]), second["pid"], second["pid"],
            pid(first["writer"]), first["writer"], pid(first["engine"])], "wrong handover identity")
     need(digest_id(first["identity"]) and digest_id(takeover["nonce"]), "identity evidence")
-    ordered([trace[6]["time"], engine["time"], first["time"], proof["at"], takeover["time"],
-             attached["time"], second["time"], trace[7]["time"]])
+    ordered([engine["time"], first["time"], proof["at"], takeover["time"],
+             attached["time"], second["time"]])
+
+
+def lifecycle(observed, baseline, discovered, start, turn_ms, final, engines, first, proof,
+              takeover, attached, second):
+    need(engines and start["started_at"] == final["started_at"]
+         and start["running_at"] == final["running_at"], "not the same execution")
+    # A raw millisecond denotes the entire half-open millisecond. Require
+    # strict precedence for every instant consistent with each measurement.
+    spans = [window(observed), window(baseline), window(discovered),
+             controller_time(start["started_at"]), window(turn_ms, 1_000_000),
+             controller_time(start["handshake_at"]), controller_time(start["running_at"]),
+             window(engines[0][0]), window(first["time"]), window(proof["at"]),
+             window(takeover["time"]), window(attached["time"]), window(engines[0][1])]
+    for a, b in engines[1:]:
+        spans.extend([window(a), window(b)])
+    # The original controller refreshes the handshake while monitoring.
+    spans.extend([controller_time(final["handshake_at"]), controller_time(final["finished_at"]),
+                  window(second["time"])])
+    ordered_windows(spans)
 
 
 def independent_input(run, plan, fixture, worker, absent, measured, started):

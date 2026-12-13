@@ -20,13 +20,14 @@ import shared_fixture as shared  # noqa: E402
 
 BASIS = {"Classical.choice", "propext", "Quot.sound"}
 NAMES = {
-    "Transcript": 8,
+    "Causality": 8, "Transcript": 8,
     "Inquiry": 8, "Binding": 8, "Prompt": 8, "Resources": 5, "Development": 12, "Succession": 10, "Identity": 8,
     "Readback": 6, "Finite": 5, "Strategy": 11, "Gates": 8, "Recovery": 10,
     "Ranking": 4, "Bootstrap": 6, "Entry": 9, "SharedVersion": 9,
     "Transport": 5, "Replanning": 5, "ServiceTime": 9, "Batch": 7, "Observation": 4, "Uncertainty": 8, "TimingEvidence": 4,
 }
 VECTORS = {
+    "intervals": ("Causality.encoded", 512),
     "transcript": ("Transcript.coded", 1024),
     "inquiry": ("Inquiry.coded", 864),
     "ports": ("Resources.encoded", 49),
@@ -201,7 +202,17 @@ def differential(v):
     compare(v["takeover"], [int(recovery(*(bool(i & 1 << n) for n in range(6))))
                             for i in range(64)], "developer takeover")
     from itertools import product
-    from checks import exact, ordered
+    from checks import exact, ordered, ordered_windows, window
+    available = [window(i*1000) for i in range(1, 5)] + [window(i, 1000) for i in range(1, 5)]
+    spans = []
+    for group in product(available, repeat=3):
+        try:
+            ordered_windows(group)
+        except Refused:
+            spans.append(0)
+        else:
+            spans.append(1)
+    compare(v["intervals"], spans, "causal precedence across clock precisions")
     from mission import native_until_readback
     transcripts = []
     for code in [0, False, 0.0, None]:

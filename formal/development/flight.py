@@ -106,6 +106,7 @@ def observe(run, pin):
     fixture = dict(ports=ports, seed=int.from_bytes(os.urandom(8), "big"))
     store(run / "fixture", fixture)
     with isolate.database(run) as (sock, env, version):
+        store(run / "service.version", dict(postgres=version, plan=pin))
         env.update(host.environment(run), **{k: os.environ[k] for k in (WEIGHT, ENGINE)})
         with (run / "worker.log").open("xb") as out:
             cmd = [sys.executable, "-ISB", HERE / "mission.py", run]
@@ -139,7 +140,8 @@ def observe(run, pin):
     need(plan == read(run / "plan") and seal(plan) == pin and files() == plan["frozen"]
          and read(run / "fixture") == fixture and read(run / "worker.exit") == record, "inputs changed")
     at = time.time_ns()
-    need(at < plan["expires"], "time bound")
+    need(at < plan["expires"] and read(run / "service.version") == dict(postgres=version, plan=pin),
+         "time or private database identity")
     store(run / "complete", dict(result=result, version=version, at=at, plan=pin,
                                  elapsedNs=at - plan["created"], workerExit=code,
                                  disposition="ISOLATED_NATIVE_ACCEPTANCE"))

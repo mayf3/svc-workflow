@@ -66,7 +66,8 @@ def complete(root, request, attempt, reason):
     store(root / f"output{attempt}", output)
     # Private diagnostics are part of the local transcript only.
     store(root / f"stderr{attempt}", log)
-    store(root / f"exit{attempt}", dict(code=engine.returncode, hash=sha(output), log=sha(log)))
+    store(root / f"exit{attempt}", dict(code=engine.returncode, hash=sha(output), log=sha(log),
+                                      at=time.time_ns()))
     need(engine.returncode == 0, "engine failed")
     return output
 

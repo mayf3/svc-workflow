@@ -118,6 +118,43 @@ class Contract(unittest.TestCase):
         for ticks in [[1, 2, 2], [1, 2, 1], [0, 1], [True, 2], [1, 2.0]]:
             self.assertRaises(Refused, ordered, ticks)
 
+    def test_development_after_handshake(self):
+        from checks import controller_time, lifecycle, ordered_windows, window
+        start = dict(started_at="1970-01-01T00:00:00.001000+00:00",
+                     handshake_at="1970-01-01T00:00:00.003000+00:00",
+                     running_at="1970-01-01T00:00:00.003001+00:00")
+        final = dict(start, handshake_at="1970-01-01T00:00:00.005000+00:00",
+                     finished_at="1970-01-01T00:00:00.005001+00:00")
+        engines = [(4_000_000, 4_100_000), (4_200_000, 4_300_000)]
+        first, proof = dict(time=4_010_000), dict(at=4_020_000)
+        trail = [first, proof, dict(time=4_030_000), dict(time=4_040_000), dict(time=6_000_000)]
+        lifecycle(1, 2, 3, start, 2, final, engines, *trail)
+        for base, turn, spans in [
+            (4_000_001, 2, engines), (2, 0, engines), (2, 3, engines),
+            (2, 2, [(1, 4_100_000)]), (2, 2, [(3_001_999, 4_100_000)]),
+            (2, 2, [engines[0], (5_100_000, 5_200_000)]),
+            (2, 2, [engines[0], (4_099_999, 4_100_001)])]:
+            self.assertRaises(Refused, lifecycle, 1, base, 3, start, turn, final, spans, *trail)
+        ordered_windows([window(1, 1000), window(2000)])
+        self.assertRaises(Refused, ordered_windows, [window(1, 1000), window(1999)])
+        for bad in [None, "not a date", "1970-01-01T00:00:00", "1970-01-01T00:00:01+01:00"]:
+            self.assertRaises(Refused, controller_time, bad)
+
+    def test_offline_reproduction(self):
+        from controls import match_archive
+        plan = dict(created=1, expires=100)
+        version = dict(plan=seal(plan), postgres="160016")
+        absent, result = dict(witness=72), dict(reviewPid=103, submissions=1)
+        controls = dict(total=3, incorrect=[])
+        end = dict(plan=seal(plan), version="160016", elapsedNs=14, workerExit=0, at=15,
+                   result=dict(result, reviewPid=72), disposition="ISOLATED_NATIVE_ACCEPTANCE")
+        args = [version, plan, absent, result, controls]
+        match_archive(end, controls, *args)
+        for key, val in [("at", 16), ("version", "170000"), ("workerExit", False),
+                         ("result", result), ("result", dict(result, reviewPid=72, submissions=2))]:
+            self.assertRaises(Refused, match_archive, {**end, key: val}, controls, *args)
+        self.assertRaises(Refused, match_archive, end, dict(controls, total=1), *args)
+
     def test_negative_catalog(self):
         cases, goal = challenge.stock.fixtures(8)
         old = challenge.prove_gap(cases, goal)

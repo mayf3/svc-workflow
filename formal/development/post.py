@@ -80,7 +80,7 @@ def controller(run, request, trace):
     final = read(home / ".local/share/chatgpt-local-controller/state.json")["tasks"]
     key = str(claim["command"])
     engine = read(work / "engine0")
-    checks.handover(first, second, engine, proof, started, attached, released, takeover, trace)
+    checks.handover(first, second, engine, proof, started, attached, released, takeover)
     exact(read(work / "accepted"), dict(writer=first["writer"], request=seal(request)), "start ack")
     exact(read(work / "request"), request, "controller inputs")
     exact(claim, attached["claim"], "attached claim")
@@ -111,10 +111,15 @@ def controller(run, request, trace):
          and all(r["EXECUTION_CLAIM"] == request["intent"] for r in b["changes"])
          and b["changes"][1]["EXECUTION_SESSION"] == claim["session"]
          and b["changes"][2]["ACTIVE_EXECUTION"] == "NONE", "missing actual receipt")
-    checks.actual_result(work, final[key], claim, answer)
+    turn_ms = checks.actual_result(work, final[key], claim, answer)
     need(first["policy"] == checks.ac_policy(run) and takeover["nonce"] and
          first["identity"] == proof["after"], "controller evidence")
-    return host.verify_inference(home, request)
+    raw, attempts = host.verify_inference(home, request)
+    engines = [(read(work / f"engine{i}")["time"], read(work / f"exit{i}")["at"])
+               for i in range(len(attempts))]
+    checks.lifecycle(trace[6]["time"], read(run / "baseline.exit")["time"], read(run / "discovery")["at"],
+                     t[key], turn_ms, final[key], engines, first, proof, takeover, attached, second)
+    return raw, attempts
 
 
 def replay(run, grant, binding, trace, request, old, active):
@@ -191,7 +196,10 @@ def verify(run, db, plan, fixture, worker, *, absence):
     report = read(run / "gap")
     miss(report, task["rows"], target)
     exact(report, prove_gap(task["rows"], target), "catalog execution differs")
-    req = dict(intent=seal([binding, ["development", seal(report), seal(task)]]),
+    found = read(run / "discovery")
+    exact(found, dict(gap=seal(report), task=seal(task), baseline=seal(read(run / "baseline.exit")),
+                      at=found["at"]), "missing or detached discovery")
+    req = dict(intent=seal([binding, ["development", seal(found)]]),
                examples=examples(task["layout"]), until=plan["expires"])
     code, attempts = controller(run, req, trace)
     checked = check_source(code, task["layout"], task["seed"])
