@@ -1,5 +1,6 @@
 """Negative controls for the local boundaries. No model-generated answer is installed here."""
 from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -134,6 +135,23 @@ class Contract(unittest.TestCase):
             obs = dict(required=bool(bits & 1), personal=bool(bits & 2), alternative=bool(bits & 4))
             self.assertEqual(disposition(**obs), "PERSON" if bits == 3 else "OPEN")
         self.assertEqual(disposition(required=True, personal=True, alternative=None), "OPEN")
+
+    def test_byte_exact_prompt(self):
+        import developer
+        from ledger import pack
+        for i in range(32):
+            layout = challenge.schema(i)
+            self.assertEqual(layout, json.loads(pack(layout)))
+            original = challenge.examples(layout)
+            stored = json.loads(pack(original))
+            self.assertEqual(original, stored)
+            self.assertNotEqual(repr(original), repr(stored))
+            for attempt in range(developer.BUDGET):
+                expected = developer.question(stored, attempt, "syntax")
+                self.assertEqual(developer.question(original, attempt, "syntax"), expected)
+                changed = json.loads(pack(original))
+                changed[0]["input"]["classification"] = "REVOKED"
+                self.assertNotEqual(developer.question(changed, attempt, "syntax"), expected)
 
     def test_both_native_services(self):
         self.assertEqual(host.service_ports([55121, 55122]),

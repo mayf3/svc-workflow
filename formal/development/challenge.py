@@ -21,7 +21,7 @@ def schema(seed):
     tags = rng.sample(("red", "blue", "green", "gold", "black", "white", "pink", "gray"), 4)
     names = list(pure.KEYS[:4])
     rng.shuffle(names)
-    return [(groups[i // 2], tags[i], field) for i, field in enumerate(names)]
+    return [[groups[i // 2], tags[i], field] for i, field in enumerate(names)]
 
 
 def encode(layout, row):

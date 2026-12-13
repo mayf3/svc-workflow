@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ledger import Refused, need, read, seal, sha, store  # noqa: E402
+from ledger import Refused, need, pack, read, seal, sha, store  # noqa: E402
 import pure  # noqa: E402
 
 HEADER = "def decode(row):\n"
@@ -19,6 +19,9 @@ def question(examples, attempt, reason):
             "# Copy values by key, even if None. Preserve the exact six output keys.\n"
             "# Body: a single return of a dict literal. Each value uses row with literal\n"
             "# bracket indexing only. No .get, variables, comments, loops or examples in the code.\n")
+    # The controller serializes this nested map on disk. Use the same
+    # normal form in the writer and every verifier, including after restart.
+    examples = json.loads(pack(examples))
     samples = [f"# Input: {v['input']!r}\n# Required output: {v['output']!r}\n"
                for v in examples]
     if attempt:
