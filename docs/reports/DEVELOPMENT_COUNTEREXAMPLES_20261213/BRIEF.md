@@ -11,7 +11,7 @@ ROUTE_STAGE = IMPLEMENTATION
 AUTHORITY_ACCEPTED_IN_BASE = YES
 GOAL_OR_TARGET = 核实从某一任务成功外推自主开发和模型切换的适用范围
 CURRENT_GAP = 针对弱开发者的失败、能力切换及任务迁移缺少可持久复核的反例
-OBSERVATIONS = 见下列脱敏回执，AP 三轮调度均失败，DF 切换后四次拒绝
+OBSERVATIONS = 见下列脱敏回执，AP 三轮调度均失败，DF 两次拒绝后切换，再拒绝两次
 WORKING_GUESS = NOT_APPLICABLE
 AUTHORITY_ACTION = REUSE
 PRIMARY_AUTHORITY = SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1@9755819169d757fc3b04cef5aa28e0c3791eadb1
@@ -37,7 +37,7 @@ OPERATION_ALLOWED = NO
 NEXT_ACTION = CONTINUE
 ```
 
-2026-12-13 上海。原委托人直接要求用弱模型检验通用无人值守、为新反例补充 Lean 4 证明、独立审查并合并受审成果。[主规范](../../specs/SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1.md) 的 CTR-AD-001..004、007、008 对应身份冻结、进度、开发、接替、原单及独立证据。以此为本仓调查与复核的授权。范围为 `codex/offline-counterexamples-20261213` 分支的本目录及私有临时区，一次受审集成。生效于上述委托和本基线均有效时，至任务结束、撤回或 2026-12-14 12:55:31 上海时间先到者止。执行角色为本仓整合者及独立只读审查者。
+2026-12-13 上海。原委托人直接要求用弱模型检验通用无人值守、为新反例补充 Lean 4 证明、独立审查并合并受审成果。[主规范](../../specs/SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1.md) 的 CTR-AD-001..008 分别对应身份冻结、进度、开发、独立验收与最小权限、接替、升级与回退、原单及独立证据。以此为本仓调查与复核的授权。范围为 `codex/offline-counterexamples-20261213` 分支的本目录及私有临时区，一次受审集成。生效于上述委托和本基线均有效时，至任务结束、撤回或 2026-12-14 12:55:31 上海时间先到者止。执行角色为本仓整合者及独立只读审查者。
 
 - 记录[AP](AP.json)、[DF](DF.json) 的实际失败。只整理脱敏样本、证明和独立复算代码。两批均已终止，额度不得移用。无新演练、模型、命令下发、服务启动、外仓写入、安装或线上操作。禁止引入未通过验收的试验实现。
 - 核对已有授权、原始回执与试验材料，重编证明，比较有限域与独立实现，验证误分类会被拒绝。新命令必须能在合入树复算，私有运行材料的作用单列。
