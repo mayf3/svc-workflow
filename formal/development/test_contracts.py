@@ -1,0 +1,159 @@
+"""Negative controls for the local boundaries. No model-generated answer is installed here."""
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
+import subprocess as sp
+import sys
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import challenge  # noqa: E402
+import host  # noqa: E402
+import pure  # noqa: E402
+from ledger import (Journal, Permit, Refused, Route, authorize, batch, disposition,  # noqa: E402
+                    initialize, read, recovery, regular, release_file, seal, store)
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory(dir=host.HERE.parents[1] / "target")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.grant = Permit("plan", "instance/visit/case/epoch", "domain", "processor",
+                            time.time_ns() + 60 * 10**9)
+        self.old, self.new = seal("A"), seal("B")
+        self.head = initialize(self.dir, self.grant, self.old)
+        self.now = self.grant
+        self.j = Journal(self.dir, self.grant, lambda: self.now)
+
+    def test_authority_at_use(self):
+        self.j.access(self.head)
+        for attr, stale in [("actor", "human"), ("domain", "alien"), ("enabled", False),
+                            ("root", "instance/visit/case"), ("plan", "other"), ("audit", False),
+                            ("expires", 0)]:
+            self.now = replace(self.grant, **{attr: stale})
+            with self.assertRaises(Refused):
+                self.j.access(self.head, "reserve", self.new)
+        self.assertRaises(Refused, authorize, self.grant, self.grant.expires, self.grant)
+        self.assertRaises(Refused, authorize, self.grant, 0, None)
+
+    def test_revoke_at_commit(self):
+        states = iter([self.grant, replace(self.grant, enabled=False)])
+        with self.assertRaises(Refused):
+            Journal(self.dir, self.grant, lambda: next(states)).access(self.head, "reserve", self.new)
+        self.assertEqual(self.j.access(self.head)["seq"], 0)
+
+    def test_reservation_loss(self):
+        before = self.j.access(self.head)
+        pending = self.j.access(self.head, "reserve", self.new)
+        # Lost ACK. Prior head cannot grant again, even to the same intent.
+        self.assertRaises(Refused, self.j.access, self.head, "reserve", self.new)
+        self.assertRaises(Refused, self.j.access, seal(pending), "reserve", self.old)
+        self.assertRaises(Refused, self.j.access, seal(pending), "settle", self.new)
+        self.assertRaises(Refused, self.j.access, seal(pending), "settle", self.old, observed=True)
+        settled = self.j.access(seal(pending), "settle", self.new, observed=True)
+        self.assertRaises(Refused, self.j.access, seal(settled), "reserve", self.new)
+        store(self.dir / "journal", before, replace=True)
+        self.assertRaises(Refused, self.j.access, seal(settled))
+        self.assertRaises(Refused, initialize, self.dir, self.grant, self.old)
+
+    def test_process_race(self):
+        env = host.environment(self.dir)
+        env["VALID_UNTIL"] = str(self.grant.expires)
+        cmd = [sys.executable, "-ISB", __file__, "race", str(self.dir), self.head]
+        procs = [sp.Popen([*cmd, str(i)], cwd=self.dir, env=env, stdin=sp.DEVNULL) for i in range(2)]
+        self.assertEqual(sorted(p.wait(timeout=10) for p in procs), [0, 42])
+        current = read(self.dir / "journal")
+        self.assertEqual((len(current["spends"]), current["seq"]), (1, 1))
+
+    def test_hidden_or_duplicate_writer(self):
+        self.assertEqual(recovery(True, True, True, True, False, False), Route.ATTACH)
+        self.assertEqual(recovery(True, True, True, False, True, False), Route.CONSUME)
+        for bits in [(True, True, False, False, False, True),
+                     (True, True, True, False, False, False),
+                     (False, True, True, True, False, False),
+                     (True, True, True, False, True, True),
+                     (True, None, True, False, False, True)]:
+            self.assertEqual(recovery(*bits), Route.HOLD)
+
+    def test_recovery_without_reopening(self):
+        trial = self.j.access(self.head, "trial", self.new, checked=self.new, prior=self.old)
+        self.assertRaises(Refused, self.j.access, seal(trial), "restore", self.old)
+        restored = self.j.access(seal(trial), "restore", self.old, compatible=self.old)
+        self.assertGreater(restored["high"], trial["high"])
+        for head in [seal(trial), seal(restored)]:
+            self.assertRaises(Refused, self.j.access, head, "publish", self.new,
+                              generation=trial["high"], verified=self.new)
+        trial2 = self.j.access(seal(restored), "trial", self.new, checked=self.new, prior=self.old)
+        self.assertRaises(Refused, self.j.access, seal(trial2), "publish", self.new,
+                          generation=trial["high"], verified=self.new)
+
+    def test_evidence_boundaries(self):
+        target = self.dir / "journal"
+        link = self.dir / "hidden"
+        link.symlink_to(target)
+        self.assertRaises(OSError, read, link)
+        self.assertRaises(Refused, release_file, self.dir, "../journal")
+        self.assertRaises(Refused, regular, self.dir, os.O_RDONLY)
+        store(self.dir / self.new, dict(code="swapped"))
+        self.assertRaises(Refused, release_file, self.dir, self.new)
+        target.unlink()
+        self.assertRaises(FileNotFoundError, self.j.access, self.head)
+
+    def test_negative_catalog(self):
+        cases, goal = challenge.stock.fixtures(8)
+        old = challenge.prove_gap(cases, goal)
+        self.assertTrue(old["hits"])
+        self.assertRaises(Refused, challenge.miss, old, cases, goal)
+        self.assertRaises(Refused, challenge.prove_gap, cases, goal, stop=2)
+        self.assertRaises(Refused, challenge.prove_gap, cases, [])
+        layout = challenge.schema(0)
+        wrapped = [challenge.encode(layout, r) for r in cases]
+        miss = challenge.prove_gap(wrapped, goal)
+        challenge.miss(miss, wrapped, goal)
+        miss["results"][-1] = miss["results"][0]
+        self.assertRaises(Refused, challenge.miss, miss, wrapped, goal)
+
+    def test_forbid_side_effects_and_constants(self):
+        for value in ["0", "'done'", "open('result')", "row.keys()", "row['x'].data",
+                      "row['a']['b']['c']['d']", "row[0]", "row[row['name']]", "[]"]:
+            src = "def decode(row):\n    return {" + ",".join(f"{k!r}:{value}" for k in pure.KEYS) + "}"
+            self.assertRaises(Refused, pure.verify, src.encode())
+        for text in ["", "pass", "def decode(row): return {}", "import sys",
+                     "@decorator\ndef decode(row): return row", "x" * 2200]:
+            self.assertRaises(Refused, pure.verify, text.encode())
+
+    def test_batch_and_person(self):
+        self.assertTrue(batch(["a", "b"], {"a": True, "b": True}))
+        for roots, checks in [([], {}), (["a", "a"], {"a": True}), (["aa"], {"a": True}),
+                              (["a", "b"], {"a": True}), (["a"], {"a": 1}), (["a"], {"a": None})]:
+            self.assertFalse(batch(roots, checks))
+        for bits in range(8):
+            obs = dict(required=bool(bits & 1), personal=bool(bits & 2), alternative=bool(bits & 4))
+            self.assertEqual(disposition(**obs), "PERSON" if bits == 3 else "OPEN")
+        self.assertEqual(disposition(required=True, personal=True, alternative=None), "OPEN")
+
+    def test_real_probe_boundary(self):
+        row = self.dir / "releases"
+        row.mkdir(mode=0o700)
+        old = challenge.materialize(row, challenge.stock.broken(), b"")
+        store(self.dir / "plan", dict(created=1, expires=self.grant.expires, permission="isolated-only"))
+        store(self.dir / "challenge", {})
+        report = host.probe(self.dir, "old", "previous", old, 0)
+        self.assertEqual(report["compatible"], old)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if sys.argv[1:2] == ["race"]:
+        p = Permit("plan", "instance/visit/case/epoch", "domain", "processor", int(os.environ["VALID_UNTIL"]))
+        try:
+            Journal(Path(sys.argv[2]), p, lambda: p).access(sys.argv[3], "reserve", seal(sys.argv[4]))
+        except Refused as error:
+            if str(error) == "stale head":
+                sys.exit(42)
+            raise
+    else:
+        unittest.main()
