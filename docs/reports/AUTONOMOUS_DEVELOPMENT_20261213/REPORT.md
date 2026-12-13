@@ -109,9 +109,16 @@ NEXT_ACTION = CONTINUE
 
 在含上述基线和实现的干净检出中，先看 [步骤](PLAN.md)。以下验证使用绝对路径 `LEAN_BIN` 指定 Lean 4.19.0，私有 `target` 目录模式为 0700。验收结果为 25 个 Lean 模块 188 条定理、18 项本地测试及两个 Python 版本分别 105 项原连续性测试。命令退出均为 0。GitHub 原有 `formal-proofs` 工作流另测原有模型，不能用其绿灯代替以下检查。
 
+[合入后补记](recheck/README.md)记录重查时发现的临时目录问题和新增的独立诊断。以下命令在 macOS 的干净检出根目录执行。须使用本账户拥有的私有目标目录及不经过符号链接的临时路径。系统默认临时目录即使最终指向同一目录，也可能因中间分量为符号链接而被账本拒绝。
+
 ```sh
+(
+set -eu
 umask 077
 mkdir -p target
+test ! -L target
+test "$(stat -f '%u:%Lp' target)" = "$(id -u):700"
+export TMPDIR="$(pwd -P)/target"
 git diff --check cc8d6366745070a9398649b0596835223076c37f..HEAD
 git rev-parse HEAD:formal/development
 ruff check --isolated --no-cache --select F,B formal/development
@@ -119,6 +126,8 @@ python3.11 -ISB formal/development/test_contracts.py -v
 python3.11 -IB formal/development/proofs/verify.py "$LEAN_BIN"
 python3.11 -B -Werror -m unittest discover -s continuity -t .
 python3 -B -Werror -m unittest discover -s continuity -t .
+python3.11 -IB docs/reports/AUTONOMOUS_DEVELOPMENT_20261213/recheck/verify.py "$LEAN_BIN"
+)
 ```
 
 完整新演练的额外要求为上述 macOS 环境，`/usr/bin/sandbox-exec`、Homebrew PostgreSQL 16、`/opt/homebrew/bin/llama-completion`、Rust 离线依赖与私有 `target/cargo/registry`、前述两次 Svc Git 提交、绝对路径 `AGENT_CONTROL_CHECKOUT` 指向包含固定提交的本地对象库、`WEIGHT` 指向上述权重。Unix 套接字路径须容纳于 103 字节。每次在新的私有检出构建一次，保留磁盘和时间余量，禁止使用真实数据库、用户配置或业务凭据。命令不推送或部署。
