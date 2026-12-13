@@ -6,6 +6,8 @@ from uuid import UUID
 from challenge import (COUNT, ENGINES, check_source, encode, examples, miss, prove_gap, repair,
                        schema, stock)
 import host
+import checks
+from checks import exact
 from ledger import Permit, advance, batch, need, read, read_bytes, release_file, seal, sha
 import pure
 
@@ -47,6 +49,12 @@ def observe_native(run, db, plan, fixture):
     target = [dict(case=root["case"], visit=root["visit"], owner=root["owner"], revision=2)]
     need(db["delivery_sha256"] == seal(target) and read(folder / "delivery.json") == target,
          "independent SQL disagrees")
+    expected_audit = checks.native_payload(root, trace, db, target, fixture["seed"])
+    exact(read(folder / "audit.json"), expected_audit, "wrong native audit")
+    need(db["files"]["audit.json"] == seal(expected_audit) and
+         set(db["files"]) == {p.name for p in folder.iterdir() if p.name != "trace.json"} and
+         all(sha(read_bytes(folder / name)) == digest for name, digest in db["files"].items()),
+         "native material changed")
     task = read(run / "challenge")
     layout = schema(fixture["seed"])
     need(task == dict(seed=fixture["seed"], layout=[list(x) for x in layout],
@@ -103,10 +111,13 @@ def controller(run, request, trace):
          and all(r["EXECUTION_CLAIM"] == request["intent"] for r in b["changes"])
          and b["changes"][1]["EXECUTION_SESSION"] == claim["session"]
          and b["changes"][2]["ACTIVE_EXECUTION"] == "NONE", "missing actual receipt")
+    checks.actual_result(work, final[key], claim, answer)
+    need(first["policy"] == checks.ac_policy(run) and takeover["nonce"] and
+         first["identity"] == proof["after"], "controller evidence")
     return host.verify_inference(home, request)
 
 
-def replay(run, grant, binding, trace, request, old, active, checked):
+def replay(run, grant, binding, trace, request, old, active):
     j = read(run / "ledger/journal")
     states = [dict(seq=0, scope=seal(vars(grant)), active=old, previous=old,
                    high=0, spends=[], pending=None, stage="enrolled", events=[])]
@@ -128,30 +139,55 @@ def replay(run, grant, binding, trace, request, old, active, checked):
     need([s["high"] for s in states[8:12]] == [8, 9, 10, 11] and
          [s["active"] for s in states[8:12]] == [active, old, active, active] and
          all(s["spends"] == j["spends"][:3] for s in states[7:12]), "rollback lost debt")
-    for name, mode, address, high in [("baseline", "previous", old, 0), ("screen", "stage", active, 0),
-                                     ("rollback", "previous", old, 8), ("fresh", "stage", active, 9),
-                                     ("current", "trial", active, 10), ("consumer", "serve", active, 11)]:
-        ack = read(run / name / "ack")
-        need(ack["address"] == address and ack["version"] == high and ack["mode"] == mode
-             and read(run / (name + ".exit"))["code"] == 0, "consumer version")
-        if mode == "previous":
-            v = ack["result"]
-            need(v["compatible"] == old, "rollback reader")
-        else:
-            v = ack["result"]["evidence"]
-            need(v["source"] == checked["source"] and v["digest"] == active
-                 and v["actual"] != v["ablation"], "missing new program")
-        need(v["members"] == {k: seal(o) for k, o in release_file(run / "releases", address).items()},
-             "mixed consumer")
-    need(read(run / "interrupted.exit")["code"] == 76 and not (run / "interrupted/ack").exists()
-         and read(run / "interrupted/incomplete")["version"] == 8
-         and read(run / "baseline/ack")["result"] == read(run / "rollback/ack")["result"],
-         "rollback unobserved")
+    exact(j, states[-1], "journal mismatch")
+    exact(read(run / "upgrade"), dict(previous=old, active=active, staleRejected=True,
+                                      generations=[8, 9, 10, 11]), "invalid upgrade record")
     return j
 
 
-def verify(run, db, plan, fixture, worker):
+def session(run, root, trace, code, p, task, goal, worker, absence, plan):
+    raw = read(run / "native/exercise/inbox.json")
+    before, ev = checks.recompute(p, code, task, raw, goal)
+    old, active = before["compatible"], ev["digest"]
+    start, attach = read(run / "controller-start"), read(run / "controller-attach")
+    timeline = [absence["at"]]
+    people = [plan["origin"], absence["witness"], worker["pid"], start["pid"], start["engine"],
+              start["writer"], attach["pid"]]
+    for record in trace:
+        people.append(checks.pid(record["pid"]))
+    timeline += [r["time"] for r in trace[:7]]
+    for name, mode, address, high in [("baseline", "previous", old, 0), ("screen", "stage", active, 0),
+                                     ("interrupted", "interrupt", active, 8), ("rollback", "previous", old, 8),
+                                     ("fresh", "stage", active, 9), ("current", "trial", active, 10),
+                                     ("consumer", "serve", active, 11)]:
+        if name == "screen":
+            timeline.extend([start["time"], attach["time"]])
+        status = read(run / (name + ".exit"))
+        people.append(checks.process_run(run, timeline, status, 76 if mode == "interrupt" else 0,
+                                         checks.probe_policy(run, name)))
+        expected_name = "incomplete" if mode == "interrupt" else "ack"
+        need({x.name for x in (run / name).iterdir()} == {expected_name}, "wrong consumer records")
+        if mode == "interrupt":
+            members = {k: ev["members"][k] for k in (*stock.LAYERS[:3], "source")}
+            exact(read(run / name / "incomplete"), dict(members=members, address=address, version=high),
+                  "different failure cut")
+            continue
+        expected = before if mode == "previous" else dict(evidence=ev, output=goal if mode == "serve" else None)
+        exact(read(run / name / "ack"), dict(mode=mode, address=address, version=high, result=expected),
+              "partial or substituted readback")
+    need(all(checks.pid(x) for x in people) and len(set(people)) == len(people), "not separate processes")
+    timeline += [r["time"] for r in trace[7:]]
+    checks.ordered(timeline + [read(run / "end")["at"], worker["time"]])
+    exact(release_file(run / "releases", old), {**stock.broken(), "source": ""}, "old bytes")
+    exact(release_file(run / "releases", active), {**p, "source": code.decode("ascii")}, "live bytes")
+    need(seal(root) == read(run / "end")["root"], "changed original")
+
+
+def verify(run, db, plan, fixture, worker, *, absence):
+    for name, data in [("plan", plan), ("fixture", fixture), ("worker.exit", worker), ("database", db)]:
+        exact(read(run / name), data, "input evidence changed")
     binding, root, task, target, trace = observe_native(run, db, plan, fixture)
+    checks.independent_input(run, plan, fixture, worker, read(run / "absent"), absence, trace[0]["time"])
     report = read(run / "gap")
     miss(report, task["rows"], target)
     need(report == prove_gap(task["rows"], target), "catalog execution differs")
@@ -165,12 +201,13 @@ def verify(run, db, plan, fixture, worker):
     need(seal(opt) == seal(read(run / "optimization")), "optimizer drift")
     active = seal({**p, "source": code.decode()})
     grant = Permit(seal(plan), seal(binding), root["domain"], root["owner"], plan["expires"])
-    j = replay(run, grant, binding, trace, req, old, active, checked)
+    j = replay(run, grant, binding, trace, req, old, active)
+    session(run, root, trace, code, p, task, target, worker, absence, plan)
     actual, _ = stock.workflow(p, [pure.verify(code).apply(r) for r in task["rows"]], opt["mode"])
     need(actual == target == read(run / "consumer/ack")["result"]["output"]
          and stock.workflow(p, task["rows"], opt["mode"])[0] != target, "ablation failed")
     end = read(run / "end")
-    need(end["ledger"] == seal(j) and end["pid"] == worker["pid"] and worker["code"] == 0
+    need(end["receipt"] == db["files"]["audit.json"] and end["ledger"] == seal(j) and end["pid"] == worker["pid"] and worker["code"] == 0
          and end["active"] == active and end["root"] == binding["root"]
          and trace[-1]["time"] <= end["at"] <= worker["time"] <= time.time_ns() < plan["expires"]
          and batch([binding["root"]], {end["root"]: db["delivery_sha256"] == seal(actual)}),

@@ -27,6 +27,10 @@ def files():
     inputs = inventory(INPUT)
     manifest = json.loads((INPUT / "manifest.json").read_bytes())
     fingerprint = inputs.pop("manifest.json")
+    # Exact original controller and source archives, independent of the mutable
+    # build output inventory. Image digests are bound by the admitted builder.
+    need(seal(inputs) == "f39d4bd8487ca04966a278d216f8430fb2e26153cc39125f27e81635af332885",
+         "unrecognized controller or service sources")
     need(manifest["sources"] == inputs and manifest["controller"] == CONTROL and
          manifest["current"] == SERVICE and manifest["previous"] == build.BASE, "dependency drift")
     images = {}
@@ -88,8 +92,9 @@ def observe(run, pin):
         time.sleep(.035)
     need(os.getppid() == 1 and os.getsid(0) == os.getpgrp() == os.getpid()
          and not os.isatty(0) and not sys.stdin.buffer.read(1), "not independent")
-    store(run / "absent", dict(origin=plan["origin"], witness=os.getpid(), parent=os.getppid(),
-                               session=os.getsid(0), at=time.time_ns(), plan=pin))
+    absence = dict(origin=plan["origin"], witness=os.getpid(), parent=os.getppid(),
+                   session=os.getsid(0), at=time.time_ns(), plan=pin)
+    store(run / "absent", absence)
     need(files() == plan["frozen"], "changed setup")
     # Acquire both loopback ports concurrently. Never silently select port
     # zero when the original admission dependency is missing.
@@ -122,7 +127,15 @@ def observe(run, pin):
         store(run / "database", raw)
     need(not sock.exists() and not (run / "pg/postmaster.pid").exists(), "private DB still live")
     import post
-    result = post.verify(run, raw, plan, fixture, record)
+    import controls
+    need(os.getpid() == absence["witness"] and os.getppid() == 1, "observer changed")
+
+    def validate():
+        return post.verify(run, raw, plan, fixture, record, absence=absence)
+
+    result = validate()
+    controls_result = controls.check(run, validate)
+    store(run / "negative", controls_result)
     need(plan == read(run / "plan") and seal(plan) == pin and files() == plan["frozen"]
          and read(run / "fixture") == fixture and read(run / "worker.exit") == record, "inputs changed")
     at = time.time_ns()

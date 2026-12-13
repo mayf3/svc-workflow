@@ -11,6 +11,27 @@ from ledger import (Journal, Permit, Refused, authorize, initialize, need, read,
                     release_file, seal, store)
 
 
+# These are the only observable interruption codes for which the pinned
+# native bridge can first inquire by original key on the next invocation.
+RECONCILE = {"upgrade": {79}, "take": {73}, "continue": {74, 78}}
+
+
+def native_until_readback(mode, invoke):
+    available = set(RECONCILE.get(mode, ()))
+    observed = []
+    while True:
+        fact = invoke(mode)
+        code = fact["status"]
+        need(type(code) is int and fact["mode"] == mode, "wrong native receipt")
+        observed.append(fact)
+        if code == 0:
+            return observed
+        # Key, custody state and native receipts are checked inside the
+        # original bridge. No reissue on an unknown or repeated interruption.
+        need(code in available, "unknown effect, retain pending intent")
+        available.remove(code)
+
+
 class Custodian:
     def __init__(self, run, binding, old):
         self.run = run
@@ -46,13 +67,16 @@ class Custodian:
     def finish(self, ref, result):
         self.state("settle", ref, observed=True, evidence=seal(result))
 
-    def business(self, goal, actions):
+    def business(self, goal, modes):
         intent = self.begin(goal)
-        facts = []
-        for mode, expected in actions:
+
+        def inspect(mode):
             need(self.state()["pending"] == intent, "detached effect")
-            facts.append(host.native(self.run, mode, expected))
-        need(facts[-1]["status"] == 0, "unknown business result")
+            return host.native(self.run, mode)
+
+        facts = []
+        for mode in modes:
+            facts.extend(native_until_readback(mode, inspect))
         self.finish(intent, facts)
 
     def develop(self, task, gap):
@@ -145,7 +169,7 @@ def run_once(run):
     native.mkdir(mode=0o700, parents=True)
     store(native / "seed.json", fixture["seed"])
     # Sole trusted enrollment. No task selection based on its results.
-    genesis = host.native(run, "start", 0)
+    genesis, = native_until_readback("start", lambda mode: host.native(run, mode))
     root = read(native / "root.json")
     binding = dict(root=seal(root), source=seal(genesis), plan=seal(start),
                    visit=root["visit"], draft=seal(read(native / "prior-wait.json")))
@@ -154,8 +178,8 @@ def run_once(run):
     releases.mkdir(mode=0o700)
     old = challenge.materialize(releases, challenge.stock.broken(), b"")
     host_state = Custodian(run, binding, old)
-    host_state.business("migration", [("upgrade", 79), ("upgrade", 0)])
-    host_state.business("custody", [("take", 73), ("take", 0), ("legacy", 0), ("observe", 0)])
+    host_state.business("migration", ["upgrade"])
+    host_state.business("custody", ["take", "legacy", "observe"])
     raw = read(native / "inbox.json")
     layout = challenge.schema(fixture["seed"])
     task = dict(rows=[challenge.encode(layout, row) for row in raw],
@@ -172,7 +196,7 @@ def run_once(run):
     need(output == goal, "original consumer mismatch")
     authorize(host_state.grant, time.time_ns(), host_state.observe())
     store(native / "delivery.json", output)
-    host_state.business("original", [("continue", 78), ("continue", 74), ("continue", 0)])
+    host_state.business("original", ["continue"])
     final = host_state.state()
     need(final["pending"] is None and final["stage"] == "active" and
          release_file(releases, final["active"])["source"].encode() == code, "not current")

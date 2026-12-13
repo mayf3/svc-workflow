@@ -97,7 +97,7 @@ def run(masks, mode, fault="none", *, parent=None):
         require(Engine(p, host).enroll().status == "ENROLLED", "enrollment")
         host.grant = replace(host.grant, first=False)
         events = []
-        for tick in range(12):
+        for _ in range(12):
             report = Engine(p, host).step()
             item = (report.status, report.reason, report.remaining)
             if report.status == "HOLD":

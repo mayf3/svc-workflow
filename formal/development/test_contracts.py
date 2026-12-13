@@ -153,6 +153,25 @@ class Contract(unittest.TestCase):
                 changed[0]["input"]["classification"] = "REVOKED"
                 self.assertNotEqual(developer.question(changed, attempt, "syntax"), expected)
 
+    def test_readback_driven_by_observations(self):
+        from mission import native_until_readback
+        for mode, tape, count, ok in [
+                ("continue", [0, 78], 1, True), ("continue", [74, 0], 2, True),
+                ("continue", [78, 74, 0], 3, True), ("upgrade", [0], 1, True),
+                ("take", [73, 73, 0], 2, False), ("upgrade", [73, 0], 1, False),
+                ("continue", [-9, 0], 1, False), ("take", [False], 1, False)]:
+            observed = []
+
+            def invoke(verb, values=tape, history=observed):
+                history.append(verb)
+                return dict(mode=verb, status=values[len(history)-1])
+
+            if ok:
+                self.assertEqual(len(native_until_readback(mode, invoke)), count)
+            else:
+                self.assertRaises(Refused, native_until_readback, mode, invoke)
+            self.assertEqual(observed, [mode] * count)
+
     def test_both_native_services(self):
         self.assertEqual(host.service_ports([55121, 55122]),
                          {"M503B_STUB_PORT_2": "55121", "M503B_STUB_PORT_3": "55122"})
