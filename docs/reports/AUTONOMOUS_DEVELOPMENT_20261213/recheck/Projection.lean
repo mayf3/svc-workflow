@@ -66,4 +66,61 @@ def coded (i : Nat) :=
   let p : Peer := ⟨i.testBit 4,i.testBit 5,i.testBit 6,i.testBit 7,i.testBit 8⟩
   (candidate x p).toNat
 
+
+/- Independent diagnostic. Only the four counts identified in
+   Entry.encoded and a two-valued reason are compressed. Row identity,
+   source, status, submission count, types and controls are separate
+   obligations. No claim that a digest by itself proves row identity. -/
+structure Counts where
+  wake : Nat
+  intake : Nat
+  active : Nat
+  stopped : Nat
+  reason : Nat
+
+def binary (x : Counts) : Bool :=
+  decide (x.wake ≤ 1 ∧ x.intake ≤ 1 ∧ x.active ≤ 1 ∧ x.stopped ≤ 1 ∧
+    1 ≤ x.reason ∧ x.reason ≤ 2)
+
+def raw (x : Counts) :=
+  x.wake + 2*x.intake + 4*x.active + 8*x.stopped + 16*x.reason
+
+def validated (x : Counts) := if binary x then raw x else 0
+
+theorem carryCollision (r : Nat) :
+    raw ⟨0,1,2,0,r⟩ = raw ⟨0,1,0,1,r⟩ ∧
+    (⟨0,1,2,0,r⟩ : Counts) ≠ ⟨0,1,0,1,r⟩ := by
+  exact ⟨rfl,by simp⟩
+
+theorem rejectsCarry (r : Nat) :
+    validated ⟨0,1,2,0,r⟩ = 0 := by simp [validated,binary]
+
+theorem positiveIff (x : Counts) :
+    0 < validated x ↔ binary x = true := by
+  by_cases h : binary x = true
+  · simp [validated,h,raw]
+    simp only [binary,decide_eq_true_eq] at h
+    omega
+  · simp [validated,h]
+
+theorem decode (a b : Counts) (ha : binary a = true) (hb : binary b = true)
+    (same : raw a = raw b) : a = b := by
+  cases a
+  cases b
+  simp only [binary,decide_eq_true_eq] at ha hb
+  simp only [raw] at same
+  simp only [Counts.mk.injEq]
+  omega
+
+theorem noAcceptedCollision (a b : Counts)
+    (ha : 0 < validated a) (same : validated a = validated b) : a = b := by
+  have hb := ha
+  rw [same] at hb
+  have va := (positiveIff a).mp ha
+  have vb := (positiveIff b).mp hb
+  exact decode a b va vb (by simpa only [validated,va,vb,if_true] using same)
+
+def checkCounts (i : Nat) :=
+  validated ⟨i%4,(i/4)%4,(i/16)%4,(i/64)%4,i/256+1⟩
+
 end Projection

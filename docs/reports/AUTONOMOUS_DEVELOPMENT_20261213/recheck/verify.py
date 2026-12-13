@@ -40,7 +40,7 @@ def proof(exe, root):
     for mod, imports, expected in (
         ("Paths", ["Std"], 9),
         ("Operational", ["Std"], 25),
-        ("Projection", ["Std"], 8),
+        ("Projection", ["Std"], 13),
         ("Resume", ["Gates", "Transport"], 19),
     ):
         source = (ROOT / (mod + ".lean")).read_bytes()
@@ -112,6 +112,7 @@ def proof(exe, root):
     tables = {
         "paths": (16, "Paths.coded"),
         "queue": (512, "Projection.coded"),
+        "counts": (512, "Projection.checkCounts"),
         "resume": (2048, "Resume.coded"),
         "policy": (512, "Operational.coded"),
         "slot": (24, "Operational.selected"),
@@ -201,6 +202,106 @@ def check_paths(work, v):
     return [bad.status, stale.status, good.status]
 
 
+def count_code(wake, intake, active, stopped, reason):
+    # A zero cannot be the code of any accepted row.
+    if not all(type(x) is int and x in (0, 1) for x in (wake, intake, active, stopped)):
+        return 0
+    if type(reason) is not int or reason not in (1, 2):
+        return 0
+    return wake + 2 * intake + 4 * active + 8 * stopped + 16 * reason
+
+
+def row_code(row, index, expected):
+    require(
+        set(row)
+        == {
+            "before",
+            "after",
+            "adoptError",
+            "mask",
+            "deniedControl",
+            "newKeys",
+            "sweeps",
+        },
+        "row shape",
+    )
+    require(
+        type(row["mask"]) is int
+        and row["mask"] == index
+        and row["deniedControl"] is bool(expected),
+        "denial control",
+    )
+    require(
+        all(type(row[key]) is int and row[key] == 3 for key in ("sweeps", "newKeys")),
+        "distinct sweeps",
+    )
+    require(type(row["before"]) is list and type(row["after"]) is list, "state shape")
+    pending, intake, wake = row["before"]
+    after, same, active, stopped, submitted = row["after"]
+    require(
+        after == pending == "OWNER_PENDING"
+        and type(same) is int
+        and same == intake
+        and type(submitted) is int
+        and submitted == 0,
+        "original debt",
+    )
+    reason = {
+        "workflow_state_version_conflict": 2,
+        "assistance_status_conflict": 1,
+    }.get(row["adoptError"])
+    code = count_code(wake, intake, active, stopped, reason)
+    require(code > 0, "counter domain")
+    return code
+
+
+def challenge_entry(rows, v):
+    from copy import deepcopy
+
+    table = [
+        count_code(i % 4, (i // 4) % 4, (i // 16) % 4, (i // 64) % 4, 1 + i // 256)
+        for i in range(512)
+    ]
+    require(
+        table == v["counts"] and sorted(k for k in table if k) == list(range(16, 48)),
+        "counter comparison",
+    )
+    tested = 0
+
+    def reject(row, i):
+        nonlocal tested
+        try:
+            row_code(row, i, v["denied"][i])
+        except ValueError:
+            tested += 1
+            return
+        raise ValueError("counter bypass")
+
+    for i, original in enumerate(rows):
+        for side, k in [
+            ("before", 1),
+            ("before", 2),
+            ("after", 1),
+            ("after", 2),
+            ("after", 3),
+            ("after", 4),
+        ]:
+            old = original[side][k]
+            for value in [-1, 2, bool(old), float(old), str(old), None]:
+                item = deepcopy(original)
+                item[side][k] = value
+                reject(item, i)
+        for key in ("mask", "newKeys", "sweeps"):
+            reject({**original, key: float(original[key])}, i)
+        reject({**original, "deniedControl": int(original["deniedControl"])}, i)
+        if original["after"][2:4] == [0, 1]:
+            item = deepcopy(original)
+            item["after"][2:4] = [2, 0]
+            reject(item, i)
+    require(tested == 322, "negative control count")
+    return tested
+
+
 def check_entry(data, v):
     require(
         data["main"] == "3fa7cd8d5d273fcf0ec3d564448cef740ff6498e", "source revision"
@@ -209,26 +310,12 @@ def check_entry(data, v):
         sha((ROOT / "native_probe.rs").read_bytes()) == data["probe"], "fixture hash"
     )
     require(sha(packed(data["rows"])) == data["observations"], "native rows")
-    codes = []
-    for index, (row, expected) in enumerate(
-        zip(data["rows"], v["denied"], strict=True)
-    ):
-        require(
-            row["mask"] == index and row["deniedControl"] is bool(expected),
-            "denial control",
+    codes = [
+        row_code(row, index, expected)
+        for index, (row, expected) in enumerate(
+            zip(data["rows"], v["denied"], strict=True)
         )
-        require(row["sweeps"] == row["newKeys"] == 3, "distinct sweeps")
-        pending, intake, wake = row["before"]
-        after, same, active, stopped, submitted = row["after"]
-        require(
-            after == pending == "OWNER_PENDING" and intake == same and submitted == 0,
-            "original debt",
-        )
-        reason = {
-            "workflow_state_version_conflict": 2,
-            "assistance_status_conflict": 1,
-        }[row["adoptError"]]
-        codes.append(wake + 2 * intake + 4 * active + 8 * stopped + 16 * reason)
+    ]
     prior = json.loads((ROOT.parent / "EVIDENCE.json").read_bytes())
     require(
         sha(packed(codes)) == prior["formal"]["comparison"]["tableDigests"]["entry"],
@@ -273,6 +360,7 @@ def compare(work, v):
     return dict(
         enrollment=check_paths(work, v),
         entry=check_entry(data["entry"], v),
+        counterRejects=challenge_entry(data["entry"]["rows"], v),
         tables={
             k: {"n": len(vals), "sha256": sha(packed(vals))} for k, vals in v.items()
         },
