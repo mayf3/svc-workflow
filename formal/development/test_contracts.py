@@ -135,6 +135,13 @@ class Contract(unittest.TestCase):
             self.assertEqual(disposition(**obs), "PERSON" if bits == 3 else "OPEN")
         self.assertEqual(disposition(required=True, personal=True, alternative=None), "OPEN")
 
+    def test_both_native_services(self):
+        self.assertEqual(host.service_ports([55121, 55122]),
+                         {"M503B_STUB_PORT_2": "55121", "M503B_STUB_PORT_3": "55122"})
+        for broken in [[], [55121], [55121, 55121], [55121, 0], [55439, 55122],
+                       [55121, 65536], [55121, True]]:
+            self.assertRaises(Refused, host.service_ports, broken)
+
     def test_real_probe_boundary(self):
         row = self.dir / "releases"
         row.mkdir(mode=0o700)

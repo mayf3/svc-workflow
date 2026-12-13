@@ -18,7 +18,14 @@ def environment(home):
                 PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
 
 
-def profile(home, readable, *, socket=None, port=None, write=True):
+def service_ports(values):
+    need(type(values) is list and len(values) == 2 and
+         all(type(p) is int and 49152 <= p <= 65535 and p != 55439 for p in values)
+         and values[0] != values[1], "both native fixture services need distinct ports")
+    return {f"M503B_STUB_PORT_{i}": str(p) for i, p in enumerate(values, start=2)}
+
+
+def profile(home, readable, *, socket=None, ports=None, write=True):
     safe_dir(home)
     q = json.dumps
     roots = ["/System", "/Library/Apple", "/Library/Developer/CommandLineTools",
@@ -37,12 +44,12 @@ def profile(home, readable, *, socket=None, port=None, write=True):
     if write:
         perms.append(f"(allow file-write* (subpath {q(str(home))}))")
     if socket is not None:
-        need(socket.is_socket() and socket.parent == home.parent and type(port) is int
-             and 49152 <= port <= 65535, "private service channel")
+        need(socket.is_socket() and socket.parent == home.parent, "private service channel")
         perms += [f"(allow network-outbound (literal {q(str(socket))}))",
-                  f"(allow file-read* (literal {q(str(socket.parent))}) (literal {q(str(socket))}))",
-                  f'(allow network-bind network-inbound (local tcp "localhost:{port}"))',
-                  f'(allow network-outbound (remote tcp "localhost:{port}"))']
+                  f"(allow file-read* (literal {q(str(socket.parent))}) (literal {q(str(socket))}))"]
+        for port in service_ports(ports).values():
+            perms += [f'(allow network-bind network-inbound (local tcp "localhost:{port}"))',
+                      f'(allow network-outbound (remote tcp "localhost:{port}"))']
     return "\n".join(perms)
 
 
@@ -70,10 +77,10 @@ def native(run, mode, expected):
                                          "PGCONNECT_TIMEOUT", "TEST_DATABASE_URL", "DATABASE_URL")}
     need(Path(env["PGHOST"]) == run and env["PGUSER"] == "unattended_fixture", "wrong database")
     socket = run / (".s.PGSQL." + env["PGPORT"])
-    port = read(run / "fixture")["port"]
-    policy = profile(home, [image, base], socket=socket, port=port)
+    ports = read(run / "fixture")["ports"]
+    policy = profile(home, [image, base], socket=socket, ports=ports)
     env.update(environment(home), UNATTENDED_LOCAL_DIR=str(folder), UNATTENDED_LOCAL_STEP=mode,
-               M503B_STUB_PORT_2=str(port), CARGO_TARGET_DIR=str(home), AA_RESULT_DIR=str(home))
+               **service_ports(ports), CARGO_TARGET_DIR=str(home), AA_RESULT_DIR=str(home))
     cmd = sandbox(policy, image, "--exact", "custody::mission::worker", "--ignored",
                   "--nocapture", "--test-threads=1")
     with sp.Popen(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT,

@@ -20,12 +20,13 @@ import shared_fixture as shared  # noqa: E402
 
 BASIS = {"Classical.choice", "propext", "Quot.sound"}
 NAMES = {
-    "Development": 12, "Succession": 10, "Identity": 8,
+    "Resources": 5, "Development": 12, "Succession": 10, "Identity": 8,
     "Readback": 6, "Finite": 5, "Strategy": 11, "Gates": 8, "Recovery": 10,
     "Ranking": 4, "Bootstrap": 6, "Entry": 9, "SharedVersion": 9,
     "Transport": 5, "Replanning": 5, "ServiceTime": 9, "Batch": 7, "Observation": 4, "Uncertainty": 8, "TimingEvidence": 4,
 }
 VECTORS = {
+    "ports": ("Resources.encoded", 49),
     "takeover": ("Succession.encoded", 64),
     "assistance": ("Gates.assistance", 1024),
     "operation": ("Gates.operation", 1024),
@@ -181,7 +182,19 @@ def expected_entry(m):
 
 def differential(v):
     sys.path.insert(0, str(HERE.parent))
-    from ledger import recovery
+    from ledger import Refused, recovery
+    from host import service_ports
+    cases = [0, 49151, 49152, 55121, 55439, 65535, 65536]
+    ports = []
+    for x in cases:
+        for y in cases:
+            try:
+                service_ports([x, y])
+            except Refused:
+                ports.append(0)
+            else:
+                ports.append(1)
+    compare(v["ports"], ports, "paired service dependencies")
     compare(v["takeover"], [int(recovery(*(bool(i & 1 << n) for n in range(6))))
                             for i in range(64)], "developer takeover")
     reference = fixture_matrix.tables()

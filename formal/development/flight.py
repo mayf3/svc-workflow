@@ -91,12 +91,14 @@ def observe(run, pin):
     store(run / "absent", dict(origin=plan["origin"], witness=os.getpid(), parent=os.getppid(),
                                session=os.getsid(0), at=time.time_ns(), plan=pin))
     need(files() == plan["frozen"], "changed setup")
-    # This port is used only by the original test's ephemeral loopback JWKS.
-    with socket.socket() as lease:
-        lease.bind(("127.0.0.1", 0))
-        port = lease.getsockname()[1]
-        need(49152 <= port <= 65535 and port != int(isolate.PORT), "ephemeral loopback")
-    fixture = dict(port=port, seed=int.from_bytes(os.urandom(8), "big"))
+    # Acquire both loopback ports concurrently. Never silently select port
+    # zero when the original admission dependency is missing.
+    with socket.socket() as keys, socket.socket() as admission:
+        for lease in (keys, admission):
+            lease.bind(("127.0.0.1", 0))
+        ports = [s.getsockname()[1] for s in (keys, admission)]
+        host.service_ports(ports)
+    fixture = dict(ports=ports, seed=int.from_bytes(os.urandom(8), "big"))
     store(run / "fixture", fixture)
     with isolate.database(run) as (sock, env, version):
         env.update(host.environment(run), **{k: os.environ[k] for k in (WEIGHT, ENGINE)})
