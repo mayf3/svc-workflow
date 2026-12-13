@@ -57,7 +57,48 @@ def attempt_key(row, identity):
     )
 
 
+def birth_and_actions(row):
+    """Only for the two laboratory populations with independently checked SQL."""
+    pending = row["status"] == "OWNER_PENDING"
+    historical = row["birth"] == "unproven"
+    require(
+        row["status"] in ("OWNER_PENDING", "RESOLVED")
+        and row["birth"] in ("legacy", "unproven")
+        and row["managed"] is False
+        and row["readonly"] == "MISSING_EXECUTE_SCOPE"
+        and row["owner_resolve"] is pending
+        and type(row["owner_actions"]) is list,
+        "unbound case history or scope",
+    )
+    if historical:
+        require(row["rule_version"] is None and row["ingress"] is None, "manufactured birth")
+    else:
+        require(
+            type(row["rule_version"]) is int
+            and row["rule_version"] == 1
+            and row["ingress"] == "REQUEST_WORKFLOW_ASSISTANCE",
+            "unproved legacy classification",
+        )
+    # Scoped owner display is an observation, never a grant or a human notification.
+    # No ordinary submission is permitted on the open visit. Other actions on
+    # a later node are outside this assistance projection.
+    actions = []
+    for item in row["owner_actions"]:
+        op = item["operation"]
+        require(not pending or op in (*e.Action, "cancel"), "open visit advertised progress")
+        if op in tuple(e.Action):
+            require(item == dict(operation=op, assistance_case_id=row["case"],
+                                 request_validation="REQUIRED_AT_EXECUTION"), "foreign remedy")
+            actions.append(e.Action(op))
+    expected = (e.Action.RESOLVE,) if pending else ()
+    if pending and not historical:
+        expected += (e.Action.ESCALATE,)
+    require(len(actions) == len(expected) and set(actions) == set(expected), "changed owner actions")
+    return (e.Birth.UNKNOWN if historical else e.Birth.LEGACY), expected
+
+
 def assistance(ctx, row, core, state):
+    birth, actions = birth_and_actions(row)
     root = root_key(row)
     k = e.CaseKey(ref("instance", row["root"]), ref("visit", row["visit"]), ref("case", row["case"]))
     attempt = attempt_key(row, core.originals[row["slot"]])
@@ -108,8 +149,8 @@ def assistance(ctx, row, core, state):
         attempt.executor,
         row["original_active"],
         principal(row["owner"]),
-        (e.Action.RESOLVE,) if row["owner_resolve"] else (),
-        e.Birth.LEGACY,
+        actions,
+        birth,
         row["managed"],
         None,
         row["children"] > 0,

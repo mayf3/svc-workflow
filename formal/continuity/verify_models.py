@@ -30,6 +30,10 @@ SECTIONS = {
     "Observation",
     "Timing",
     "Disposition",
+    "History",
+    "Lineup",
+    "Reentry",
+    "Autonomy",
 }
 
 
@@ -171,7 +175,13 @@ def authority_vectors():
 
 def local_vectors():
     from pressure import local_vectors as reader_vectors
+    from history_check import local_vectors as history_vectors
+    from reentry_check import local_vectors as successor_vectors
+    from autonomy_check import local_vectors as autonomy_vectors
 
+    yield from history_vectors()
+    yield from successor_vectors()
+    yield from autonomy_vectors()
     yield from reader_vectors()
     for l, s, a in product(list(e.Lifecycle), list(e.Status), [None, *e.Executor]):
         args = " ".join(
@@ -637,6 +647,12 @@ def timing_vectors(folder, batch):
 
 def native_vectors(folder):
     from evaluation import audit
+    from history_check import native_vectors as history_vectors
+    from lineup_check import native_vectors as lineup_vectors
+    from reentry_check import native_vectors as successor_vectors
+    from autonomy_check import native_vectors as identity_vectors
+    from native.history import native_identities
+    from native.reentry import reentry_identities
     from exercise import measured
     from dispatch import read_actual
     from origin_checks import probe
@@ -663,6 +679,8 @@ def native_vectors(folder):
             "split",
             "split-no-read",
             "split-held",
+            "past",
+            "past-held",
             "fail-before",
             "lost-ack",
         },
@@ -671,6 +689,11 @@ def native_vectors(folder):
     boundary = (folder / "boundary.json").read_bytes()
     require(sha(boundary) == report["boundary"], "boundary probe changed")
     yield from boundary_vectors(boundary)
+    successor = (folder / "reentry.json").read_bytes()
+    require(sha(successor) == report["reentry"], "changed mixed-cohort control")
+    mixed = json.loads(successor)
+    yield from successor_vectors(mixed)
+    yield from identity_vectors(reentry_identities(mixed))
     for name, entry in report["runs"].items():
         raw = (folder / (name + ".json")).read_bytes()
         require(entry["run"]["artifactSha256"] == sha(raw), "mismatched worker capture")
@@ -690,6 +713,9 @@ def native_vectors(folder):
         )
         yield from publication_vectors(folder, run, witness, inventory)
         yield from timing_vectors(folder, run)
+        yield from history_vectors(run)
+        yield from lineup_vectors(run)
+        yield from identity_vectors(native_identities(run))
         yield from origin_vectors(run)
         yield from dispatch_vectors(run, inventory)
         schedule = run["schedule"]

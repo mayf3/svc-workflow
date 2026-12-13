@@ -86,7 +86,7 @@ async fn connect_private(phase: &str) -> PgPool {
         opt.get_database(),
         Some("svc_prereq_20261029_impl_unattended")
     );
-    if matches!(phase, "read" | "plan") {
+    if matches!(phase, "read" | "plan" | "reentry-read") {
         opt = opt.options([("default_transaction_read_only", "on")]);
     }
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -101,7 +101,7 @@ async fn connect_private(phase: &str) -> PgPool {
          AND current_setting('server_version_num')::int / 10000 = 16
          AND current_setting('transaction_read_only')=$1",
     )
-    .bind(if matches!(phase, "read" | "plan") {
+    .bind(if matches!(phase, "read" | "plan" | "reentry-read") {
         "on"
     } else {
         "off"
@@ -110,8 +110,30 @@ async fn connect_private(phase: &str) -> PgPool {
     .await
     .unwrap();
     assert!(private);
-    if matches!(phase, "prepare" | "human" | "fork" | "v10-plan") {
-        sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
+    if TIP == 35 {
+        assert!(
+            historical() && matches!(phase, "prepare" | "plan" | "open" | "read" | "old-check")
+        );
+    }
+    if phase.starts_with("reentry-") {
+        assert!(historical() && TIP == 44);
+    }
+    if matches!(
+        phase,
+        "conflict42" | "old-check" | "migrate" | "late-control"
+    ) {
+        assert!(historical());
+    }
+    if matches!(phase, "conflict42" | "old-check") {
+        return pool;
+    }
+    if matches!(phase, "migrate" | "prepare" | "human" | "fork" | "v10-plan") {
+        let folder = if TIP == 35 {
+            "migrations35"
+        } else {
+            "migrations"
+        };
+        sqlx::migrate::Migrator::new(std::path::Path::new(folder))
             .await
             .unwrap()
             .run(&pool)
@@ -119,7 +141,8 @@ async fn connect_private(phase: &str) -> PgPool {
             .unwrap();
     }
     let installed: bool =
-        sqlx::query_scalar("SELECT count(*)=44 AND bool_and(success) FROM _sqlx_migrations")
+        sqlx::query_scalar("SELECT count(*)=$1 AND bool_and(success) FROM _sqlx_migrations")
+            .bind(TIP)
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -486,6 +509,10 @@ struct Origin {
     pending: bool,
 }
 
+fn historical() -> bool {
+    env::var("OC_HISTORICAL").as_deref() == Ok("1") && env::var("OC_SPLIT").as_deref() == Ok("1")
+}
+
 impl Origin {
     async fn load(pool: &PgPool, slot: usize) -> Self {
         let rows:Vec<Self> = sqlx::query_as(
@@ -500,14 +527,28 @@ impl Origin {
              JOIN principals p ON p.principal_id=o.owner_id AND p.enabled
              JOIN workflow_assistance_cases c ON c.workflow_instance_id=o.root AND c.node_visit_id=o.visit
                 AND c.requested_by_principal_id=o.actor AND c.status IN ('OWNER_PENDING','RESOLVED')
-             JOIN workflow_m5_case_births f ON f.assistance_case_id=c.assistance_case_id
-                AND f.initial_owner_id=o.owner_id AND NOT f.managed AND f.source='REQUEST_WORKFLOW_ASSISTANCE'
-             WHERE o.slot=$1 AND NOT EXISTS (SELECT 1 FROM workflow_owner_obligation_intents i
+             WHERE o.slot=$1 AND NOT EXISTS(SELECT FROM workflow_owner_managed_instances m
+                WHERE m.workflow_instance_id=o.root) AND NOT EXISTS (SELECT 1 FROM workflow_owner_obligation_intents i
                 WHERE i.case_id=c.assistance_case_id) AND NOT EXISTS (
                 SELECT 1 FROM workflow_governance_child_bindings g WHERE g.assistance_case_id=c.assistance_case_id)")
             .bind(slot as i32).fetch_all(pool).await.unwrap();
         assert_eq!(rows.len(), 1);
-        rows.into_iter().next().unwrap()
+        let o = rows.into_iter().next().unwrap();
+        let valid: bool = if TIP == 35 {
+            sqlx::query_scalar("SELECT to_regclass('workflow_m5_case_births') IS NULL")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        } else if historical() {
+            sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM workflow_m5_case_births WHERE assistance_case_id=$1)")
+                .bind(o.case_id).fetch_one(pool).await.unwrap()
+        } else {
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM workflow_m5_case_births f WHERE f.assistance_case_id=$1
+                AND f.initial_owner_id=$2 AND NOT f.managed AND f.source='REQUEST_WORKFLOW_ASSISTANCE')")
+                .bind(o.case_id).bind(o.owner_id).fetch_one(pool).await.unwrap()
+        };
+        assert!(valid);
+        o
     }
 }
 
@@ -552,7 +593,9 @@ async fn observe(q: &WorkflowQueryService, t: &Task, o: &Origin, c: &Current) ->
         );
     }
     json!({"root":o.root,"case":o.case_id,"version":c.3,"current_visit":c.1,
-        "owner_resolve":resolve,"original_due":original_due,"resume":dto["evidence"],
+        "owner_resolve":resolve,"owner_actions":owner_actions,
+        "readonly":readonly["detail"]["authorized_actions_status"],
+        "readonly_actions":readonly["detail"]["authorized_actions"],"original_due":original_due,"resume":dto["evidence"],
         "detail":own,"current_detail":current,"due":due.iter().find(|a|a.dispatch_intent_id==o.intent),
         "current_due":due.iter().find(|a|a.node_visit_id==c.1 && a.workflow_instance_id==o.root)})
 }
@@ -745,7 +788,10 @@ async fn native_session() {
         "prepare" => prepare(&pool, &graphs).await,
         "plan" => rows = plan(&pool, &graphs).await,
         "open" => open_cases(&pool, &graphs).await,
-        "human" => rows.push(census(&pool, &graphs).await),
+        "human" | "old-check" | "conflict42" | "migrate" | "late-control" | "reentry-missing"
+        | "reentry-request" | "reentry-read" | "reentry-control" => {
+            rows = migration_control(&pool, &graphs, &phase).await;
+        }
         "upgrade" => rows.push(publish_upgrade(&pool, &graphs).await),
         "v10-plan" => rows.push(plan_canary(&pool, &graphs).await),
         "v10-apply" => rows.push(apply_canary(&pool).await),

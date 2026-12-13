@@ -15,7 +15,7 @@ import stat
 import subprocess as sp
 import sys
 
-from .build import BASE, HERE, INPUT, ISOLATE, METHOD, digest
+from .build import BASE, PRIOR, HERE, INPUT, ISOLATE, METHOD, crate, digest
 from .upgrade import _sign, verify_upgrade
 
 ROOT = HERE.parents[2]
@@ -56,44 +56,43 @@ def _isolate():
     return module
 
 
-@lru_cache(maxsize=1)
-def _compile(driver_sha, controls_sha, upgrade_sha, canary_sha, build_sha):
+@lru_cache(maxsize=2)
+def _compile(prior, crate_sha, build_sha):
     # No ambient database, Git, HTTP or Cargo configuration enters the build.
     env = dict(HOME=str(Path.home()), TMPDIR=str(WORK),
                PATH=f"{Path.home()}/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
-    run = sp.run([sys.executable, "-ISB", HERE / "build.py"], cwd=ROOT, env=env, capture_output=True,
+    args = ["prior"] if prior else []
+    run = sp.run([sys.executable, "-ISB", HERE / "build.py", *args], cwd=ROOT, env=env, capture_output=True,
                  timeout=1280, stdin=sp.DEVNULL)
-    _require(run.returncode == 0, "offline Svc test build failed (see target/log/oc_native.cargo)")
+    label = "prior35" if prior else "oc_native"
+    _require(run.returncode == 0, f"offline Svc test build failed (see target/log/{label}.cargo)")
     info = json.loads(run.stdout)
-    _require(info["svc"] == BASE and info["graph_sha256"] == INPUT and
-             info["driver_sha256"] == driver_sha and info["controls_sha256"] == controls_sha and
-             info["upgrade_sha256"] == upgrade_sha and info["canary_sha256"] == canary_sha
-             and digest(HERE / "build.py") == build_sha,
+    _require(info["svc"] == (PRIOR if prior else BASE) and info["graph_sha256"] == INPUT and
+             info["crate_sha256"] == crate_sha == sha256(crate(prior).encode()).hexdigest() and
+             info["build_sha256"] == build_sha == digest(HERE / "build.py"),
              "compiled input drift")
-    binary = (WORK / "bin/oc_native_oc_native").read_bytes()
+    binary = (WORK / f"bin/{label}_oc_native").read_bytes()
     _require(sha256(binary).hexdigest() == info["binary_sha256"], "compiled binary mismatch")
     return info, binary
 
 
-def _binary(temp):
+def _binary(temp, prior=False):
     lock = os.open(WORK / ".oc-native-build", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for path in ["bin", "log", "tmp", "home", "cargo", "rust_oc_native"]:
+        for path in ["bin", "log", "tmp", "home", "cargo", "rust_oc_native", "rust_prior35"]:
             d = WORK / path
             if d.exists() or d.is_symlink():
                 _private(d)
-        info, content = _compile(digest(HERE / "driver.rs"), digest(HERE / "controls.rs"),
-                                 digest(HERE / "upgrade.rs"), digest(HERE / "canary.rs"),
-                                 digest(HERE / "build.py"))
+        info, content = _compile(prior, sha256(crate(prior).encode()).hexdigest(), digest(HERE / "build.py"))
         record = info.copy()
-        binary = temp / "driver"
+        binary = temp / ("prior" if prior else "driver")
         with binary.open("xb") as handle:
             handle.write(content)
         binary.chmod(0o500)
         migrations = record.pop("migrations")
-        _require(len(migrations) == 44, "unexpected migration set")
-        folder = temp / "migrations"
+        _require(len(migrations) == (35 if prior else 44), "unexpected migration set")
+        folder = temp / ("migrations35" if prior else "migrations")
         folder.mkdir(mode=0o700)
         for name, expected in migrations.items():
             src = ROOT / "migrations" / name
@@ -125,7 +124,7 @@ def _checked_source(sha, url, test_receipt):
     return dict(sha=sha, url=url, test_receipt=test_receipt)
 
 
-def _correlate(slot, row, native):
+def _correlate(slot, row, native, historical=False):
     family, version, path, cut = PLANS[slot]
     row.update(family=family, goal=path[-1])
     _require(row["platform"] == (None, None, "fixture-a", "fixture-b")[slot]
@@ -139,7 +138,9 @@ def _correlate(slot, row, native):
     _require(row["slot"] == slot and row["graph_version"] == version and row["origin_node"] == path[cut]
              and row["before_submissions"] == cut and row["baseline"] == cut + 1
              and row["assignee"] == row["requester"] and row["managed"] is False
-             and row["rule_version"] == 1 and row["ingress"] == "REQUEST_WORKFLOW_ASSISTANCE"
+             and (row["birth"], row["rule_version"], row["ingress"]) == (
+                 ("unproven", None, None) if historical else ("legacy", 1, "REQUEST_WORKFLOW_ASSISTANCE"))
+             and row["readonly"] == "MISSING_EXECUTE_SCOPE" and row["readonly_actions"] == []
              and row["adoption_error"] == "assistance_status_conflict" and row["blocked_error"] == "assistance_open"
              and row["children"] == row["intakes"] == row["approvals"] == row["sent"] == 0,
              "wrong cohort or missing denial")
@@ -190,7 +191,9 @@ def _correlate(slot, row, native):
                     requestEventSequence=request["sequence"], resolutionEventSequence=row["baseline"]+2,
                     requesterPrincipalId=row["requester"], resolverPrincipalId=row["owner"],
                     ingress="assignee", reason=None, lastAttemptId=None)
-    _require(row["resume"] == (expected if active else None), "SWEC-010 mismatch")
+    from .views import check, equal
+    equal(row["resume"], expected if active else None, "SWEC-010 mismatch")
+    check(row, historical)
     return row
 
 
@@ -200,7 +203,10 @@ class _Lab:
         self._home = temp / "test"
         self._home.mkdir(mode=0o700)
         self._split = split
-        self._env = dict(env, HOME=str(self._home), TMPDIR=str(self._home), OC_SPLIT="1" if split else "0")
+        self._historical = "historical" in info
+        self._old = self._historical
+        self._env = dict(env, HOME=str(self._home), TMPDIR=str(self._home),
+                         OC_HISTORICAL="1" if self._historical else "0", OC_SPLIT="1" if split else "0")
         self._verify = verify
         self._session = (sock.stat().st_dev, sock.stat().st_ino)
         self._queries = {"sql": (HERE / "read.sql").read_bytes(), "upgrade-sql": (HERE / "upgrade.sql").read_bytes()}
@@ -211,6 +217,8 @@ class _Lab:
         self._info = dict(info, postgres=version, sql_sha256=sha256(self._queries["sql"]).hexdigest(),
                           upgrade_sql_sha256=sha256(self._queries["upgrade-sql"]).hexdigest(),
                           upgrade_verifier_sha256=digest(HERE / "upgrade.py"),
+                          views_sha256=digest(HERE / "views.py"), runs_sha256=digest(HERE / "runs.py"),
+                          history_verifier_sha256=digest(HERE / "history.py"),
                           module_sha256=digest(HERE / "__init__.py"), isolated=True)
 
         if split:
@@ -232,10 +240,14 @@ class _Lab:
         if phase in self._queries:
             command = [_isolate().PG / "psql", "-XqAt", "-v", "ON_ERROR_STOP=1"]
         else:
-            _require(digest(self._binary) == self._info["binary_sha256"], "changed binary")
-            command = [self._binary, "--test-threads=1", "--nocapture", "--exact",
+            old = self._old or phase == "old-check"
+            binary = self._root / "prior" if old else self._binary
+            record = self._info["historical"]["prior"] if old else self._info
+            _require(digest(binary) == record["binary_sha256"], "changed binary")
+            command = [binary, "--test-threads=1", "--nocapture", "--exact",
                        "lifecycle_fork" if phase == "fork" else "native_session"]
-            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade", "v10-plan", "v10-apply"):
+            if phase in ("prepare", "open", "advance", "fork", "human", "upgrade", "v10-plan", "v10-apply",
+                         "reentry-missing"):
                 # The real admission client has only this process's built-in
                 # synthetic directory stub. Nothing else on TCP is available.
                 with socket.socket() as lease:
@@ -256,11 +268,27 @@ class _Lab:
             loc = position[0].decode() if position else "unknown"
             raise RuntimeError(f"isolated {phase} exited {proc.returncode} at {loc}")
         if phase in self._queries:
-            return json.loads(proc.stdout)
+            result = json.loads(proc.stdout)
+            if phase != "canary-sql":
+                self._trace[-1].update(sql_sha256=sha256(self._queries[phase]).hexdigest(),
+                                       result_sha256=_sign(result))
+            return result
         tag = b"FORK " if phase == "fork" else b"OC_NATIVE "
         _require(b"1 passed; 0 failed" in proc.stdout and proc.stdout.count(tag) == 1,
                  "missing native test result")
-        return json.loads(proc.stdout.split(tag, 1)[1].splitlines()[0])
+        result = json.loads(proc.stdout.split(tag, 1)[1].splitlines()[0])
+        if phase not in ("v10-plan", "v10-apply"):
+            proof = dict(svc=record["svc"], binary_sha256=record["binary_sha256"], result_sha256=_sign(result))
+            if phase == "upgrade":
+                # The separate publication checker consumes an exact three-field
+                # process record. Keep the binary and result bound beside it.
+                self._info["upgrade_process"] = dict(proof, index=len(self._trace)-1)
+            else:
+                self._trace[-1].update(proof)
+        if phase in ("resolve", "advance"):
+            self._trace[-1].update(slot=int(extra["OC_SLOT"]), expected=json.loads(extra["OC_EXPECTED"]),
+                                   test_receipt=extra["OC_TEST_RECEIPT"])
+        return result
 
     def bind_source(self, sha, url, test_receipt):
         """Bind one host-verified Svc PR and test result before the first planning step."""
@@ -310,7 +338,8 @@ class _Lab:
                      "missing foreign Owner denial")
             denial.update(actual)
         self._info["cross_domain"] = dict(before=before["facts_sha256"], after=after["facts_sha256"],
-                                          denials=after["denials"], added_receipts=4)
+                                          denials=after["denials"], added_receipts=4,
+                                          before_receipts=before["receipts"])
 
     def open(self, deliver=None):
         """Create the four Assistance cases, optionally after four real isolated deliveries."""
@@ -332,7 +361,12 @@ class _Lab:
                                      sha256=proof))
             self.planned()
         self._run("open", dict(OC_RECEIPTS=json.dumps(receipts)))
+        if self._historical:
+            from .history import migrate
+            migrate(self)
         rows = self.read()
+        from .views import equal, planning
+        equal(self._plan, [planning(row) for row in rows], "different pre-request dispatch or scope")
         for i, (row, plan) in enumerate(zip(rows, self._plan, strict=True)):
             _require(row["status"] == "OWNER_PENDING" and
                      row["delivery_sha256"] == (receipts[i]["sha256"] if receipts else None)
@@ -342,6 +376,9 @@ class _Lab:
                      "opened a different original")
         if self._split:
             self._cross_domain(rows)
+        if self._historical:
+            from .history import _verify
+            _verify(dict(opened=rows, after=rows, build=self.provenance), at_open=True)
         self._initial = deepcopy(rows)
         return rows
 
@@ -355,13 +392,14 @@ class _Lab:
                  "incomplete four-root snapshot")
         native = self._run("read")
         _require(len(native) == 4, "incomplete native read")
-        rows = [_correlate(i, row, native[i]) for i, row in enumerate(sql)]
+        rows = [_correlate(i, row, native[i], self._historical) for i, row in enumerate(sql)]
         if self._initial is not None:
             for before, after in zip(self._initial, rows, strict=True):
                 _require(all(before[k] == after[k] for k in
                              ("domain", "root", "case", "request", "visit", "assignee", "owner", "intent",
                               "baseline", "attempt", "definition", "definition_version", "blocked_command",
-                              "delivery_sha256", "creator", "platform", "context_sha256"))
+                              "delivery_sha256", "creator", "platform", "context_sha256", "edge_ids", "node_actors"))
+                         and (after["visit"] != after["current_visit"] or before["dispatch"] == after["dispatch"])
                          and after["submissions"][:before["before_submissions"]] == before["submissions"],
                          "enrollment or prior submissions changed")
         return rows
@@ -371,6 +409,9 @@ class _Lab:
         _require(self._initial is not None, "open the original cohort first")
         raw = self._run("upgrade-sql")
         result = verify_upgrade(raw, self._initial[1], self._initial[0] if self._split else None)
+        side = "before" if result is None else "after"
+        seen = self._info.setdefault("publication_inputs", {})
+        _require(seen.setdefault(side, _sign(raw)) == _sign(raw), "publication SQL evidence changed")
         _require(self._published is None or result == self._published, "published article changed")
         return result, raw
 
@@ -435,12 +476,16 @@ class _Lab:
 
 
 @contextmanager
-def laboratory(verify, *, split=False):
+def laboratory(verify, *, split=False, historical=False):
     """One fresh cluster per batch. Test-only Owner and graph controls are closed by default."""
     _require(callable(verify) and type(split) is bool, "trusted verifier and explicit fixture mode required")
     from .guard import managed
 
+    _require(type(historical) is bool and (not historical or split), "historical fixtures require two domains")
     with managed(_binary) as resources:
+        if historical:
+            from .history import build_pair
+            build_pair(resources[0], resources[2])
         yield _Lab(*resources, verify, split)
 
 

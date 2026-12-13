@@ -17,6 +17,7 @@ from bindings import native_run
 from dispatch import read_actual
 from evaluation import audit, check_configuration, check_start
 from mission import SCENARIOS
+from partition import ABSENT
 from native.check_guard import check as check_guard
 from clock_check import run as check_clock
 from publication_check import read_publication
@@ -70,7 +71,7 @@ def controls(facts, inventory, diff, witness):
         None,
     ):
         reject(lambda invalid=invalid: native_run({**call, "payloadHash": invalid}))
-    if facts["scenario"] in ("held", "split-held"):
+    if facts["scenario"] in ABSENT:
         return
     changed = deepcopy(facts)
     changed["release"]["definition_sha256"] = changed["release"]["graph_sha256"]
@@ -83,10 +84,7 @@ def controls(facts, inventory, diff, witness):
     reject(lambda: check_start(changed, inventory))
 
 
-def observe(name, folder, pins, inventory, diff):
-    require(name in SCENARIOS and measured() == pins, "unknown run or input drift")
-    started = stamp()
-    tick = monotonic()
+def worker_environment():
     environment = {
         k: v
         for k, v in os.environ.items()
@@ -101,6 +99,42 @@ def observe(name, folder, pins, inventory, diff):
         LANG="en_US.UTF-8",
         TZ="UTC",
     )
+    return environment
+
+
+def reentry(folder, pins):
+    """Separate observation. No grant or native receipt is imported by a mission."""
+    from native.reentry import verify_reentry
+
+    require(measured() == pins, "mixed-cohort input drift")
+    with (folder / "reentry.errors").open("xb") as err:
+        result = sp.run(
+            [sys.executable, "-B", "-S", "-m", "formal.continuity.native.check_reentry"],
+            cwd=ROOT,
+            env=worker_environment(),
+            stdin=sp.DEVNULL,
+            stdout=sp.PIPE,
+            stderr=err,
+            start_new_session=True,
+            close_fds=True,
+            check=True,
+            timeout=900,
+        )
+    path = folder / "reentry.json"
+    with path.open("xb") as dst:
+        dst.write(result.stdout)
+    observation = path.read_bytes()
+    summary = verify_reentry(json.loads(observation))
+    require(observation == result.stdout and measured() == pins, "mixed-cohort drift after exit")
+    print(json.dumps(dict(control="reentry", roots=summary["roots"], cases=summary["cases"],
+                          remaining=summary["residual"], sha256=sha(observation))), flush=True)
+    return sha(observation)
+
+
+def observe(name, folder, pins, inventory, diff):
+    require(name in SCENARIOS and measured() == pins, "unknown run or input drift")
+    started = stamp()
+    tick = monotonic()
     # Fresh process group, no PTY, inherited file handles, feedback pipe, or
     # user input. All fault sites and private provider states are fixed in code.
     local = folder / ("local-" + name)
@@ -109,7 +143,7 @@ def observe(name, folder, pins, inventory, diff):
         result = sp.run(
             [sys.executable, "-B", "-S", HERE / "mission.py", name],
             cwd=local,
-            env=environment,
+            env=worker_environment(),
             stdin=sp.DEVNULL,
             stdout=sp.PIPE,
             stderr=err,
@@ -183,12 +217,15 @@ def main():
     # when these private fault injections take place.
     controls_file = encode(dict(clock=check_clock(), guard=check_guard(), pressure=pressure.run())) + b"\n"
     (folder / "boundary.json").write_bytes(controls_file)
+    complete = set(names) == set(SCENARIOS)
+    mixed = reentry(folder, pins) if complete else None
     rows = {name: observe(name, folder, pins, inv, diff) for name in names}
     summary = dict(
         scope="private isolated fixtures only",
         boundary=sha(controls_file),
         inputs=sha(encode(pins)),
-        full=set(names) == set(SCENARIOS),
+        full=complete,
+        reentry=mixed,
         runs=rows,
     )
     (folder / "run.json").write_bytes(encode(summary) + b"\n")

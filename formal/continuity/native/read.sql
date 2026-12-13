@@ -65,11 +65,12 @@ WITH successes AS (
     JOIN workflow_submissions s ON s.submission_id=e.submission_id
         AND s.workflow_instance_id=e.workflow_instance_id AND s.author_principal_id=e.actor_principal_id
         AND s.source_node_visit_id=e.source_node_visit_id AND s.context_revision_id=e.context_revision_id
-    JOIN workflow_node_visits sv ON sv.node_visit_id=e.source_node_visit_id
+    JOIN workflow_node_visits sv ON sv.node_visit_id=e.source_node_visit_id AND sv.workflow_instance_id=e.workflow_instance_id
         AND sv.assignee_principal_id=e.actor_principal_id AND sv.node_id=e.from_node_id
-    JOIN workflow_node_visits tv ON tv.node_visit_id=e.target_node_visit_id
+    JOIN workflow_node_visits tv ON tv.node_visit_id=e.target_node_visit_id AND tv.workflow_instance_id=e.workflow_instance_id
         AND tv.entered_by_transition_id=s.transition_id AND tv.node_id=e.to_node_id
     JOIN workflow_node_definitions n ON sv.node_id=n.node_id AND n.primary_advance_transition_id=s.transition_id
+        AND n.definition_version_id=original.definition_version
     JOIN workflow_node_definitions m ON tv.node_id=m.node_id AND n.definition_version_id=m.definition_version_id
     JOIN workflow_transition_definitions t ON t.transition_id=s.transition_id
         AND t.source_node_id=n.node_id AND t.target_node_id=m.node_id AND t.transition_effect='ADVANCE'
@@ -96,7 +97,24 @@ WITH successes AS (
            c.resolved_by_principal_id AS resolver,req.proof AS request,res.proof AS resolution,
            w.workflow_state_version AS version,n.node_key AS node,v.node_visit_id AS current_visit,
            n.node_type='TERMINAL' AS terminal,v.assignee_principal_id AS current_assignee,
-           n0.node_key AS origin_node,b.managed,b.rule_version,b.source AS ingress,
+           -- Independent evidence for both the original visit and later visits.
+           -- The fixture performs no dispatch deferrals or reassignments.
+           (SELECT jsonb_object_agg(z.node_key, CASE z.assignee_ref_type
+               WHEN 'FIXED_PRINCIPAL' THEN z.fixed_principal_id
+               WHEN 'DOMAIN_OWNER' THEN o.owner_id
+               WHEN 'WORKFLOW_CREATOR' THEN w.created_by_principal_id END)
+              FROM workflow_node_definitions z WHERE z.definition_version_id=o.definition_version) AS node_actors,
+           (SELECT jsonb_object_agg(t.transition_key,t.transition_id)
+              FROM workflow_transition_definitions t WHERE t.definition_version_id=o.definition_version) AS edge_ids,
+           CASE WHEN cur.activation_id IS NOT NULL THEN jsonb_build_object(
+               'intent',cur.activation_id, 'created',(extract(epoch FROM cur.activation_at)*1000000)::bigint,
+               'eligible',(extract(epoch FROM cur.initial_next_eligible_at)*1000000)::bigint,
+               'updated',(extract(epoch FROM cur.created_at)*1000000)::bigint) END AS dispatch,
+           n0.node_key AS origin_node,
+           EXISTS(SELECT FROM workflow_owner_managed_instances m WHERE m.workflow_instance_id=o.root) AS managed,
+           CASE WHEN b.assistance_case_id IS NULL THEN 'unproven'
+                WHEN NOT b.managed THEN 'legacy' ELSE 'managed' END AS birth,
+           b.rule_version,b.source AS ingress,
            block.command_id AS blocked_command, block.error AS blocked_error, stock.command_id AS adoption_command,
            stock.error AS adoption_error, x.trail AS submissions, ac.activation_id IS NULL AS original_active,
            (SELECT count(*) FROM workflow_submissions s WHERE s.workflow_instance_id=o.root
@@ -133,11 +151,14 @@ WITH successes AS (
     JOIN workflow_activations a ON a.activation_id=o.intent AND a.node_visit_id=o.visit
        AND a.workflow_instance_id=o.root AND a.owner_principal_id=o.actor AND a.activation_kind='DISPATCH_INTENT'
     LEFT JOIN workflow_activation_closures ac ON ac.activation_id=a.activation_id
+    LEFT JOIN workflow_activations cur ON cur.node_visit_id=v.node_visit_id AND cur.workflow_instance_id=o.root
+       AND cur.activation_kind='DISPATCH_INTENT' AND cur.owner_principal_id=v.assignee_principal_id
+       AND cur.initial_next_eligible_at<=now()
+       AND NOT EXISTS (SELECT FROM workflow_activation_closures x WHERE x.activation_id=cur.activation_id)
+       AND NOT EXISTS (SELECT FROM workflow_dispatch_eligibility_events x WHERE x.activation_id=cur.activation_id)
     JOIN workflow_assistance_cases c ON c.workflow_instance_id=o.root AND c.node_visit_id=o.visit
        AND c.requested_by_principal_id=o.actor AND c.escalation_command_id IS NULL
-    JOIN workflow_m5_case_births b ON b.assistance_case_id=c.assistance_case_id AND b.domain_id=o.domain_id
-       AND b.workflow_instance_id=o.root AND b.node_visit_id=o.visit AND b.request_command_id=c.request_command_id
-       AND b.initial_owner_id=o.owner_id
+    LEFT JOIN workflow_m5_case_births b ON b.assistance_case_id=c.assistance_case_id
     JOIN assists req ON req.command_id=c.request_command_id AND req.assistance_case_id=c.assistance_case_id
     LEFT JOIN assists res ON res.command_id=c.resolution_command_id AND res.assistance_case_id=c.assistance_case_id
     JOIN denied block ON block.principal_id=o.actor AND block.idempotency_key='oc-block:'||c.assistance_case_id::text
@@ -151,6 +172,8 @@ WITH successes AS (
       AND NOT EXISTS (SELECT 1 FROM domain_role_bindings f WHERE f.principal_id=o.owner_id AND f.enabled
                        AND (f.domain_id<>o.domain_id OR f.role_key<>'DOMAIN_OWNER'))
       AND NOT EXISTS (SELECT 1 FROM global_role_bindings g WHERE g.principal_id=o.owner_id AND g.enabled)
+      AND (b.assistance_case_id IS NULL OR (b.domain_id=o.domain_id AND b.workflow_instance_id=o.root
+           AND b.node_visit_id=o.visit AND b.request_command_id=c.request_command_id AND b.initial_owner_id=o.owner_id))
       AND (SELECT count(*) FROM workflow_instances)=4 AND (SELECT count(*) FROM workflow_assistance_cases)=4
 )
 SELECT coalesce(jsonb_agg(to_jsonb(observed) ORDER BY slot),'[]'::jsonb) FROM observed;
