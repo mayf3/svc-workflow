@@ -20,13 +20,14 @@ import shared_fixture as shared  # noqa: E402
 
 BASIS = {"Classical.choice", "propext", "Quot.sound"}
 NAMES = {
-    "Causality": 8, "Transcript": 8,
+    "Causality": 11, "Transcript": 8,
     "Inquiry": 8, "Binding": 8, "Prompt": 8, "Resources": 5, "Development": 12, "Succession": 10, "Identity": 8,
     "Readback": 6, "Finite": 5, "Strategy": 11, "Gates": 8, "Recovery": 10,
     "Ranking": 4, "Bootstrap": 6, "Entry": 9, "SharedVersion": 9,
     "Transport": 5, "Replanning": 5, "ServiceTime": 9, "Batch": 7, "Observation": 4, "Uncertainty": 8, "TimingEvidence": 4,
 }
 VECTORS = {
+    "engines": ("Causality.engines", 4096),
     "intervals": ("Causality.encoded", 512),
     "transcript": ("Transcript.coded", 1024),
     "inquiry": ("Inquiry.coded", 864),
@@ -187,7 +188,7 @@ def expected_entry(m):
 def differential(v):
     sys.path.insert(0, str(HERE.parent))
     from ledger import Refused, recovery
-    from host import service_ports
+    from host import engine_record, service_ports
     cases = [0, 49151, 49152, 55121, 55439, 65535, 65536]
     ports = []
     for x in cases:
@@ -203,6 +204,20 @@ def differential(v):
                             for i in range(64)], "developer takeover")
     from itertools import product
     from checks import exact, ordered, ordered_windows, window
+    engines = []
+    for p, a, b, d in product(range(8), repeat=4):
+        row = dict(writer=2, pid=3, time=a, input=sha(b"p"), command=sha(packed(["e"])))
+        receipt = dict(code=0, at=b, hash=sha(b"v"), log=sha(b"g"))
+        try:
+            result = engine_record(row, receipt, previous=p, until=d, writer=2, prompt=b"p",
+                                   argv=["e"], output=b"v", diagnostic=b"g")
+        except Refused:
+            engines.append(0)
+        else:
+            require(result == b, "expected end of inference")
+            engines.append(1)
+    require(sum(engines) == 70, "expected every strictly ordered quadruple")
+    compare(v["engines"], engines, "model start and completion")
     available = [window(i*1000) for i in range(1, 5)] + [window(i, 1000) for i in range(1, 5)]
     spans = []
     for group in product(available, repeat=3):

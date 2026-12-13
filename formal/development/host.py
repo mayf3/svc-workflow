@@ -161,6 +161,17 @@ def ac_run(run, mode, *, timeout=420):
     return record
 
 
+def engine_record(engine, receipt, *, previous, until, writer, prompt, argv, output, diagnostic):
+    begin, finish = engine["time"], receipt["at"]
+    need(type(begin) is int and type(finish) is int and previous < begin < finish < until,
+         "engine interval")
+    expected = dict(pid=engine["pid"], writer=writer, time=begin,
+                    input=sha(prompt), command=seal(argv))
+    result = dict(code=0, hash=sha(output), log=sha(diagnostic), at=finish)
+    need(pack(engine) == pack(expected) and pack(receipt) == pack(result), "engine drift")
+    return finish
+
+
 def verify_inference(home, req):
     """Reconstruct public prompts, source, and each rejected attempt from the engine transcript."""
     import developer
@@ -171,7 +182,7 @@ def verify_inference(home, req):
     need(type(result["attempt"]) is int and 0 <= result["attempt"] < developer.BUDGET, "spend")
     reason, outputs = "", []
     need(type(result["writer"]) is int and result["writer"] > 1, "missing writer")
-    engines, tick = {result["writer"]}, 0
+    engines, previous = {result["writer"]}, 0
     members = {"accepted", "request", "challenge", "developed", "decode.py"}
     for i in range(result["attempt"] + 1):
         prompt = developer.question(req["examples"], i, reason)
@@ -181,17 +192,14 @@ def verify_inference(home, req):
         argv = developer.command(os.environ["LAB_MODEL_BINARY"], os.environ["LAB_WEIGHT"], prompt, i)
         diagnostic = read_bytes(work / f"stderr{i}", 500_000)
         members.update(f"{name}{i}" for name in ("engine", "output", "prompt", "stderr", "exit"))
-        need(type(engine["pid"]) is int and engine["pid"] > 1 and engine["pid"] not in engines
-             and type(engine["time"]) is int and tick < engine["time"] < req["until"], "engine identity")
+        need(type(engine["pid"]) is int and engine["pid"] > 1 and engine["pid"] not in engines,
+             "engine identity")
         engines.add(engine["pid"])
-        need(type(receipt["at"]) is int and engine["time"] < receipt["at"] < req["until"],
-             "engine interval")
-        tick = receipt["at"]
-        need(prompt.encode() == read_bytes(work / f"prompt{i}") and 0 < len(output) <= 16384
-             and pack(engine) == pack(dict(pid=engine["pid"], writer=result["writer"], time=tick,
-                                           input=sha(prompt.encode()), command=seal(argv)))
-             and pack(receipt) == pack(dict(code=0, hash=sha(output), log=sha(diagnostic), at=tick)),
-             "engine drift")
+        need(prompt.encode() == read_bytes(work / f"prompt{i}") and 0 < len(output) <= 16384,
+             "model transcript")
+        previous = engine_record(engine, receipt, previous=previous, until=req["until"],
+                                 writer=result["writer"], prompt=prompt.encode(), argv=argv,
+                                 output=output, diagnostic=diagnostic)
         outputs.append(sha(output))
         try:
             raw = developer.source(output)

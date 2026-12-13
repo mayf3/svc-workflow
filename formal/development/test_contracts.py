@@ -118,6 +118,21 @@ class Contract(unittest.TestCase):
         for ticks in [[1, 2, 2], [1, 2, 1], [0, 1], [True, 2], [1, 2.0]]:
             self.assertRaises(Refused, ordered, ticks)
 
+    def test_engine_reconstruction(self):
+        from ledger import sha
+        data = dict(writer=7, prompt=b"in", argv=["example"], output=b"out", diagnostic=b"log",
+                    previous=99, until=200)
+        start = dict(pid=82, writer=7, time=101, input=sha(b"in"), command=seal(data["argv"]))
+        end = dict(code=0, hash=sha(b"out"), log=sha(b"log"), at=112)
+        self.assertEqual(host.engine_record(start, end, **data), 112)
+        self.assertEqual(host.engine_record(dict(start, time=113), dict(end, at=114),
+                                            **dict(data, previous=112)), 114)
+        for time_start, time_end in [(112, 112), (101, 100), (101.0, 112), (99, 105), (101, 200)]:
+            self.assertRaises(Refused, host.engine_record, dict(start, time=time_start),
+                              dict(end, at=time_end), **data)
+        for field, bad in [("code", False), ("log", sha(b"substitute")), ("hash", sha(b"other"))]:
+            self.assertRaises(Refused, host.engine_record, start, {**end, field: bad}, **data)
+
     def test_development_after_handshake(self):
         from checks import controller_time, lifecycle, ordered_windows, window
         start = dict(started_at="1970-01-01T00:00:00.001000+00:00",

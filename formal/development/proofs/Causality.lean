@@ -84,4 +84,25 @@ def encoded (i : Nat) : Nat :=
   let c := span i
   if a.hi ≤ b.lo ∧ b.hi ≤ c.lo then 1 else 0
 
+/- Keeping a single overwritten clock for the expected start and end
+   would reject every valid nonempty interval. -/
+def recorded (previous start finish expires : Nat) : Bool :=
+  decide (previous < start ∧ start < finish ∧ finish < expires)
+
+theorem overwritten (p a b d : Nat) (ok : recorded p a b d = true) :
+    (a,b) ≠ (b,b) ∧ recorded p b b d = false := by
+  simp [recorded] at ok ⊢
+  omega
+
+theorem roundTrip (p a b d : Nat) :
+    recorded p a b d = true ↔ p < a ∧ a < b ∧ b < d := by simp [recorded]
+
+theorem subsequent {p a b c e d : Nat} (h : recorded p a b d = true)
+    (k : recorded b c e d = true) : a < b ∧ b < c ∧ c < e ∧ e < d := by
+  simp [recorded] at h k
+  omega
+
+def engines (i : Nat) : Nat :=
+  if recorded (i/512) ((i/64)%8) ((i/8)%8) (i%8) then 1 else 0
+
 end Causality
