@@ -1,0 +1,159 @@
+{
+  "anchoredAtControllerExit": [
+    0
+  ],
+  "assignment": "683d7085e9106caeeec33d782b2e87a533cc72bfe52dc91d932827eff2604871",
+  "attempts": [
+    {
+      "agreement": null,
+      "choice": "f65755fb30bd600f1ed98b1f9791d28989b78267b46c2e88373b47c318216af8",
+      "command": "2794907632b784e5485c629deee7cc458d55228fd90a529c3e28c3ece43924a5",
+      "correspondence": null,
+      "elapsedNs": 33782177000,
+      "exit": 0,
+      "model": "59350650cf93203c9ffb9182edbd79becfd7648c47ea45664351d7fd56bd6cba",
+      "observation": "ea1b8ae13b8580d8c2daa8d216f7fb04b76a5d19bfb20f9518a7e9601301ac17",
+      "output": "dbcbe138d18b6efcfd472205127741524afaa842d04b35ab7aa445e58c203a44",
+      "position": 0,
+      "prior": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+      "prompt": "6b987165b1c5251d405107c48062ab078f7e0049db29dfb2c781b6730834155b",
+      "reason": "source and interface",
+      "remaining": 3,
+      "selected": 1,
+      "source": "f1691bd285996fe0001b8b6a5803eb8e9f8ab79dda2755436233b58455cfccff",
+      "spent": 1
+    },
+    {
+      "agreement": 0,
+      "choice": "a10f170c01dca92049e1ae62bf9f694f7171a8d99fe1f820a157dda965fee229",
+      "command": "8af5b7a739f9f42927d6f34b55282fa2bb9ec7c93a385097119e48c51458b227",
+      "correspondence": 0,
+      "elapsedNs": 17869842000,
+      "exit": 0,
+      "model": "59350650cf93203c9ffb9182edbd79becfd7648c47ea45664351d7fd56bd6cba",
+      "observation": "6121c7433a868988f31b5a39b917bb370926dbedc5a25bdf14075ffcccfbc7a1",
+      "output": "3a15f9a3d037d1fb09ff3efeed985138916168e5777a96904f7d5fc30eaf110c",
+      "position": 1,
+      "prior": "ef26b49d36cba9491b0f9e68ede403500c61b9af7368bb9f8e94939d268cbddc",
+      "prompt": "21a69cb91ef056faf3b4ef8bf63c76f14d91916697d5e2b710bc366bc98ae90e",
+      "reason": "public sample mismatch",
+      "remaining": 2,
+      "selected": 1,
+      "source": "25cf0f4c5f94a7bcafcdd8f13d4701e9708bd7484a362fdb47ffed6acda47213",
+      "spent": 2
+    },
+    {
+      "agreement": null,
+      "choice": "4dc2f7923617d8a7ccd64bab00246efe32ec1bb066bed858d205fd8863d9d5f6",
+      "command": "2bf2bef603452ee4809359fd4770ec0f3c886e4f404dae3892e820604c6529d4",
+      "correspondence": null,
+      "elapsedNs": 16526928000,
+      "exit": 0,
+      "model": "5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6",
+      "observation": "35a86dc4bbd927a2e41e616b15fae3ee80e2bd07bf95e8a3467d3ddaa6be2ef0",
+      "output": "d4a7e3c6dd4d4f247974a1daf3a237aa0218b597dc5c045b445c3dad1066025e",
+      "position": 2,
+      "prior": "ef5b05f1f138f34471818e7983a8544e6af8ef6b80a1f1ed77a4564a04927895",
+      "prompt": "3f9ba711ff90976839b77ae7e8c814e630a26ffad4777037f15ad12e48c5601f",
+      "reason": "operator",
+      "remaining": 1,
+      "selected": 2,
+      "source": "455ccd83f2547f7a919ecd1f3b2ec84d2c4bb6650082cf308c133bda72bce4e9",
+      "spent": 3
+    },
+    {
+      "agreement": 0,
+      "choice": "a942f4a7a5f57312f591900822198e7ffa03857cea23e9a24b520eac10f33a14",
+      "command": "633a4ad1e7dcf436641b7235fbabd56107fa495c3345fe41208e2930352958fd",
+      "correspondence": 2,
+      "elapsedNs": 13915395000,
+      "exit": 0,
+      "model": "5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6",
+      "observation": "fc93413133feadce6f9032a31e51f3772d6cdbdff12de1e977893db4fcd408ab",
+      "output": "78ac96cb8167e4b45cc8cd46eb6c78437d1e1bb5ff3ae7f7c557dd3ce83fecd8",
+      "position": 3,
+      "prior": "0de248304a53594dd06bd24e7376bdf022331ea309e68d641a688164fd65f35a",
+      "prompt": "0f5a7ba1edc4cc51f057793e5dac66969162746f59407827291775a486e5fcad",
+      "reason": "public sample mismatch",
+      "remaining": 0,
+      "selected": 2,
+      "source": "7a12226a0fe9695f785f486a9737d4c3fd8cdd8d620ae32280fae13e70f9459f",
+      "spent": 4
+    }
+  ],
+  "batch": "177a9dfec043fd73bbf25e17fc4769f5e71481fee3d47f925572b4c92be35f8e",
+  "contract": "kits",
+  "controllers": [
+    -9,
+    1
+  ],
+  "elapsedNs": 114934832000,
+  "end": "2026-12-13T17:31:01.930+08:00",
+  "evaluations": 10368,
+  "finalWitnessReceipt": false,
+  "gap": "0cc6c59abc08740bc28253eee3e58b1f313568599a74544183df9024c795373a",
+  "goal": "baf1e9de3c69f9b0d59ce92f0f657a1c0fcf60f93a1006685aee398318899cef",
+  "head": "beb410b0595f85f9c1640b1cf0c98cc838ee0662",
+  "journal": "e18f3a9d6375c4ad06c9c183cafbefc7d696d0d4248d7a27f33005450513f919",
+  "liveObservationCommitments": [
+    "ea1b8ae13b8580d8c2daa8d216f7fb04b76a5d19bfb20f9518a7e9601301ac17",
+    "6121c7433a868988f31b5a39b917bb370926dbedc5a25bdf14075ffcccfbc7a1",
+    "35a86dc4bbd927a2e41e616b15fae3ee80e2bd07bf95e8a3467d3ddaa6be2ef0",
+    "fc93413133feadce6f9032a31e51f3772d6cdbdff12de1e977893db4fcd408ab"
+  ],
+  "notLaunched": [
+    "cells",
+    "precedence"
+  ],
+  "observedSwitch": true,
+  "oldHits": 0,
+  "operation": "DF-1213",
+  "originalAcceptance": false,
+  "pairing": 2,
+  "plan": "6772f677e738cba7f349540e7fdd7b5574ce9e36e81ddc03598011223c423d6f",
+  "projection": "db74b57bf51c3bb779bdd587f2e5c8abad4bab3ea19a2d298102eaf26cd4682a",
+  "proof": "d9ade31a4d35a1697e006a4afb7af9087bb40b8dad1fd56e1ef11bf50a02aa39",
+  "reattached": true,
+  "receipts": 6,
+  "sameWriter": true,
+  "seal": "434b7b446949e79f7a86b903516aa77f65813f99c7990c5b8c5dfd4a753f50e6",
+  "spends": 3,
+  "stage": "enrolled",
+  "start": "2026-12-13T17:29:06.995+08:00",
+  "subject": "549da0e812deacff0cd0896361529d4e8aba9a5cab5e3c8e14cee216f4989b89",
+  "terminal": "6c7684d976293eab047383a835b5bd3daa0ac0fbe9de2a6fd7685b72b319325c",
+  "traces": [
+    [
+      "start",
+      0
+    ],
+    [
+      "upgrade",
+      79
+    ],
+    [
+      "upgrade",
+      0
+    ],
+    [
+      "take",
+      73
+    ],
+    [
+      "take",
+      0
+    ],
+    [
+      "legacy",
+      0
+    ],
+    [
+      "observe",
+      0
+    ]
+  ],
+  "unsettled": true,
+  "verdict": "FAILED",
+  "workerExit": 1,
+  "writerExit": "UNKNOWN"
+}

@@ -1,0 +1,867 @@
+{
+  "common": {
+    "bridge": {
+      "build_local.py": "37eecbdeec24c22a6a61f50a66215a8b013e1ba1d385396e21f41eac15d0fb5e",
+      "exercise.py": "e6555d409afeefc8ad14395d9684e8b6ebd1322f83ebbeac7c933dff10f7a76f",
+      "isolate.py": "fa6fdd0c7f98853d031852299f5bd7e5d11bf2d02e571949336d7c2102bc312b",
+      "witness.py": "9f20eeedd3cb8b2e1eb9288df447489b127652fd72ef50d8ebcd8a4634f8b778"
+    },
+    "control": "a823eca5ac55bf51752a94a760f284d4a83b5f77",
+    "database": {
+      "initdb": "d8990867f31b725738ddd610f783a4199ec85a6f8e62d9431bcb5cc675987111",
+      "pg_ctl": "52733e7501ab262656e03580742349db599c07f5536f133c3b5eaf38832d5a39",
+      "postgres": "aee408f97bda365294e657a8cea9c345d551ce93a532ba45d66e88f2569b19c6",
+      "psql": "35bd2ba2504e9a55cf5e06c5c343b98ad5d5b01d946f0a2cdada706acfc2bb9d"
+    },
+    "engine": "21b2a04636e9ff9fc1b6cfccc6852677c1e51f28c8fbb0b5d6f51498cb51b9cc",
+    "images": {
+      "ad43": "fe49017d9fb237144e7d4b0902f02c93c4b1d0694ddb9ce5a78e69f207b5b5d2",
+      "ad44": "6613b608fcda12fb0c1023e733e00e102ddae3eebb8739f9ac2501c60723f5d1"
+    },
+    "manifest": "04c93a15968b4cfba2a4138d8afc745f1c08494c21dc83596b5d7216f43240e3",
+    "model": "59350650cf93203c9ffb9182edbd79becfd7648c47ea45664351d7fd56bd6cba",
+    "previous": "906e4e99a471b1241ba7c21e1b3cb41cf2c4551b",
+    "python": "10d0df1f83c8ab5dddd51ba8d6a4ee92cb8ab9f2127f415f28fee5f58b2e8bdf",
+    "service": "cc8d6366745070a9398649b0596835223076c37f"
+  },
+  "historicalRounds": 3,
+  "outcome": "FAILED",
+  "projection": "cfedfedfe799a0621f6a27b5d6c9376b0eefba608503450ba6a6174adca69bd4",
+  "publicCollision": {
+    "disagreements": 644,
+    "hidden": 4096,
+    "samePublic": 3
+  },
+  "sameVersionPairsAccepted": 0,
+  "series": "AP-1213",
+  "stages": [
+    {
+      "head": "e2abcce41168b157bc59ce3f3bdeac29f877b0e1",
+      "launch": "2026-12-13T16:22:18.602+08:00",
+      "outer": "327a0e1f0f432c019634bdc9e8ba00c85f395ca981a8879d6c59e89a83c2d313",
+      "round": 1,
+      "trials": [
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "311f44b49c14fdd8dee1e02464c1920270a51d9e7246e1b11217083d08332655",
+              "elapsedNs": 40824229000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 4096,
+              "outer": "infix",
+              "output": "42793e26ef61c87bb8f502c00adec8ac85531991a86807e79c3157f41432ae47",
+              "projection": "b58cabd5f6395bb787dff60f8da5fd8f69eabfc65ebe4be758e107a5fc45caec",
+              "prompt": "d602843d2d32c78cab0533a204423e8583c80503631fc845f136bbd88a2b4308",
+              "public": [
+                266,
+                470,
+                466
+              ],
+              "reason": null,
+              "source": "5ab84781a61daf8c44e40e68b75445d9376bff2c22eac9a962d23b39c65d78f6"
+            }
+          ],
+          "blindRows": 4096,
+          "completed": true,
+          "contract": "cells",
+          "controller": -9,
+          "controls": {
+            "incorrect": [],
+            "total": 76
+          },
+          "created": "2026-12-13T16:22:31.444+08:00",
+          "disposition": "complete",
+          "elapsedNs": 128449006000,
+          "evaluations": 10368,
+          "exitReceipt": "ee01388e7248b449f79a06c940aae79c0a4951c2d3eb59f5484f09890b6ef9e0",
+          "facts": {
+            "cards": 0,
+            "claims": 1,
+            "escalations": 0,
+            "event_order": true,
+            "node_kind": "TERMINAL",
+            "readonly": "on",
+            "receipts": [
+              "COMPLETED",
+              "COMPLETED",
+              "COMPLETED"
+            ],
+            "requests": 1,
+            "revision": 2,
+            "schema_version": 44,
+            "state": "RESOLVED",
+            "submissions": 1,
+            "version": 4
+          },
+          "finished": "2026-12-13T16:24:39.893+08:00",
+          "gap": "c0943ae4a6c8c4cc1e903e9e7d24d44104bafb4f91ba8bf1263c73aae0bdc21e",
+          "generations": [
+            8,
+            9,
+            10,
+            11
+          ],
+          "goal": "7851cd8fcc01e5d42c772bc8f221c80b0ed2b49ba81af65aa8c58d791c9c64a9",
+          "ledger": {
+            "hash": "7851c97a18a53f6f2df110d656317e6e7dcea8c863ecf149a5bc2a55390afeb6",
+            "pending": false,
+            "seq": 13,
+            "spends": 4
+          },
+          "manifest": "c940613c5ada79c0fd50cf2929c6dbae956880d41bda4304bda4fbd88d69ab41",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ],
+            [
+              "continue",
+              78
+            ],
+            [
+              "continue",
+              74
+            ],
+            [
+              "continue",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "oldRejected": true,
+          "plan": "eddbd4bb7b3fe051dcdba9c17c01808b17345dc5e0f3e17d7a2413d83bca759d",
+          "reattached": true,
+          "record": "6935da65357880f18ea205e674512d34b3548644c76777e6e420d40a0dc9b9f7",
+          "rollback": 76,
+          "subject": "da5824f5e3b041e38ebf862e93f42613495a64700ea449d22e8995bd8d885678",
+          "submission": "7eb10eda8451d43675b58e6fb3943dead5ee3f382de6d628d964be565a2ee2de",
+          "workerExit": 0,
+          "workload": "82091859c2100ce87c246de333de030381a6fc0cfc4bceae1e6675c34a255e58",
+          "writerExit": "UNKNOWN"
+        },
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "cddfdd380c29464d62eebd68e469068ff5aff139e4cdbd75293ef337ab659e25",
+              "elapsedNs": 19895913000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 512,
+              "outer": "call",
+              "output": "7654088125957c73f3267bf6d146522c282d71b41a8b5e0e8058d01c4f532b0f",
+              "projection": "c2d1c6c158c6b3a33cf092c1006740198fdc36b4c4a577f6b457974a16cf04f0",
+              "prompt": "077e6e443e988ea24646ee4aa8db081f816f14bb10bc70e34bb84ed8546eb008",
+              "public": [
+                36,
+                61,
+                43
+              ],
+              "reason": "public sample mismatch",
+              "source": "6285a8da340af2ebb9d7d9a17fcaf282a1bf34e8104d90f9b95fb99f4c9a14a9"
+            },
+            {
+              "bias": null,
+              "command": "4a5d4623cfc234ec4a8b3be9c4163926dabf1bd846bdee63b67b80d810d9a555",
+              "elapsedNs": 30160960000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 672,
+              "outer": "infix",
+              "output": "0544a99f8b290ed195180ecf7394f20281e4239c09f608793a6ffed3e56e7fa2",
+              "projection": "d7da0c5263aea1832563b23f02dbe039253d2e4943c0abe8c508f96e77c2d0e2",
+              "prompt": "2676d5546e044b2565151fd4e8883c12beee50f895bb19a2421baa9f24decaba",
+              "public": [
+                47,
+                71,
+                59
+              ],
+              "reason": "public sample mismatch",
+              "source": "4cab65566f2d79cbda2e2e21e93761ffadd60406bbe769028620fdb2072b2911"
+            },
+            {
+              "bias": null,
+              "command": "04783dba5c74956d669c8ae6af2c88ca5d2554c223197cc434313cfc9452fe64",
+              "elapsedNs": 38132129000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 512,
+              "outer": "call",
+              "output": "7654088125957c73f3267bf6d146522c282d71b41a8b5e0e8058d01c4f532b0f",
+              "projection": "c2d1c6c158c6b3a33cf092c1006740198fdc36b4c4a577f6b457974a16cf04f0",
+              "prompt": "bcc3c00f9921c66a332b496d76776e2264828ea03228e44b40fb48f96f9e9236",
+              "public": [
+                36,
+                61,
+                43
+              ],
+              "reason": "public sample mismatch",
+              "source": "6285a8da340af2ebb9d7d9a17fcaf282a1bf34e8104d90f9b95fb99f4c9a14a9"
+            },
+            {
+              "bias": null,
+              "command": "0cdcf5cc864d2887d8fffd85c1a683d549d912844fdf7d055754bdc0df5c89d1",
+              "elapsedNs": 26085317000,
+              "exit": 0,
+              "grammar": null,
+              "matching": null,
+              "outer": null,
+              "output": "ca33fc791217391d7d3a1961585653fcca0ea1a424453165ba008cdf2f41ab1c",
+              "prompt": "2676d5546e044b2565151fd4e8883c12beee50f895bb19a2421baa9f24decaba",
+              "reason": "one function only",
+              "source": "dd168ad15087be0513f8575078db168685078d642e17a2438043f3a369b79c87"
+            }
+          ],
+          "audit": "34eeda0efbaef2188c0f1328bfb35aff549b52f2b761acd16f8b387fe059219a",
+          "cause": "model budget exhausted",
+          "completed": false,
+          "contract": "precedence",
+          "controller": -9,
+          "created": "2026-12-13T16:24:52.572+08:00",
+          "debt": "unresolved",
+          "disposition": "failed",
+          "elapsedNs": 136082383000,
+          "evaluations": 10368,
+          "exitReceipt": "00068c9a67fd733fd6670ecf74284d870741f5a83e3819e4f489f1d333c3a705",
+          "finished": "2026-12-13T16:27:08.654+08:00",
+          "gap": "515b7895419b47338e5c4b6005d8ecaaf9ef10cab85e5d606396d57051ee67aa",
+          "goal": "0a0f07b031e9c6cefc17a30265bb9d14989709f9cad55bdc6c381015342a5981",
+          "ledger": {
+            "hash": "b0f7431c2139a5eadeb947770b1617ef5abf2872de47ff3fe8f562a10235bc05",
+            "pending": true,
+            "seq": 6,
+            "spends": 3
+          },
+          "manifest": "c940613c5ada79c0fd50cf2929c6dbae956880d41bda4304bda4fbd88d69ab41",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "plan": "1febbbc93b631a4804ef0f65328530750049d7e9dc20dc2d5bc66829d5624f50",
+          "reattached": true,
+          "record": "2f0735427713683f169d98f7c7cd863831510734ebef11bb8728da4f1b3a945c",
+          "subject": "6642e2e7168125c2c302604218e37d34b2e29f94cf4718659516267360d35f5d",
+          "successorProcessExit": 1,
+          "workerExit": 1,
+          "workload": "0cd9502eeebe2fe35316dbd4fdd162d9118ef7298013e6405a18486a06f7a183",
+          "writerExit": "UNKNOWN"
+        }
+      ],
+      "verdict": "FAILED"
+    },
+    {
+      "head": "aa142e27f626eb1504bf70ec7fa8ae743a1aa8b5",
+      "launch": "2026-12-13T16:37:33.808+08:00",
+      "outer": "327a0e1f0f432c019634bdc9e8ba00c85f395ca981a8879d6c59e89a83c2d313",
+      "round": 2,
+      "trials": [
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "311f44b49c14fdd8dee1e02464c1920270a51d9e7246e1b11217083d08332655",
+              "elapsedNs": 19854520000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 4096,
+              "outer": "infix",
+              "output": "42793e26ef61c87bb8f502c00adec8ac85531991a86807e79c3157f41432ae47",
+              "projection": "b58cabd5f6395bb787dff60f8da5fd8f69eabfc65ebe4be758e107a5fc45caec",
+              "prompt": "d602843d2d32c78cab0533a204423e8583c80503631fc845f136bbd88a2b4308",
+              "public": [
+                266,
+                470,
+                466
+              ],
+              "reason": null,
+              "source": "5ab84781a61daf8c44e40e68b75445d9376bff2c22eac9a962d23b39c65d78f6"
+            }
+          ],
+          "blindRows": 4096,
+          "completed": true,
+          "contract": "cells",
+          "controller": -9,
+          "controls": {
+            "incorrect": [],
+            "total": 76
+          },
+          "created": "2026-12-13T16:37:44.674+08:00",
+          "disposition": "complete",
+          "elapsedNs": 80237142000,
+          "evaluations": 10368,
+          "exitReceipt": "e641df1da4ed679a10dc69f44aef5b404c87865dcb52a1e0680aa5368307a721",
+          "facts": {
+            "cards": 0,
+            "claims": 1,
+            "escalations": 0,
+            "event_order": true,
+            "node_kind": "TERMINAL",
+            "readonly": "on",
+            "receipts": [
+              "COMPLETED",
+              "COMPLETED",
+              "COMPLETED"
+            ],
+            "requests": 1,
+            "revision": 2,
+            "schema_version": 44,
+            "state": "RESOLVED",
+            "submissions": 1,
+            "version": 4
+          },
+          "finished": "2026-12-13T16:39:04.911+08:00",
+          "gap": "cd8fd074ed15686f3bc7ac305373acfb03e26fff9b0553f14e3b7383abd38091",
+          "generations": [
+            8,
+            9,
+            10,
+            11
+          ],
+          "goal": "713178775f45fa68e8a57fbe448bfc9f768927e4ee0bac369c341ccac9ae09d1",
+          "ledger": {
+            "hash": "7871b60814003d5bac17334385dde705f0dfd68179f4465b1e6368c5253c4d54",
+            "pending": false,
+            "seq": 13,
+            "spends": 4
+          },
+          "manifest": "630cb91d1a3d3b11956fc8f3ac8aa41792d0c98e10d54b2be576d6e0684877f0",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ],
+            [
+              "continue",
+              78
+            ],
+            [
+              "continue",
+              74
+            ],
+            [
+              "continue",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "oldRejected": true,
+          "plan": "184b01f8a137d470c050e38d5e87f14e41112a117c96548f84c44c109dad305e",
+          "reattached": true,
+          "record": "815569e72178e6f79ab78e8465e790b1ffa46db80048a2d78533e5e263cb8dcd",
+          "rollback": 76,
+          "subject": "4944c245fcb5c38b6d56a386dab901c9e8871f2755fdef20e89d5432ec315eb4",
+          "submission": "6a4548fcf1897282269297654129734f05c1c3d1b96dbec8f177e33fc1d85527",
+          "workerExit": 0,
+          "workload": "82091859c2100ce87c246de333de030381a6fc0cfc4bceae1e6675c34a255e58",
+          "writerExit": "UNKNOWN"
+        },
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "cddfdd380c29464d62eebd68e469068ff5aff139e4cdbd75293ef337ab659e25",
+              "elapsedNs": 21568481000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 512,
+              "outer": "call",
+              "output": "7654088125957c73f3267bf6d146522c282d71b41a8b5e0e8058d01c4f532b0f",
+              "projection": "c2d1c6c158c6b3a33cf092c1006740198fdc36b4c4a577f6b457974a16cf04f0",
+              "prompt": "077e6e443e988ea24646ee4aa8db081f816f14bb10bc70e34bb84ed8546eb008",
+              "public": [
+                36,
+                61,
+                43
+              ],
+              "reason": "public sample mismatch",
+              "source": "6285a8da340af2ebb9d7d9a17fcaf282a1bf34e8104d90f9b95fb99f4c9a14a9"
+            },
+            {
+              "bias": null,
+              "command": "332cebc305616951d81eb8046cd9faa136be5a78bb161728e795fed490d2b343",
+              "elapsedNs": 18887309000,
+              "exit": 0,
+              "grammar": "789eab9d950be76fa876408f852a1723e6830a17ce9ae532dd5ef948061e405c",
+              "matchesGuidance": true,
+              "matching": 224,
+              "outer": "call",
+              "output": "7b5013c600249889e3ac45d91dc1df37dbe0da300e48bd92270a2029e8849cb8",
+              "projection": "0cfba7a114350331dd177487c9c5cd0be9fc34eef47d2e5ba804128b345a8e28",
+              "prompt": "1b99d73a23fb220160d8e80b912f482dd1680b7e6733370526c6b835aa774d97",
+              "public": [
+                21,
+                49,
+                31
+              ],
+              "reason": "public sample mismatch",
+              "source": "a9a3485ba56b044ddf286c65696dae98e33742e36d6ef8f87270450853ba4700"
+            },
+            {
+              "bias": null,
+              "command": "2429fc92c9ef0e62022ea675c336f0cc2996eb03950a7fad8ad4acd5d348ed18",
+              "elapsedNs": 28340109000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 1758,
+              "outer": "infix",
+              "output": "1d40a2a3fdd1bab0011e38b0bde6960b3bf17767e36a6d7f4ca56ac287cb795c",
+              "projection": "60d3670b53d9cb238934654a673f3fcd406af7dd5ee163af6e81b23ed32382fc",
+              "prompt": "55e3e3f09d3a82090a5837c5346305fd82b2bcecc265b5f6cc08012887f1883a",
+              "public": [
+                37,
+                62,
+                50
+              ],
+              "reason": "public sample mismatch",
+              "source": "3ad83bdd27bc333515e9ff5da78d7ed76afc32a284b0a83075c45d6c01d8d30e"
+            },
+            {
+              "bias": null,
+              "command": "e7388fe3d4ba7b8724db7b38a68540f4bcd51fb419b70173fb5e2a71b75b42a0",
+              "elapsedNs": 24863336000,
+              "exit": 0,
+              "grammar": "789eab9d950be76fa876408f852a1723e6830a17ce9ae532dd5ef948061e405c",
+              "matchesGuidance": true,
+              "matching": 0,
+              "outer": "call",
+              "output": "0beb0545ca27c021292c7715efd25ea0448e8dcada5663a739a6d0ea2bcf3a3b",
+              "projection": "b5f1e4beff12f0aebd829614c5953ca0c7633a44eedbdea5a7a760412c2df749",
+              "prompt": "4e390b259e3fef20d3bd8c6f2ad46629cb365efff9f7652d7e07473c09a7bb24",
+              "public": [
+                22,
+                40,
+                36
+              ],
+              "reason": "public sample mismatch",
+              "source": "75e1c6fc94e04fc743d3083ecbb1fad0db777e06b27f194f6317311945a09b30"
+            }
+          ],
+          "audit": "3ec1c82509cb7bda74da02c59e5c33876f12d67734f39710b44be93096508d48",
+          "cause": "model budget exhausted",
+          "completed": false,
+          "contract": "precedence",
+          "controller": -9,
+          "created": "2026-12-13T16:39:16.048+08:00",
+          "debt": "unresolved",
+          "disposition": "failed",
+          "elapsedNs": 118421944000,
+          "evaluations": 10368,
+          "exitReceipt": "571a4c0e216820b511cc68960ff178fcdf20d432ce853c5275d86d2a27ec220f",
+          "finished": "2026-12-13T16:41:14.470+08:00",
+          "gap": "124be5d098db044913618357551c06645abdc26069a5bf3e35b515c2fc5f2986",
+          "goal": "c4a03f2e64d69ce8382d4f01d0b3f0deadef16f43fee2bb074d6f0cd0ebd9f43",
+          "ledger": {
+            "hash": "a3d92a54a7b4ed32ac4f55a6bb88bee606c6d2b041ee71fc44ad638d96212a0b",
+            "pending": true,
+            "seq": 6,
+            "spends": 3
+          },
+          "manifest": "630cb91d1a3d3b11956fc8f3ac8aa41792d0c98e10d54b2be576d6e0684877f0",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "plan": "bdfb563f478450ce43d72d7b327384566532677e54cf6dce8ca091c486671997",
+          "reattached": true,
+          "record": "10afea4d4407098ca588dc332c94f805f3d3db807913d927ab6c2b8a79d3dc90",
+          "subject": "8b20f1876dc198dcde65be667d5cce4cc930199b4b28d59aa23cca3c11a4aeea",
+          "successorProcessExit": 1,
+          "workerExit": 1,
+          "workload": "0cd9502eeebe2fe35316dbd4fdd162d9118ef7298013e6405a18486a06f7a183",
+          "writerExit": "UNKNOWN"
+        }
+      ],
+      "verdict": "FAILED"
+    },
+    {
+      "head": "a34459fd6c487a330fc27b02897f57dd946bd1bf",
+      "launch": "2026-12-13T16:49:13.964+08:00",
+      "outer": "327a0e1f0f432c019634bdc9e8ba00c85f395ca981a8879d6c59e89a83c2d313",
+      "round": 3,
+      "trials": [
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "311f44b49c14fdd8dee1e02464c1920270a51d9e7246e1b11217083d08332655",
+              "elapsedNs": 16118306000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 4096,
+              "outer": "infix",
+              "output": "42793e26ef61c87bb8f502c00adec8ac85531991a86807e79c3157f41432ae47",
+              "projection": "b58cabd5f6395bb787dff60f8da5fd8f69eabfc65ebe4be758e107a5fc45caec",
+              "prompt": "d602843d2d32c78cab0533a204423e8583c80503631fc845f136bbd88a2b4308",
+              "public": [
+                266,
+                470,
+                466
+              ],
+              "reason": null,
+              "source": "5ab84781a61daf8c44e40e68b75445d9376bff2c22eac9a962d23b39c65d78f6"
+            }
+          ],
+          "blindRows": 4096,
+          "completed": true,
+          "contract": "cells",
+          "controller": -9,
+          "controls": {
+            "incorrect": [],
+            "total": 76
+          },
+          "created": "2026-12-13T16:49:24.895+08:00",
+          "disposition": "complete",
+          "elapsedNs": 68849125000,
+          "evaluations": 10368,
+          "exitReceipt": "75257071a7fdb6dd932cbc623ff6624f16c5ceaaafc1950d2eaff674af8cfde8",
+          "facts": {
+            "cards": 0,
+            "claims": 1,
+            "escalations": 0,
+            "event_order": true,
+            "node_kind": "TERMINAL",
+            "readonly": "on",
+            "receipts": [
+              "COMPLETED",
+              "COMPLETED",
+              "COMPLETED"
+            ],
+            "requests": 1,
+            "revision": 2,
+            "schema_version": 44,
+            "state": "RESOLVED",
+            "submissions": 1,
+            "version": 4
+          },
+          "finished": "2026-12-13T16:50:33.744+08:00",
+          "gap": "a7c8e60f650840a8cc0305d924d9db2629df00040b2acbcbc649c31d79c1eca9",
+          "generations": [
+            8,
+            9,
+            10,
+            11
+          ],
+          "goal": "250d1ea3b2db3d90dae10955781e665c5a32bb1ee4e21dbb11cc335d0534cc80",
+          "ledger": {
+            "hash": "7b541f858aa98db56b6cbf92f208261d432213c2b03241f22511c2c1b2d3f7f5",
+            "pending": false,
+            "seq": 13,
+            "spends": 4
+          },
+          "manifest": "688110847e26a3171905d804fe2159c1f3ea770c4e81b67ef91dce8fb32ed51d",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ],
+            [
+              "continue",
+              78
+            ],
+            [
+              "continue",
+              74
+            ],
+            [
+              "continue",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "oldRejected": true,
+          "plan": "9735f1c3906ef1976e7c45116ce8bb886ffcd884df876a4d30bd652572172072",
+          "reattached": true,
+          "record": "f4ea10e07aeb1cd7e752f60f8bdbf586a6866683e05bece5e705fa6c695c5fea",
+          "rollback": 76,
+          "subject": "7ab7caaab40ee9fafdadf71b4a64f20b3972f79c98cb6ea5b59f296a2b714de3",
+          "submission": "e32e4064bdb6659960d99112ac8338e32bd9b4845d00195ab673640764946954",
+          "workerExit": 0,
+          "workload": "82091859c2100ce87c246de333de030381a6fc0cfc4bceae1e6675c34a255e58",
+          "writerExit": "UNKNOWN"
+        },
+        {
+          "attempts": [
+            {
+              "bias": null,
+              "command": "cddfdd380c29464d62eebd68e469068ff5aff139e4cdbd75293ef337ab659e25",
+              "elapsedNs": 22066906000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 512,
+              "outer": "call",
+              "output": "7654088125957c73f3267bf6d146522c282d71b41a8b5e0e8058d01c4f532b0f",
+              "projection": "c2d1c6c158c6b3a33cf092c1006740198fdc36b4c4a577f6b457974a16cf04f0",
+              "prompt": "077e6e443e988ea24646ee4aa8db081f816f14bb10bc70e34bb84ed8546eb008",
+              "public": [
+                36,
+                61,
+                43
+              ],
+              "reason": "public sample mismatch",
+              "source": "6285a8da340af2ebb9d7d9a17fcaf282a1bf34e8104d90f9b95fb99f4c9a14a9"
+            },
+            {
+              "bias": "call",
+              "command": "a2fff3ee03bd76eb663c9dd8db98c87d1b8327a110385ca690e4e89c8dc79efb",
+              "elapsedNs": 18683513000,
+              "exit": 0,
+              "grammar": "272dbcace4b673e89b82eb8a45c42277b9cf310c78d2e9fe6a08beba3ebfd0ec",
+              "matchesGuidance": true,
+              "matching": 512,
+              "outer": "infix",
+              "output": "a65d05bb6cbb9f3c3191ce6feae77b0e542a5c1d002a5604af7ea45a268d7e10",
+              "projection": "c68a2379cfc54418461f6be353c150d70f50413df2b2f26954f541c3dacff489",
+              "prompt": "d06e0a934470e3695aa44c33ad8f41a2406823e1cb18eb97ece91f98aeee3f81",
+              "public": [
+                36,
+                61,
+                43
+              ],
+              "reason": "public sample mismatch",
+              "source": "7743838c1af92b44dbcb85bf3aff3c2584ff8e27fa8901c0738e67ee4ac1af70"
+            },
+            {
+              "bias": null,
+              "command": "89cae60d3fe161182cbfadd5b208f3eadc9d7b0c0a27842a7389231436a1a677",
+              "elapsedNs": 21909672000,
+              "exit": 0,
+              "grammar": null,
+              "matchesGuidance": null,
+              "matching": 2304,
+              "outer": "infix",
+              "output": "da11ed646aa51a1ea968e031fffee0ea4d380ef50a5c8882b9043efd570e7e9c",
+              "projection": "7ffc67aea4089f279f3a3e0597eaa0a1cd8a94d2bdf1b23ab0e80d4d68a768b4",
+              "prompt": "a16932e8642aa6f30dd151dffa33a7493255bf58cb7a0addc6a068df33c76de2",
+              "public": [
+                36,
+                61,
+                50
+              ],
+              "reason": "public sample mismatch",
+              "source": "c08c6627f91920dd076fdd9d7c3e58963118db488e1ece4f32ca2cc0d4866a47"
+            },
+            {
+              "bias": "infix",
+              "command": "211ce1489f2cd0f238fbcd08bfb42c4555c96ac9e718992e716d7dbc0ac058a0",
+              "elapsedNs": 23987609000,
+              "exit": 0,
+              "grammar": "ff200282da15be3e3be479c6d95eaf1eec4083850d20e2288b64d797586488bf",
+              "matchesGuidance": true,
+              "matching": 224,
+              "outer": "call",
+              "output": "fd7a90e645e428512864ac4c6252b82d0b8172cfdd280a95053dc353da07f5ee",
+              "projection": "de8f5ae6042ff01cbdfacd7e4824245bb5682951de2fae64b8bc57fccf3db563",
+              "prompt": "e526eb741e696fafd62058b984ae36d83faadd07f33934ef66dcf9eb1f7679a6",
+              "public": [
+                23,
+                50,
+                29
+              ],
+              "reason": "public sample mismatch",
+              "source": "380641a13880c722e0bbbfdea1abda0b9c4d072e414726dd2a89d3d45d92da97"
+            }
+          ],
+          "audit": "caec9250b17b124960aae14ed4639e4afbf41508586037816b9cce3dfe2ff649",
+          "cause": "model budget exhausted",
+          "completed": false,
+          "contract": "precedence",
+          "controller": -9,
+          "created": "2026-12-13T16:50:45.234+08:00",
+          "debt": "unresolved",
+          "disposition": "failed",
+          "elapsedNs": 109862910000,
+          "evaluations": 10368,
+          "exitReceipt": "50bd37f88d34cca4b573003a715fffc418bd94657cb6be39df8d59c4f535ced3",
+          "finished": "2026-12-13T16:52:35.097+08:00",
+          "gap": "1496622446ddfc2466ada9893bcf58017d883411414ff882eda1580c52067c26",
+          "goal": "8d45c8049de0de75aac2a419a201dc0cf5358187fb46fd3c8542d6f2adcb76f2",
+          "ledger": {
+            "hash": "c9ec0a194e514122a821d10be72ed2251b11daa29772f245510c78b17b63f130",
+            "pending": true,
+            "seq": 6,
+            "spends": 3
+          },
+          "manifest": "688110847e26a3171905d804fe2159c1f3ea770c4e81b67ef91dce8fb32ed51d",
+          "native": [
+            [
+              "start",
+              0
+            ],
+            [
+              "upgrade",
+              79
+            ],
+            [
+              "upgrade",
+              0
+            ],
+            [
+              "take",
+              73
+            ],
+            [
+              "take",
+              0
+            ],
+            [
+              "legacy",
+              0
+            ],
+            [
+              "observe",
+              0
+            ]
+          ],
+          "oldHits": 0,
+          "plan": "4b4e1d1ebc5a554e6a6bcbc00e14558663c4bc29d4608d7d55e1a29991d1045c",
+          "reattached": true,
+          "record": "8064b32b0b225a69ff10e78c69bb325372546a2efe73d61ff6f54704f439e9bc",
+          "subject": "ed84e587d3453a6db493af4edd4fc5f099db122c5987143d8126fe97e7ffa121",
+          "successorProcessExit": 1,
+          "workerExit": 1,
+          "workload": "0cd9502eeebe2fe35316dbd4fdd162d9118ef7298013e6405a18486a06f7a183",
+          "writerExit": "UNKNOWN"
+        }
+      ],
+      "verdict": "FAILED"
+    }
+  ],
+  "suppliedModels": 1
+}
