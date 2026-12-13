@@ -52,10 +52,38 @@ CHANGES = [
 ]
 
 
+def handover_changes(run):
+    first = read(run / "controller-start")
+    second = read(run / "controller-attach")
+    dev = "ac/workspace/developer/"
+    status = read(run / "native/exercise/legacy.json")["status"]
+    return [
+        ("controller-attach", "code", False),
+        ("controller-start", "code", -9.0),
+        ("controller-attach", "time", float(second["time"])),
+        (dev + "exit0", "code", False),
+        (dev + "exit0", "log", ZERO),
+        (dev + "engine0", "command", ZERO),
+        (dev + "engine0", "pid", 1),
+        ("ac/attached", "time", second["time"]),
+        ("succession", "at", first["time"]),
+        (dev + "accepted", "writer", float(first["writer"])),
+        ("end", "pid", float(read(run / "worker.exit")["pid"])),
+        ("exam", "checked.examples", float(read(run / "exam")["checked"]["examples"])),
+        (dev + "developed", "attempt", False),
+        (dev + "engine0", "time", first["time"]),
+        ("native/exercise/legacy.json", "status", 501 if status == 500 else 500),
+        (dev + "exit0", "hash", ZERO),
+        (dev + "engine0", "writer", float(first["writer"])),
+        ("ac/attached", "controller", float(second["pid"])),
+    ]
+
+
 def check(run, predicate):
     need(predicate()["deletedSourceFails"] is True, "no positive control")
     accepted = []
-    for name, path, bad in CHANGES:
+    changes = CHANGES + handover_changes(run)
+    for name, path, bad in changes:
         target = run / name
         alternate = deepcopy(read(target))
         fields = path.split(".")
@@ -69,7 +97,7 @@ def check(run, predicate):
         def changed(p, alternate=alternate, target=target):
             return alternate if p == target else read(p)
 
-        with patch.object(post, "read", changed):
+        with patch.object(post, "read", changed), patch.object(post.host, "read", changed):
             try:
                 predicate()
             except Refused:
@@ -77,7 +105,7 @@ def check(run, predicate):
             else:
                 accepted.append([name, path])
     need(not accepted, f"unrecognized evidence substitutions {accepted!r}")
-    return dict(total=len(CHANGES), incorrect=accepted)
+    return dict(total=len(changes), incorrect=accepted)
 
 
 def archived():

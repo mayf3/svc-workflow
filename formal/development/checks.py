@@ -1,7 +1,7 @@
 """Independent expected receipts for typed, complete post-run comparison."""
 import os
 from uuid import UUID
-from ledger import need, pack, seal, sha, read_bytes
+from ledger import decode, digest_id, need, pack, seal, sha, read_bytes
 import host
 import pure
 from challenge import stock, encode, projection
@@ -86,12 +86,22 @@ def ac_policy(run):
 def actual_result(work, task, claim, result):
     path = work.parent.parent / ".local/share/chatgpt-local-controller/tasks/5102.log"
     need(task["log_path"] == str(path) and task["log_start"] == 0, "wrong writer stream")
-    from json import loads
-    lines = [loads(line) for line in read_bytes(path).splitlines()]
+    lines = [decode(line) for line in read_bytes(path).splitlines()]
     common = dict(sessionId=claim["session"], taskId=claim["claim"], turnId=claim["request"])
     need(len(lines) == 2 and type(lines[0].get("timestamp")) is int, "writer events")
     exact(lines, [dict(type="turn.started", timestamp=lines[0]["timestamp"], **common),
                   dict(type="result", response=seal(result), eventCount=2, **common)], "writer stream")
+
+
+def handover(first, second, engine, proof, started, attached, released, takeover, trace):
+    exact([first["code"], second["code"]], [-9, 0], "unexpected controller status")
+    exact([started["controller"], attached["controller"], released["controller"],
+           takeover["controller"], takeover["writer"], engine["writer"], engine["pid"]],
+          [pid(first["pid"]), pid(second["pid"]), second["pid"], second["pid"],
+           pid(first["writer"]), first["writer"], pid(first["engine"])], "wrong handover identity")
+    need(digest_id(first["identity"]) and digest_id(takeover["nonce"]), "identity evidence")
+    ordered([trace[6]["time"], engine["time"], first["time"], proof["at"], takeover["time"],
+             attached["time"], second["time"], trace[7]["time"]])
 
 
 def independent_input(run, plan, fixture, worker, absent, measured, started):

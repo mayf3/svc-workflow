@@ -29,11 +29,12 @@ def observe_native(run, db, plan, fixture):
         need(row["image"] == plan["images"][label] and row["evidence"] == sha(read_bytes(run / f"native-{i}")),
              "unobserved service")
     legacy = read(folder / "legacy.json")
-    need(500 <= legacy["status"] <= 599 and legacy["accepted_unchanged"] is True,
+    need(seal(legacy) == db["files"]["legacy.json"] and type(legacy["status"]) is int
+         and 500 <= legacy["status"] <= 599 and legacy["accepted_unchanged"] is True,
          "old writer not excluded")
-    need(read(folder / "upgraded.json") == dict(recovered_schema=43, schema=44,
-                                                old_routing_preserved=True, backfilled_receipts=0),
-         "upgrade outcome")
+    exact(read(folder / "upgraded.json"), dict(recovered_schema=43, schema=44,
+                                              old_routing_preserved=True, backfilled_receipts=0),
+          "upgrade outcome")
     prior = read(folder / "prior-wait.json")
     need(prior["custodyState"] == "WAITING" and prior["custodyReceiptRef"] == "original-wait"
          and binding == dict(root=seal(root), source=seal(trace[0]), plan=seal(plan),
@@ -78,32 +79,31 @@ def controller(run, request, trace):
     b = read(home / "bus")
     final = read(home / ".local/share/chatgpt-local-controller/state.json")["tasks"]
     key = str(claim["command"])
-    need(first["code"] == -9 and first["pid"] == started["controller"] != second["pid"]
-         and second["pid"] == attached["controller"] == released["controller"]
-         and second["code"] == 0 and first["state"] == seal(started)
+    engine = read(work / "engine0")
+    checks.handover(first, second, engine, proof, started, attached, released, takeover, trace)
+    exact(read(work / "accepted"), dict(writer=first["writer"], request=seal(request)), "start ack")
+    exact(read(work / "request"), request, "controller inputs")
+    exact(claim, attached["claim"], "attached claim")
+    exact(claim, released["claim"], "released claim")
+    need(first["state"] == seal(started)
          and proof["before"] == proof["after"] == first["identity"] and first["identity"]
          and first["policy"] == second["policy"], "takeover")
     need(set(t) == set(final) == {key} and t[key]["status"] == "running"
          and t[key]["handshake_at"] == claim["started"] and seal(t[key]) == claim["task"]
-         and claim == attached["claim"] == released["claim"]
          and claim["claim"] == request["intent"] == takeover["claim"]
-         and claim["request"] == seal(request) and request == read(work / "request")
+         and claim["request"] == seal(request)
          and t[key]["product_issue"] == claim["product"]
          and t[key]["launch_config"] == b["config"] and b["config"]["claim_token"] == request["intent"]
          and t[key]["cwd"] == b["config"]["cwd"] == str(work)
          and t[key]["session_id"] == final[key]["session_id"] == "sess_" + request["intent"],
          "claim lineage")
     need(first["writer"] == t[key]["pid"] == final[key]["pid"] == answer["writer"] == takeover["writer"]
-         and first["engine"] == read(work / "engine0")["pid"]
          and takeover["controller"] == second["pid"] and seal(takeover) == attached["challenge"]
-         and answer["answer"] == seal([takeover, first["writer"], answer["source"]])
-         and trace[6]["time"] <= read(work / "engine0")["time"] <= first["time"]
-         <= proof["at"] <= takeover["time"] <= attached["time"] <= second["time"] < trace[7]["time"],
+         and answer["answer"] == seal([takeover, first["writer"], answer["source"]]),
          "writer substituted")
     need(final[key]["status"] == final[key]["turn_result"] == "completed"
          and final[key]["exit_code"] is None and final[key]["exit_code_state"] == "unavailable"
          and final[key]["report_transport"] == "delivered"
-         and read(work / "accepted") == dict(writer=first["writer"], request=seal(request))
          and released["result"] == seal(answer) and released["task"] == seal(final[key])
          and released["bus"] == seal(b) and b["state"] == "CLOSED"
          and sum(x.startswith("LOCAL_AGENT_STARTED") for x in b["comments"]) == 1
@@ -190,12 +190,12 @@ def verify(run, db, plan, fixture, worker, *, absence):
     checks.independent_input(run, plan, fixture, worker, read(run / "absent"), absence, trace[0]["time"])
     report = read(run / "gap")
     miss(report, task["rows"], target)
-    need(report == prove_gap(task["rows"], target), "catalog execution differs")
+    exact(report, prove_gap(task["rows"], target), "catalog execution differs")
     req = dict(intent=seal([binding, ["development", seal(report), seal(task)]]),
                examples=examples(task["layout"]), until=plan["expires"])
     code, attempts = controller(run, req, trace)
     checked = check_source(code, task["layout"], task["seed"])
-    need(read(run / "exam") == dict(checked=checked, attempts=attempts), "lost examination")
+    exact(read(run / "exam"), dict(checked=checked, attempts=attempts), "lost examination")
     old = seal({**stock.broken(), "source": ""})
     p, opt = repair()
     need(seal(opt) == seal(read(run / "optimization")), "optimizer drift")
@@ -207,10 +207,9 @@ def verify(run, db, plan, fixture, worker, *, absence):
     need(actual == target == read(run / "consumer/ack")["result"]["output"]
          and stock.workflow(p, task["rows"], opt["mode"])[0] != target, "ablation failed")
     end = read(run / "end")
-    need(end["receipt"] == db["files"]["audit.json"] and end["ledger"] == seal(j) and end["pid"] == worker["pid"] and worker["code"] == 0
-         and end["active"] == active and end["root"] == binding["root"]
-         and trace[-1]["time"] <= end["at"] <= worker["time"] <= time.time_ns() < plan["expires"]
-         and batch([binding["root"]], {end["root"]: db["delivery_sha256"] == seal(actual)}),
+    exact(end, dict(receipt=db["files"]["audit.json"], ledger=seal(j), pid=worker["pid"],
+                    active=active, root=binding["root"], at=end["at"]), "end bindings")
+    need(worker["time"] <= time.time_ns() < plan["expires"] and batch([binding["root"]], {end["root"]: db["delivery_sha256"] == seal(actual)}),
          "end mismatch")
     return dict(programs=COUNT, evaluations=COUNT * len(ENGINES), oldHits=0, original=seal(binding),
                 source=checked["source"], attempts=len(attempts), blindRows=checked["examples"],

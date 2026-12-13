@@ -7,7 +7,7 @@ import subprocess as sp
 import sys
 import time
 
-from ledger import need, read, read_bytes, safe_dir, seal, sha, store
+from ledger import need, pack, read, read_bytes, safe_dir, seal, sha, store
 from prepare import HERE, INPUT, IMAGES, build, digest
 
 
@@ -170,15 +170,26 @@ def verify_inference(home, req):
     result = read(work / "developed")
     need(type(result["attempt"]) is int and 0 <= result["attempt"] < developer.BUDGET, "spend")
     reason, outputs = "", []
+    need(type(result["writer"]) is int and result["writer"] > 1, "missing writer")
+    engines, tick = {result["writer"]}, 0
+    members = {"accepted", "request", "challenge", "developed", "decode.py"}
     for i in range(result["attempt"] + 1):
         prompt = developer.question(req["examples"], i, reason)
         engine = read(work / f"engine{i}")
         output = read_bytes(work / f"output{i}")
         receipt = read(work / f"exit{i}")
         argv = developer.command(os.environ["LAB_MODEL_BINARY"], os.environ["LAB_WEIGHT"], prompt, i)
-        need(prompt.encode() == read_bytes(work / f"prompt{i}") and engine["input"] == sha(prompt.encode())
-             and engine["command"] == seal(argv) and engine["writer"] == result["writer"]
-             and receipt["hash"] == sha(output) and receipt["code"] == 0, "engine drift")
+        diagnostic = read_bytes(work / f"stderr{i}", 500_000)
+        members.update(f"{name}{i}" for name in ("engine", "output", "prompt", "stderr", "exit"))
+        need(type(engine["pid"]) is int and engine["pid"] > 1 and engine["pid"] not in engines
+             and type(engine["time"]) is int and tick < engine["time"] < req["until"], "engine identity")
+        engines.add(engine["pid"])
+        tick = engine["time"]
+        need(prompt.encode() == read_bytes(work / f"prompt{i}") and 0 < len(output) <= 16384
+             and pack(engine) == pack(dict(pid=engine["pid"], writer=result["writer"], time=tick,
+                                           input=sha(prompt.encode()), command=seal(argv)))
+             and pack(receipt) == pack(dict(code=0, hash=sha(output), log=sha(diagnostic))),
+             "engine drift")
         outputs.append(sha(output))
         try:
             raw = developer.source(output)
@@ -187,12 +198,13 @@ def verify_inference(home, req):
                  "public sample mismatch")
         except (Refused, UnicodeError) as exc:
             reason = str(exc) if isinstance(exc, Refused) else "non-ASCII output"
+            members.add(f"declined{i}")
             need(i < result["attempt"] and read(work / f"declined{i}") == reason, "unverified patch")
         else:
             need(i == result["attempt"] and read_bytes(work / "decode.py") == raw
                  and sha(raw) == result["source"] and sha(output) == result["output"], "source substituted")
     need(result["intent"] == req["intent"] and result["request"] == seal(req)
-         and len(list(work.glob("engine*"))) == len(outputs), "developer lineage")
+         and {path.name for path in work.iterdir()} == members, "developer lineage")
     return raw, outputs
 
 

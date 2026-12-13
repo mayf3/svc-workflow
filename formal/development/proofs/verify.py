@@ -20,12 +20,14 @@ import shared_fixture as shared  # noqa: E402
 
 BASIS = {"Classical.choice", "propext", "Quot.sound"}
 NAMES = {
+    "Transcript": 8,
     "Inquiry": 8, "Binding": 8, "Prompt": 8, "Resources": 5, "Development": 12, "Succession": 10, "Identity": 8,
     "Readback": 6, "Finite": 5, "Strategy": 11, "Gates": 8, "Recovery": 10,
     "Ranking": 4, "Bootstrap": 6, "Entry": 9, "SharedVersion": 9,
     "Transport": 5, "Replanning": 5, "ServiceTime": 9, "Batch": 7, "Observation": 4, "Uncertainty": 8, "TimingEvidence": 4,
 }
 VECTORS = {
+    "transcript": ("Transcript.coded", 1024),
     "inquiry": ("Inquiry.coded", 864),
     "ports": ("Resources.encoded", 49),
     "takeover": ("Succession.encoded", 64),
@@ -199,7 +201,20 @@ def differential(v):
     compare(v["takeover"], [int(recovery(*(bool(i & 1 << n) for n in range(6))))
                             for i in range(64)], "developer takeover")
     from itertools import product
+    from checks import exact, ordered
     from mission import native_until_readback
+    transcripts = []
+    for code in [0, False, 0.0, None]:
+        for log, *times in product([1, 2, 3, 2.0], repeat=4):
+            try:
+                exact([code, log], [0, 2], "transcript")
+                ordered(times)
+            except Refused:
+                transcripts.append(0)
+            else:
+                transcripts.append(1)
+    require(sum(transcripts) == 1, "one valid strictly increasing transcript")
+    compare(v["transcript"], transcripts, "typed exit, exact diagnostics and ordering")
     decisions = []
     for name in ("upgrade", "take", "continue", "observe"):
         for tape in product((0, 73, 74, 78, 79, 99), repeat=3):

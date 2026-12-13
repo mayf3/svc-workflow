@@ -55,8 +55,20 @@ def read_bytes(path, maximum=4_000_000):
     return body
 
 
+def decode(raw):
+    def unique(pairs):
+        obj = dict(pairs)
+        need(len(obj) == len(pairs), "ambiguous evidence")
+        return obj
+
+    def invalid(_):
+        raise Refused("non-finite evidence")
+
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
+
+
 def read(path):
-    return json.loads(read_bytes(path))
+    return decode(read_bytes(path))
 
 
 def store(path, value, *, replace=False):
@@ -143,10 +155,14 @@ def initialize(folder, grant, baseline):
     return seal(start)
 
 
+def digest_id(ref):
+    return (type(ref) is str and len(ref) == 64 and ref != "0" * 64
+            and all(c in "0123456789abcdef" for c in ref))
+
+
 def advance(s, event, ref, proof):
     """Pure validated successor. An unknown operation stays pending until reconciliation."""
-    need(type(ref) is str and len(ref) == 64 and all(c in "0123456789abcdef" for c in ref),
-         "unbound event")
+    need(digest_id(ref), "unbound event")
     n = s["seq"] + 1
     t = {**s, "seq": n}
     if event == "reserve":
@@ -154,7 +170,9 @@ def advance(s, event, ref, proof):
              "spent, pending or over budget")
         t.update(pending=ref, spends=[*s["spends"], ref])
     elif event == "settle":
-        need(s["pending"] == ref and proof.get("observed") is True, "unreconciled")
+        need(s["pending"] == ref and proof.get("observed") is True
+             and set(proof) == {"evidence", "observed"} and digest_id(proof.get("evidence")),
+             "unreconciled")
         t.update(pending=None)
     elif event == "attach":
         need(s["pending"] == ref and recovery(**proof) == Route.ATTACH, "cannot take over")
@@ -203,4 +221,4 @@ def release_file(folder, digest):
     path = folder / digest
     data = read_bytes(path)
     need(sha(data) == digest, "mixed or changed release")
-    return json.loads(data)
+    return decode(data)

@@ -64,6 +64,8 @@ def complete(root, request, attempt, reason):
             raise
     need(len(output) <= 16384 and len(log) <= 500_000, "engine limits")
     store(root / f"output{attempt}", output)
+    # Private diagnostics are part of the local transcript only.
+    store(root / f"stderr{attempt}", log)
     store(root / f"exit{attempt}", dict(code=engine.returncode, hash=sha(output), log=sha(log)))
     need(engine.returncode == 0, "engine failed")
     return output

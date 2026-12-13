@@ -54,7 +54,11 @@ class Contract(unittest.TestCase):
         self.assertRaises(Refused, self.j.access, seal(pending), "reserve", self.old)
         self.assertRaises(Refused, self.j.access, seal(pending), "settle", self.new)
         self.assertRaises(Refused, self.j.access, seal(pending), "settle", self.old, observed=True)
-        settled = self.j.access(seal(pending), "settle", self.new, observed=True)
+        for bad in [None, "a", True, "0" * 64]:
+            self.assertRaises(Refused, self.j.access, seal(pending), "settle", self.new,
+                              observed=True, evidence=bad)
+        settled = self.j.access(seal(pending), "settle", self.new, observed=True,
+                                evidence=seal(["readback", self.new]))
         self.assertRaises(Refused, self.j.access, seal(settled), "reserve", self.new)
         store(self.dir / "journal", before, replace=True)
         self.assertRaises(Refused, self.j.access, seal(settled))
@@ -102,6 +106,17 @@ class Contract(unittest.TestCase):
         self.assertRaises(Refused, release_file, self.dir, self.new)
         target.unlink()
         self.assertRaises(FileNotFoundError, self.j.access, self.head)
+
+    def test_unambiguous_readback(self):
+        from checks import exact, ordered
+        from ledger import decode
+        for text in [b'{"code":1,"code":0}', b'{"next":{"pid":1,"pid":12}}', b'[NaN]', b'Infinity']:
+            self.assertRaises(Refused, decode, text)
+        for value in [False, 0.0, "0", None]:
+            self.assertRaises(Refused, exact, {"code": value}, {"code": 0}, "typed")
+        ordered([1, 2, 3])
+        for ticks in [[1, 2, 2], [1, 2, 1], [0, 1], [True, 2], [1, 2.0]]:
+            self.assertRaises(Refused, ordered, ticks)
 
     def test_negative_catalog(self):
         cases, goal = challenge.stock.fixtures(8)
