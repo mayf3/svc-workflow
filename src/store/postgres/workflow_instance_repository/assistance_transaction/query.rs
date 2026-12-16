@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::domain::workflow_instance::assistance::DecisionCohort;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistanceNodeSummary {
@@ -21,6 +23,10 @@ pub struct AssistanceCaseView {
     pub governance_terminal_proof: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prerequisite_readiness: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_command_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_cohort: Option<DecisionCohort>,
     pub assistance_case_id: Uuid,
     pub workflow_instance_id: Uuid,
     pub node_visit_id: Uuid,
@@ -75,6 +81,8 @@ impl TryFrom<AssistanceViewRow> for AssistanceCaseView {
             governance_binding: None,
             governance_terminal_proof: None,
             prerequisite_readiness: None,
+            request_command_id: None,
+            decision_cohort: None,
             assistance_case_id: row.assistance_case_id,
             workflow_instance_id: row.workflow_instance_id,
             node_visit_id: row.node_visit_id,
@@ -417,6 +425,31 @@ pub(crate) async fn get_assistance_case(
     }
     let current_owner:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM domain_role_bindings b JOIN domains d USING(domain_id) JOIN principals p ON p.principal_id=b.principal_id WHERE b.domain_id=$1 AND b.principal_id=$2 AND b.role_key='DOMAIN_OWNER' AND b.enabled AND d.enabled AND p.enabled)").bind(view.domain_id).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
     if current_owner {
+        let (request_command_id, managed): (Uuid, Option<bool>) = sqlx::query_as(
+            "SELECT c.request_command_id, b.managed
+             FROM workflow_assistance_cases c
+             LEFT JOIN workflow_m5_case_births b
+               ON b.assistance_case_id=c.assistance_case_id
+              AND b.domain_id=$2
+              AND b.workflow_instance_id=$3
+              AND b.node_visit_id=$4
+              AND b.request_command_id=c.request_command_id
+              AND b.rule_version=1
+             WHERE c.assistance_case_id=$1",
+        )
+        .bind(case_id)
+        .bind(view.domain_id)
+        .bind(view.workflow_instance_id)
+        .bind(view.node_visit_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?;
+        view.request_command_id = Some(request_command_id);
+        view.decision_cohort = Some(match managed {
+            Some(true) => DecisionCohort::Managed,
+            Some(false) => DecisionCohort::Legacy,
+            None => DecisionCohort::Unknown,
+        });
         view.owner_obligation =
             super::super::owner_obligation::case_projection::project(&mut tx, case_id).await?;
     }
