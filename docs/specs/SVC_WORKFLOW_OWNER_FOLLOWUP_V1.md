@@ -1,7 +1,7 @@
 ---
 spec_id: SVC_WORKFLOW_OWNER_FOLLOWUP_V1
 title: 原求助单的责任复核与受信证据导入
-status: proposed
+status: accepted
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -53,7 +53,7 @@ owners:
 
 ## 3. 权威与依赖
 
-本仓权威均固定于头部 `candidate_base`，Product V17、Architecture v0.4.11 及其保留的 CTR-P14-003、CTR-A48-004 优先。执行控制 V3、Owner 责任 V3、治理子单 V2、决定交接 V1（ADH）及授权 V1（M5B）继续支配原事务、旧案规则、可见性、凭据和时限。`NEW` 只增加独立的责任复核和来源导入决定，不取代上述任何条款。配套 Core 新提案 `AGENT_CORE_WORKFLOW_OWNER_FOLLOWUP_V1` 是待验证的对端依赖，本仓不签发其权限。双方各自接受、合入主干并固定兼容实现后方可按第 12 节启用。本文提案阶段只交审。
+本仓权威均固定于头部 `candidate_base`，Product V17、Architecture v0.4.11 及其保留的 CTR-P14-003、CTR-A48-004 优先。执行控制 V3、Owner 责任 V3、治理子单 V2、决定交接 V1（ADH）及授权 V1（M5B）继续支配原事务、旧案规则、可见性、凭据和时限。`NEW` 只增加独立的责任复核和来源导入决定，不取代上述任何条款。配套 Core 新提案 `AGENT_CORE_WORKFLOW_OWNER_FOLLOWUP_V1` 是待验证的对端依赖，本仓不签发其权限。双方各自接受、合入主干并固定兼容实现后方可按第 12 节启用。本规格已由仓库所有者 `mayf3` 于 2026-12-16 接受；双方合入主干并完成 Stage 2 兼容实现与隔离验收后方可按第 12 节启用。
 
 ## 4. 当前状态
 
@@ -175,7 +175,7 @@ OPEN_OWNER_DECISIONS = NONE
 NORMATIVE_TBD = NONE
 UNRESOLVED_AUTHORITY_CONFLICT = NONE
 PARTIAL_SUPERSESSION = NONE
-READY_TO_MARK_ACCEPTED = NO
+READY_TO_MARK_ACCEPTED = YES
 ```
 
-独立审查、配套版本与实际受信来源均须另附证据。缺失时保留相应验收缺口。
+本规格已由仓库所有者 `mayf3` 于 2026-12-16 完成独立审查并接受；配套合入与 Stage 2 隔离验收证据在实施阶段补齐，配套版本与实际受信来源仍须另附证据，缺失时保留相应验收缺口。
