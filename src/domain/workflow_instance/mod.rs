@@ -13,3 +13,4 @@ pub mod import;
 pub mod recovery;
 
 pub mod governance_child;
+pub mod owner_followup;
