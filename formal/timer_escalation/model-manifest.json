@@ -1,0 +1,16 @@
+{
+  "schema": "svc-workflow-timer-escalation-models/v1",
+  "toolchain": "leanprover/lean4:v4.19.0",
+  "models": [
+    {
+      "module": "WorkflowTimer",
+      "namespace": "SvcWorkflow.WorkflowTimer",
+      "imports": ["Std"]
+    }
+  ],
+  "implementation_context": [
+    "docs/specs/SVC_WORKFLOW_TIMER_ESCALATION_V1.md",
+    "src/store/postgres/outbox.rs",
+    "src/forum_sync.rs"
+  ]
+}

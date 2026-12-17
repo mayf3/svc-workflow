@@ -35,6 +35,8 @@ jobs:
         run: python3 formal/reliability/verify_unified.py --lean lean
       - name: Verify cross-repo handoff & T7/personal bridge models
         run: python3 formal/handoff/verify_bridge.py --lean lean
+      - name: Verify Workflow Timer & HR Escalation models
+        run: python3 formal/timer_escalation/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/timer_escalation"
       - name: Preserve verification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
