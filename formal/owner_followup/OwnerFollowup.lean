@@ -320,7 +320,7 @@ def projectOwnerFollowupAt (o : Obligation) (coords : Nat)
 theorem nextCheckAfter_le_deadline (base deadlineAt : Nat) :
     nextCheckAfter base deadlineAt ≤ deadlineAt := by
   unfold nextCheckAfter
-  omega
+  exact Nat.min_le_right _ _
 
 theorem effective_past_deadline_is_gov_required (o : Obligation) (now : Nat)
     (hdead : o.deadlineAt ≤ now) (hnot : o.state ≠ .govRequired) :
@@ -380,28 +380,79 @@ theorem plan_progress_allocation_round_bounded (o : Obligation) (inp : ProgressI
   split at h
   · cases h
   · split at h
-    · cases hown : inp.currentOwner <;> cases hnr : nextRoundBounded o.round <;> simp [hown, hnr] at h
-      split at h
-      · injection h with heq; subst heq; exact nextRoundBounded_in_range o.round _ hnr
-      · cases h
-    · split at h
-      · cases hown : inp.currentOwner <;> cases hnr : nextRoundBounded o.round <;> simp [hown, hnr] at h
-        split at h
-        · split at h
-          · injection h with heq; subst heq; exact nextRoundBounded_in_range o.round _ hnr
-          · cases h
-        · split at h
-          · cases h
-          · injection h with heq; subst heq; exact nextRoundBounded_in_range o.round _ hnr
-      · cases hown : inp.currentOwner <;> simp [hown] at h
-        split at h
-        · cases h
-        · split at h
-          · cases h
-          · cases hnr : nextRoundBounded o.round <;> simp [hnr] at h
-            split at h
-            · injection h with heq; subst heq; exact nextRoundBounded_in_range o.round _ hnr
-            · injection h with heq; subst heq; exact nextRoundBounded_in_range o.round _ hnr
+    · -- deadline reached
+      cases hown : inp.currentOwner with
+      | none => simp [hown] at h
+      | some w =>
+          cases hnr : nextRoundBounded o.round with
+          | none => simp [hown, hnr] at h
+          | some nr =>
+              have hnr' : nextRoundBounded o.round = some nr := hnr
+              simp only [hown, hnr'] at h
+              split at h
+              · simp only [] at h
+                injection h with heq
+                subst heq
+                exact nextRoundBounded_in_range o.round _ hnr'
+              · simp at h
+    · -- before deadline
+      cases hown : inp.currentOwner with
+      | none => simp [hown, ownerFenceMatches] at h
+      | some w =>
+          cases hnr : nextRoundBounded o.round with
+          | none =>
+              simp only [hown, hnr] at h
+              split at h <;> simp at h
+          | some nr =>
+              have hnr' : nextRoundBounded o.round = some nr := hnr
+              simp only [hown, hnr'] at h
+              split at h
+              · -- owner fence mismatch
+                split at h
+                · -- cap reached
+                  split at h
+                  · simp only [] at h
+                    injection h with heq
+                    subst heq
+                    exact nextRoundBounded_in_range o.round _ hnr'
+                  · simp at h
+                · -- cap not reached
+                  split at h
+                  · simp at h
+                  · simp only [] at h
+                    injection h with heq
+                    subst heq
+                    exact nextRoundBounded_in_range o.round _ hnr'
+              · -- owner fence matches
+                split at h
+                · simp at h
+                · cases hnext : o.nextCheckAt with
+                  | none =>
+                      simp only [hnext] at h
+                      split at h
+                      · simp at h
+                      · split at h
+                        · simp only [] at h
+                          injection h with heq
+                          subst heq
+                          exact nextRoundBounded_in_range o.round _ hnr'
+                        · simp only [] at h
+                          injection h with heq
+                          subst heq
+                          exact nextRoundBounded_in_range o.round _ hnr'
+                  | some nc =>
+                      simp only [hnext] at h
+                      split at h
+                      · simp at h
+                      · split at h
+                        · simp only [] at h
+                          injection h with heq
+                          subst heq
+                          exact nextRoundBounded_in_range o.round _ hnr'
+                        · simp only [] at h
+                          injection h with heq
+                          subst heq
+                          exact nextRoundBounded_in_range o.round _ hnr'
 
 theorem unresolved_delivery_never_allocates_new_round (o : Obligation) (inp : ProgressInput)
     (hunres : inp.unresolvedForCurrentOwner = true) :
@@ -413,9 +464,9 @@ theorem unresolved_delivery_never_allocates_new_round (o : Obligation) (inp : Pr
     · cases inp.currentOwner <;> cases nextRoundBounded o.round <;> simp [hunres]
     · split
       · cases inp.currentOwner <;> cases nextRoundBounded o.round <;> simp [hunres]
-        split <;> simp
+        repeat first | rfl | simp [hunres] | split
       · cases inp.currentOwner <;> simp [hunres]
-        split <;> simp
+        repeat first | rfl | simp [hunres] | split
 
 theorem epoch_mismatch_breaks_owner_fence (owner : Nat) (e1 e2 : Nat) (hne : e1 ≠ e2) :
     ownerFenceMatches (some owner) e1 (some owner) e2 = false := by
@@ -451,15 +502,21 @@ theorem claim_caps_lease_and_increments_attempts (r r' : Round) (now lease : Nat
   split at hclaim
   · cases hclaim
   · rename_i hcond
-    cases hnd : r.nextDeliveryAt <;> simp [hnd] at hclaim
-    split at hclaim
-    · injection hclaim with heq
-      subst heq
-      refine ⟨rfl, ?_, rfl, now + Nat.min lease maxDeliveryLeaseSeconds, rfl, ?_⟩
-      · simp [Bool.or_eq_true] at hcond
-        omega
-      · omega
-    · cases hclaim
+    cases hnd : r.nextDeliveryAt with
+    | none => simp [hnd] at hclaim
+    | some nd =>
+        simp only [hnd] at hclaim
+        split at hclaim
+        · rename_i hdue
+          injection hclaim with heq
+          subst heq
+          refine ⟨rfl, ?_, rfl, now + Nat.min lease maxDeliveryLeaseSeconds, rfl, ?_⟩
+          · simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hcond
+            dsimp only
+            omega
+          · dsimp only
+            exact Nat.add_le_add_left (Nat.min_le_right _ _) now
+        · cases hclaim
 
 theorem third_attempt_failure_exhausts_round (r : Round) (now : Nat)
     (hinflight : r.deliveryState = .inFlight)
