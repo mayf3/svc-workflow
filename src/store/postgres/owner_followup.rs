@@ -14,13 +14,17 @@
 //! an independent batch quota. Every row is written in its own transaction so
 //! a failure releases its locks for the next pass.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::domain::workflow_instance::owner_followup::{
-    freeze_delivery, initial_plan, plan_progress, FollowupCoordinates, FollowupError,
-    FollowupObligation, FollowupReason, FollowupRound, FollowupState, ProgressInput, ProgressPlan,
+    freeze_delivery, initial_plan, is_unresolved_delivery, plan_progress, project_owner_followup_at,
+    FollowupCoordinates, FollowupError, FollowupGapFacts, FollowupObligation, FollowupReason,
+    FollowupRound, FollowupState, OwnerFollowupProjection, ProgressInput, ProgressPlan,
     RoundDeliveryState,
 };
 
@@ -381,6 +385,310 @@ pub async fn list_rounds(
     .await
     .map_err(storage)?;
     rows.into_iter().map(RoundRow::try_into_domain).collect()
+}
+
+/// Compose CTR-OF-006 projection from R-scoped facts. This is the pure seam
+/// used by the read projection so visibility, owner-change isolation and gap
+/// priority are unit-testable without a database.
+fn compose_projection(
+    coordinates: FollowupCoordinates,
+    obligation: Option<FollowupObligation>,
+    rounds: &[FollowupRound],
+    fence: OwnerFence,
+    actor: Uuid,
+    now: DateTime<Utc>,
+    source_unverified: bool,
+    no_disposition: bool,
+) -> OwnerFollowupProjection {
+    // Only the primary-DB current enabled Owner may receive either new field.
+    if fence.owner_principal_id != Some(actor) {
+        return OwnerFollowupProjection::default();
+    }
+    let delivery_unknown = rounds
+        .iter()
+        .filter(|row| row.coordinates == coordinates)
+        .any(is_unresolved_delivery);
+    project_owner_followup_at(
+        obligation.as_ref(),
+        coordinates,
+        Some(actor),
+        fence.eligibility_epoch,
+        now,
+        FollowupGapFacts {
+            delivery_unknown,
+            source_unverified,
+            no_disposition,
+        },
+    )
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LatestRouting {
+    decision_revision: i32,
+    classification: String,
+    evidence_refs: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EvidenceReference {
+    source_type: String,
+    id: String,
+}
+
+/// A Case is source-unverified when strict CTR-OF-001 attribution has no
+/// matching birth (UNKNOWN), or a latest PERSONAL_DECISION routing has no
+/// currently valid independent source edition for each referenced source.
+async fn source_unverified(
+    tx: &mut Transaction<'_, Postgres>,
+    coordinates: FollowupCoordinates,
+    now: DateTime<Utc>,
+) -> Result<bool, FollowupError> {
+    let managed: Option<Option<bool>> = sqlx::query_scalar(
+        "SELECT b.managed
+           FROM workflow_assistance_cases c
+           JOIN workflow_instances wi ON wi.workflow_instance_id = c.workflow_instance_id
+           LEFT JOIN workflow_m5_case_births b
+             ON b.assistance_case_id = c.assistance_case_id
+            AND b.domain_id = wi.domain_id
+            AND b.workflow_instance_id = c.workflow_instance_id
+            AND b.node_visit_id = c.node_visit_id
+            AND b.request_command_id = c.request_command_id
+            AND b.rule_version = 1
+          WHERE c.assistance_case_id = $1
+            AND c.workflow_instance_id = $2
+            AND c.node_visit_id = $3
+            AND wi.domain_id = $4",
+    )
+    .bind(coordinates.assistance_case_id)
+    .bind(coordinates.workflow_instance_id)
+    .bind(coordinates.node_visit_id)
+    .bind(coordinates.domain_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(managed) = managed else {
+        return Ok(true);
+    };
+    let Some(managed) = managed else {
+        return Ok(true);
+    };
+    if !managed {
+        return Ok(false);
+    }
+
+    let routing: Option<LatestRouting> = sqlx::query_as(
+        "SELECT decision_revision, classification, evidence_refs
+           FROM workflow_decision_routings
+          WHERE assistance_case_id = $1
+            AND domain_id = $2
+            AND workflow_instance_id = $3
+            AND node_visit_id = $4
+          ORDER BY decision_revision DESC
+          LIMIT 1",
+    )
+    .bind(coordinates.assistance_case_id)
+    .bind(coordinates.domain_id)
+    .bind(coordinates.workflow_instance_id)
+    .bind(coordinates.node_visit_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(routing) = routing else {
+        return Ok(false);
+    };
+    if routing.classification != "PERSONAL_DECISION" {
+        return Ok(false);
+    }
+    let refs: Vec<EvidenceReference> =
+        match serde_json::from_value(routing.evidence_refs.clone()) {
+            Ok(refs) => refs,
+            Err(_) => return Ok(true),
+        };
+    if refs.is_empty() {
+        return Ok(true);
+    }
+    let mut seen = HashSet::new();
+    for reference in refs {
+        if reference.source_type.trim().is_empty()
+            || reference.id.trim().is_empty()
+            || !seen.insert((reference.source_type.clone(), reference.id.clone()))
+        {
+            return Ok(true);
+        }
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1
+                  FROM workflow_m5_escalation_sources s
+                  JOIN workflow_m5_escalation_authorities a
+                    ON a.authority_ref = s.authority_ref
+                   AND a.domain_id = s.domain_id
+                   AND a.assistance_case_id = s.assistance_case_id
+                   AND a.workflow_instance_id = s.workflow_instance_id
+                   AND a.node_visit_id = s.node_visit_id
+                   AND a.decision_revision = s.decision_revision
+                   AND a.verifier_id = s.verified_by
+                   AND a.owner_id = s.owner_id
+                   AND a.source_type = s.source_type
+                   AND a.source_id = s.source_id
+                   AND a.source_version = s.source_version
+                   AND a.human_principal_id = s.human_principal_id
+                   AND a.designation_epoch = s.designation_epoch
+                   AND a.workflow_state_version = s.workflow_state_version
+                   AND a.question_draft_digest = s.question_draft_digest
+                  JOIN workflow_decision_routings r
+                    ON r.assistance_case_id = a.assistance_case_id
+                   AND r.decision_revision = a.decision_revision
+                   AND r.domain_id = a.domain_id
+                   AND r.workflow_instance_id = a.workflow_instance_id
+                   AND r.node_visit_id = a.node_visit_id
+                   AND r.question_draft_digest = a.question_draft_digest
+                  JOIN workflow_m5_epochs g
+                    ON g.domain_id = a.domain_id
+                   AND g.eligibility_epoch = a.eligibility_epoch
+                  JOIN principals p
+                    ON p.principal_id = a.verifier_id
+                   AND p.enabled
+                  JOIN domain_role_bindings b
+                    ON b.principal_id = p.principal_id
+                   AND b.domain_id = a.domain_id
+                   AND b.enabled
+                   AND b.role_key = 'DOMAIN_MEMBER'
+                  JOIN workflow_assistance_cases c
+                    ON c.assistance_case_id = a.assistance_case_id
+                   AND c.workflow_instance_id = a.workflow_instance_id
+                   AND c.node_visit_id = a.node_visit_id
+                  JOIN workflow_instances w
+                    ON w.workflow_instance_id = a.workflow_instance_id
+                   AND w.domain_id = a.domain_id
+                   AND w.current_context_revision_id = a.context_revision_id
+                   AND w.workflow_state_version = a.workflow_state_version
+                  JOIN workflow_context_revisions ctx
+                    ON ctx.workflow_instance_id = w.workflow_instance_id
+                   AND ctx.context_revision_id = a.context_revision_id
+                  JOIN LATERAL (
+                      SELECT count(*) AS matched
+                        FROM (VALUES
+                          (s.acceptance_ref, 'ACCEPTANCE', c.request_payload_digest,
+                           'VERIFY_ORIGINAL_GOAL', 'GOAL_CONFIRMED'),
+                          (s.attempt_result_ref, 'ATTEMPT_RESULT', a.question_draft_digest,
+                           'EVALUATE_OPTIONS', 'NO_DELEGABLE_OPTION'),
+                          (s.non_coverage_ref, 'NON_COVERAGE', ctx.payload_digest,
+                           'CHECK_PRIOR_DECISIONS', 'NO_APPLICABLE_DECISION'),
+                          (s.necessity_ref, 'NECESSITY', a.question_draft_digest,
+                           'CHECK_HUMAN_REQUIREMENT', s.need)
+                        ) AS required(id, kind, subject_digest, operation, outcome)
+                        JOIN workflow_m5_escalation_facts f
+                          ON f.proof_ref = required.id
+                         AND f.kind = required.kind
+                         AND f.authority_ref = a.authority_ref
+                         AND f.domain_id = a.domain_id
+                         AND f.subject_digest = required.subject_digest
+                         AND f.operation = required.operation
+                         AND f.outcome = required.outcome
+                         AND NOT f.revoked
+                         AND f.valid_from <= $6
+                         AND (f.expires_at IS NULL OR f.expires_at > $6)
+                  ) proof ON proof.matched = 4
+                 WHERE s.assistance_case_id = $1
+                   AND s.decision_revision = $2
+                   AND s.source_type = $3
+                   AND s.source_id = $4
+                   AND s.domain_id = $5
+                   AND NOT s.revoked
+                   AND s.valid_from <= $6
+                   AND (s.expires_at IS NULL OR s.expires_at > $6)
+                   AND NOT a.revoked
+                   AND a.valid_from <= $6
+                   AND a.expires_at > $6
+                   AND NOT EXISTS (
+                     SELECT 1 FROM workflow_m5_escalation_authorities newer
+                      WHERE newer.assistance_case_id = a.assistance_case_id
+                        AND newer.decision_revision = a.decision_revision
+                        AND newer.source_type = a.source_type
+                        AND newer.source_id = a.source_id
+                        AND newer.source_version > a.source_version)
+            )",
+        )
+        .bind(coordinates.assistance_case_id)
+        .bind(routing.decision_revision)
+        .bind(&reference.source_type)
+        .bind(&reference.id)
+        .bind(coordinates.domain_id)
+        .bind(now)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(storage)?;
+        if !valid {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Still open with no governance child binding, owner obligation intent or
+/// managed responsibility: there is no effective disposition yet.
+async fn no_disposition(
+    tx: &mut Transaction<'_, Postgres>,
+    coordinates: FollowupCoordinates,
+) -> Result<bool, FollowupError> {
+    let value: Option<bool> = sqlx::query_scalar(
+        "SELECT c.status = 'OWNER_PENDING'
+            AND NOT EXISTS (
+                SELECT 1 FROM workflow_governance_child_bindings b
+                 WHERE b.assistance_case_id = c.assistance_case_id)
+            AND NOT EXISTS (
+                SELECT 1 FROM workflow_owner_obligation_intents i
+                 WHERE i.case_id = c.assistance_case_id)
+            AND NOT EXISTS (
+                SELECT 1 FROM workflow_owner_managed_instances m
+                 WHERE m.case_id = c.assistance_case_id)
+           FROM workflow_assistance_cases c
+           JOIN workflow_instances wi
+             ON wi.workflow_instance_id = c.workflow_instance_id
+          WHERE c.assistance_case_id = $1
+            AND c.workflow_instance_id = $2
+            AND c.node_visit_id = $3
+            AND wi.domain_id = $4",
+    )
+    .bind(coordinates.assistance_case_id)
+    .bind(coordinates.workflow_instance_id)
+    .bind(coordinates.node_visit_id)
+    .bind(coordinates.domain_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(value.unwrap_or(false))
+}
+
+/// CTR-OF-006 read projection for one original Case R inside the caller's
+/// existing snapshot transaction.
+///
+/// Reuses the CTR-OF-005 primary-DB Owner/epoch fence, database clock,
+/// obligation and round hooks. It never writes, sends, allocates a round,
+/// changes `ownerObligation`, or exposes either new field to an unauthorized
+/// caller.
+pub async fn project_owner_followup(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    coordinates: FollowupCoordinates,
+) -> Result<OwnerFollowupProjection, FollowupError> {
+    let obligation = load_obligation(tx, coordinates.assistance_case_id).await?;
+    let rounds = list_rounds(tx, coordinates.assistance_case_id).await?;
+    let fence = current_owner_fence(tx, coordinates.domain_id).await?;
+    let now = database_now(tx).await?;
+    let source_unverified = source_unverified(tx, coordinates, now).await?;
+    let no_disposition = no_disposition(tx, coordinates).await?;
+    Ok(compose_projection(
+        coordinates,
+        obligation,
+        &rounds,
+        fence,
+        actor,
+        now,
+        source_unverified,
+        no_disposition,
+    ))
 }
 
 async fn insert_obligation(
@@ -971,5 +1279,217 @@ mod tests {
         assert_eq!(row.attempt_count, 2);
         assert_eq!(row.coordinates, coords);
         assert_eq!(row.owner_principal_id, owner);
+    }
+
+    fn projection_coords() -> FollowupCoordinates {
+        FollowupCoordinates {
+            domain_id: Uuid::new_v4(),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: Uuid::new_v4(),
+            assistance_case_id: Uuid::new_v4(),
+        }
+    }
+
+    fn projection_fence(owner: Option<Uuid>, epoch: i64) -> OwnerFence {
+        OwnerFence {
+            owner_principal_id: owner,
+            eligibility_epoch: epoch,
+        }
+    }
+
+    fn projection_obligation(
+        coords: FollowupCoordinates,
+        owner: Uuid,
+        epoch: i64,
+        state: FollowupState,
+        round: u8,
+    ) -> FollowupObligation {
+        FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: epoch,
+            round,
+            state,
+            reason: if state == FollowupState::GovRequired {
+                FollowupReason::Deadline
+            } else {
+                FollowupReason::Recheck
+            },
+            deadline_at: t(60),
+            next_check_at: if state == FollowupState::GovRequired {
+                None
+            } else {
+                Some(t(30))
+            },
+            created_at: t(0),
+            updated_at: t(15),
+        }
+    }
+
+    #[test]
+    fn ctr_of_006_store_projection_visibility_and_owner_change_isolation() {
+        use crate::domain::workflow_instance::owner_followup::OwnerFollowupGapKind;
+
+        let coords = projection_coords();
+        let old_owner = Uuid::new_v4();
+        let new_owner = Uuid::new_v4();
+        let obligation = projection_obligation(
+            coords,
+            old_owner,
+            2,
+            FollowupState::Pending,
+            1,
+        );
+
+        let own = compose_projection(
+            coords,
+            Some(obligation.clone()),
+            &[],
+            projection_fence(Some(old_owner), 2),
+            old_owner,
+            t(20),
+            false,
+            false,
+        );
+        assert_eq!(own.owner_followup.as_ref().unwrap().round, 1);
+        assert!(own.owner_followup_gap.is_none());
+
+        // An actor who is not the current enabled Owner receives nothing.
+        let unauthorized = compose_projection(
+            coords,
+            Some(obligation.clone()),
+            &[],
+            projection_fence(Some(old_owner), 2),
+            new_owner,
+            t(20),
+            true,
+            true,
+        );
+        assert_eq!(unauthorized, OwnerFollowupProjection::default());
+
+        // The replacement Owner sees only the takeover gap, never the old round.
+        let takeover = compose_projection(
+            coords,
+            Some(obligation.clone()),
+            &[],
+            projection_fence(Some(new_owner), 3),
+            new_owner,
+            t(20),
+            true,
+            true,
+        );
+        assert!(takeover.owner_followup.is_none());
+        let gap = takeover.owner_followup_gap.expect("takeover gap");
+        assert_eq!(gap.kind, OwnerFollowupGapKind::AuthorityMissing);
+
+        // A -> B -> A with a newer epoch still hides the old round.
+        let restored = compose_projection(
+            coords,
+            Some(obligation),
+            &[],
+            projection_fence(Some(old_owner), 4),
+            old_owner,
+            t(20),
+            false,
+            false,
+        );
+        assert!(restored.owner_followup.is_none());
+        assert_eq!(
+            restored.owner_followup_gap.unwrap().kind,
+            OwnerFollowupGapKind::AuthorityMissing
+        );
+    }
+
+    #[test]
+    fn ctr_of_006_store_projection_prioritizes_unresolved_delivery_over_source() {
+        use crate::domain::workflow_instance::owner_followup::OwnerFollowupGapKind;
+
+        let coords = projection_coords();
+        let owner = Uuid::new_v4();
+        let obligation = projection_obligation(
+            coords,
+            owner,
+            1,
+            FollowupState::Pending,
+            1,
+        );
+
+        let mut in_flight = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(15),
+        )
+        .unwrap();
+        in_flight.attempt_count = 1;
+        in_flight.delivery_state = RoundDeliveryState::InFlight;
+        let with_unresolved = compose_projection(
+            coords,
+            Some(obligation.clone()),
+            &[in_flight],
+            projection_fence(Some(owner), 1),
+            owner,
+            t(20),
+            true,
+            true,
+        );
+        assert_eq!(
+            with_unresolved.owner_followup_gap.unwrap().kind,
+            OwnerFollowupGapKind::DeliveryUnknown
+        );
+
+        let mut acked = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(15),
+        )
+        .unwrap();
+        acked.attempt_count = 1;
+        acked.delivery_state = RoundDeliveryState::Acked;
+        acked.acked_at = Some(t(16));
+        let resolved_delivery = compose_projection(
+            coords,
+            Some(obligation.clone()),
+            &[acked],
+            projection_fence(Some(owner), 1),
+            owner,
+            t(20),
+            true,
+            true,
+        );
+        assert_eq!(
+            resolved_delivery.owner_followup_gap.unwrap().kind,
+            OwnerFollowupGapKind::SourceUnverified
+        );
+
+        let unattempted = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(15),
+        )
+        .unwrap();
+        let no_gap = compose_projection(
+            coords,
+            Some(obligation),
+            &[unattempted],
+            projection_fence(Some(owner), 1),
+            owner,
+            t(20),
+            false,
+            true,
+        );
+        assert!(no_gap.owner_followup.is_some());
+        assert!(
+            no_gap.owner_followup_gap.is_none(),
+            "a healthy waiting obligation stays quiet until reconcile or handoff"
+        );
     }
 }

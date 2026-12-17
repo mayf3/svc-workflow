@@ -247,6 +247,93 @@ pub struct OwnerFollowupView {
     pub next_check_at: Option<DateTime<Utc>>,
 }
 
+/// Closed CTR-OF-006 gap vocabulary. Only Svc-verifiable facts may select one
+/// of these categories; none grants authority or implies a takeover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OwnerFollowupGapKind {
+    AuthorityMissing,
+    DeliveryUnknown,
+    SourceUnverified,
+    NoDisposition,
+}
+
+impl OwnerFollowupGapKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AuthorityMissing => "AUTHORITY_MISSING",
+            Self::DeliveryUnknown => "DELIVERY_UNKNOWN",
+            Self::SourceUnverified => "SOURCE_UNVERIFIED",
+            Self::NoDisposition => "NO_DISPOSITION",
+        }
+    }
+
+    pub fn next_action(self) -> OwnerFollowupGapNextAction {
+        match self {
+            Self::AuthorityMissing => OwnerFollowupGapNextAction::RestoreAuthority,
+            Self::DeliveryUnknown | Self::SourceUnverified => {
+                OwnerFollowupGapNextAction::Reconcile
+            }
+            Self::NoDisposition => OwnerFollowupGapNextAction::ReviewOrBind,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum OwnerFollowupGapNextAction {
+    RestoreAuthority,
+    Reconcile,
+    ReviewOrBind,
+}
+
+impl OwnerFollowupGapNextAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RestoreAuthority => "RESTORE_AUTHORITY",
+            Self::Reconcile => "RECONCILE",
+            Self::ReviewOrBind => "REVIEW_OR_BIND",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerFollowupGap {
+    pub kind: OwnerFollowupGapKind,
+    pub next_action: OwnerFollowupGapNextAction,
+}
+
+impl OwnerFollowupGap {
+    pub fn new(kind: OwnerFollowupGapKind) -> Self {
+        Self {
+            kind,
+            next_action: kind.next_action(),
+        }
+    }
+}
+
+/// Svc-verifiable facts computed on the same snapshot and R as the
+/// responsibility projection. The store derives each flag from persisted
+/// facts; this domain function only selects the closed priority order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FollowupGapFacts {
+    pub delivery_unknown: bool,
+    pub source_unverified: bool,
+    pub no_disposition: bool,
+}
+
+/// Optional top-level CTR-OF-006 projection. Both fields are omitted when
+/// absent; an unauthorized caller must never receive either field.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerFollowupProjection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_followup: Option<OwnerFollowupView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_followup_gap: Option<OwnerFollowupGap>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoundAllocation {
@@ -410,6 +497,59 @@ pub fn current_view_at(
         deadline_at: effective.deadline_at,
         next_check_at: effective.next_check_at,
     })
+}
+
+/// Read-time CTR-OF-006 projection for an authorized Owner entry.
+///
+/// The obligation is only used when its coordinates equal this request's `R`;
+/// a mismatched row is invisible rather than re-attributed. `ownerFollowup`
+/// comes from the existing current-owner fence view, so an old or revoked
+/// Owner never sees an old round and a new Owner never inherits it.
+///
+/// `ownerFollowupGap` appears only during pending reconcile (an authority
+/// fence mismatch, unknown delivery result, or unverified attribution/source)
+/// or at deadline handoff (`GOV_REQUIRED`), and always follows the closed
+/// priority: authority -> delivery -> source -> disposition.
+pub fn project_owner_followup_at(
+    obligation: Option<&FollowupObligation>,
+    coordinates: FollowupCoordinates,
+    current_owner: Option<Uuid>,
+    current_epoch: i64,
+    now: DateTime<Utc>,
+    facts: FollowupGapFacts,
+) -> OwnerFollowupProjection {
+    let scoped = obligation.filter(|row| row.coordinates == coordinates);
+    let owner_followup = scoped.and_then(|row| current_view_at(row, current_owner, current_epoch, now));
+    let authority_missing = scoped.is_some_and(|row| {
+        !owner_fence_matches(
+            row.owner_principal_id,
+            row.eligibility_epoch,
+            current_owner,
+            current_epoch,
+        )
+    });
+    let handoff = scoped.is_some_and(|row| {
+        effective_obligation_at(row, now).state == FollowupState::GovRequired
+    });
+    let pending_reconcile =
+        authority_missing || facts.delivery_unknown || facts.source_unverified;
+    let owner_followup_gap = if !(handoff || pending_reconcile) {
+        None
+    } else if authority_missing {
+        Some(OwnerFollowupGap::new(OwnerFollowupGapKind::AuthorityMissing))
+    } else if facts.delivery_unknown {
+        Some(OwnerFollowupGap::new(OwnerFollowupGapKind::DeliveryUnknown))
+    } else if facts.source_unverified {
+        Some(OwnerFollowupGap::new(OwnerFollowupGapKind::SourceUnverified))
+    } else if facts.no_disposition {
+        Some(OwnerFollowupGap::new(OwnerFollowupGapKind::NoDisposition))
+    } else {
+        None
+    };
+    OwnerFollowupProjection {
+        owner_followup,
+        owner_followup_gap,
+    }
 }
 
 /// Primary-DB Owner and domain `eligibility_epoch` fence.
@@ -1380,6 +1520,376 @@ mod tests {
         assert!(current_view_at(&obligation, Some(Uuid::new_v4()), 5, t(5)).is_none());
         assert!(current_view_at(&obligation, Some(owner), 6, t(5)).is_none());
         assert!(current_view_at(&obligation, None, 5, t(5)).is_none());
+    }
+
+    #[test]
+    fn ctr_of_006_projection_hides_old_owner_and_never_reassigns_old_round() {
+        let coords = coordinates();
+        let old_owner = Uuid::new_v4();
+        let new_owner = Uuid::new_v4();
+        let obligation = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(old_owner),
+            eligibility_epoch: 2,
+            round: 1,
+            state: FollowupState::Pending,
+            reason: FollowupReason::Recheck,
+            deadline_at: t(60),
+            next_check_at: Some(t(30)),
+            created_at: t(0),
+            updated_at: t(15),
+        };
+
+        let own = project_owner_followup_at(
+            Some(&obligation),
+            coords,
+            Some(old_owner),
+            2,
+            t(20),
+            FollowupGapFacts::default(),
+        );
+        let view = own.owner_followup.expect("current owner sees own round");
+        assert_eq!(view.owner_principal_id, old_owner);
+        assert_eq!(view.round, 1);
+        assert!(own.owner_followup_gap.is_none());
+
+        let takeover = project_owner_followup_at(
+            Some(&obligation),
+            coords,
+            Some(new_owner),
+            3,
+            t(20),
+            FollowupGapFacts::default(),
+        );
+        assert!(
+            takeover.owner_followup.is_none(),
+            "new owner must not inherit the old round"
+        );
+        assert_eq!(
+            takeover.owner_followup_gap,
+            Some(OwnerFollowupGap::new(OwnerFollowupGapKind::AuthorityMissing))
+        );
+
+        // A -> B -> A with a newer eligibility epoch still cannot revive it.
+        let revived = project_owner_followup_at(
+            Some(&obligation),
+            coords,
+            Some(old_owner),
+            4,
+            t(20),
+            FollowupGapFacts::default(),
+        );
+        assert!(revived.owner_followup.is_none());
+        assert_eq!(
+            revived.owner_followup_gap,
+            Some(OwnerFollowupGap::new(OwnerFollowupGapKind::AuthorityMissing))
+        );
+
+        // A row for another R is never attributed to this Case.
+        let mut other = coords;
+        other.node_visit_id = Uuid::new_v4();
+        assert_eq!(
+            project_owner_followup_at(
+                Some(&obligation),
+                other,
+                Some(old_owner),
+                2,
+                t(20),
+                FollowupGapFacts::default(),
+            ),
+            OwnerFollowupProjection::default()
+        );
+    }
+
+    #[test]
+    fn ctr_of_006_gap_priority_follows_closed_order() {
+        let coords = coordinates();
+        let owner = Uuid::new_v4();
+        let other_owner = Uuid::new_v4();
+        let waiting = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 1,
+            round: 0,
+            state: FollowupState::Waiting,
+            reason: FollowupReason::Recheck,
+            deadline_at: t(60),
+            next_check_at: Some(t(15)),
+            created_at: t(0),
+            updated_at: t(0),
+        };
+        let handed_off = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 1,
+            round: 3,
+            state: FollowupState::GovRequired,
+            reason: FollowupReason::Deadline,
+            deadline_at: t(60),
+            next_check_at: None,
+            created_at: t(0),
+            updated_at: t(45),
+        };
+        let all = FollowupGapFacts {
+            delivery_unknown: true,
+            source_unverified: true,
+            no_disposition: true,
+        };
+
+        // Authority mismatch outranks every other verifiable fact.
+        let gap = project_owner_followup_at(
+            Some(&waiting),
+            coords,
+            Some(other_owner),
+            1,
+            t(20),
+            all,
+        )
+        .owner_followup_gap
+        .expect("authority gap");
+        assert_eq!(gap.kind, OwnerFollowupGapKind::AuthorityMissing);
+        assert_eq!(gap.next_action, OwnerFollowupGapNextAction::RestoreAuthority);
+
+        // Then delivery, source, and finally no effective disposition.
+        let delivery = project_owner_followup_at(
+            Some(&handed_off),
+            coords,
+            Some(owner),
+            1,
+            t(61),
+            all,
+        )
+        .owner_followup_gap
+        .expect("delivery gap");
+        assert_eq!(delivery.kind, OwnerFollowupGapKind::DeliveryUnknown);
+        assert_eq!(delivery.next_action, OwnerFollowupGapNextAction::Reconcile);
+
+        let source = project_owner_followup_at(
+            Some(&handed_off),
+            coords,
+            Some(owner),
+            1,
+            t(61),
+            FollowupGapFacts {
+                delivery_unknown: false,
+                source_unverified: true,
+                no_disposition: true,
+            },
+        )
+        .owner_followup_gap
+        .expect("source gap");
+        assert_eq!(source.kind, OwnerFollowupGapKind::SourceUnverified);
+        assert_eq!(source.next_action, OwnerFollowupGapNextAction::Reconcile);
+
+        let disposition = project_owner_followup_at(
+            Some(&handed_off),
+            coords,
+            Some(owner),
+            1,
+            t(61),
+            FollowupGapFacts {
+                no_disposition: true,
+                ..FollowupGapFacts::default()
+            },
+        )
+        .owner_followup_gap
+        .expect("disposition gap");
+        assert_eq!(disposition.kind, OwnerFollowupGapKind::NoDisposition);
+        assert_eq!(disposition.next_action, OwnerFollowupGapNextAction::ReviewOrBind);
+
+        // Pending-reconcile surfaces a source gap even before handoff, while a
+        // healthy waiting obligation with no reconcile fact stays quiet.
+        let waiting_source = project_owner_followup_at(
+            Some(&waiting),
+            coords,
+            Some(owner),
+            1,
+            t(20),
+            FollowupGapFacts {
+                source_unverified: true,
+                ..FollowupGapFacts::default()
+            },
+        );
+        assert!(
+            waiting_source.owner_followup.is_some(),
+            "the current owner still sees the active responsibility"
+        );
+        assert_eq!(
+            waiting_source.owner_followup_gap.unwrap().kind,
+            OwnerFollowupGapKind::SourceUnverified
+        );
+        let healthy = project_owner_followup_at(
+            Some(&waiting),
+            coords,
+            Some(owner),
+            1,
+            t(20),
+            FollowupGapFacts {
+                no_disposition: true,
+                ..FollowupGapFacts::default()
+            },
+        );
+        assert!(healthy.owner_followup.is_some());
+        assert!(healthy.owner_followup_gap.is_none());
+
+        // At handoff the deadline is derived without a worker write, and an
+        // already-effective disposition needs no gap.
+        let derived = project_owner_followup_at(
+            Some(&waiting),
+            coords,
+            Some(owner),
+            1,
+            t(60),
+            FollowupGapFacts {
+                no_disposition: true,
+                ..FollowupGapFacts::default()
+            },
+        );
+        let view = derived.owner_followup.expect("derived handoff view");
+        assert_eq!(view.state, FollowupState::GovRequired);
+        assert_eq!(view.reason, FollowupReason::Deadline);
+        assert_eq!(view.next_check_at, None);
+        assert_eq!(
+            derived.owner_followup_gap.unwrap().kind,
+            OwnerFollowupGapKind::NoDisposition
+        );
+        let disposed = project_owner_followup_at(
+            Some(&handed_off),
+            coords,
+            Some(owner),
+            1,
+            t(61),
+            FollowupGapFacts::default(),
+        );
+        assert!(disposed.owner_followup.is_some());
+        assert!(disposed.owner_followup_gap.is_none());
+    }
+
+    #[test]
+    fn ctr_of_006_projection_serializes_rfc3339_and_closed_enums() {
+        let coords = coordinates();
+        let owner = Uuid::new_v4();
+        let obligation = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 7,
+            round: 0,
+            state: FollowupState::Waiting,
+            reason: FollowupReason::Recheck,
+            deadline_at: t(60),
+            next_check_at: Some(t(15)),
+            created_at: t(1),
+            updated_at: t(1),
+        };
+        let projection = project_owner_followup_at(
+            Some(&obligation),
+            coords,
+            Some(owner),
+            7,
+            t(5),
+            FollowupGapFacts::default(),
+        );
+        let value = serde_json::to_value(&projection).unwrap();
+        let followup = &value["ownerFollowup"];
+        assert_eq!(
+            followup["ownerPrincipalId"],
+            serde_json::json!(owner.to_string())
+        );
+        assert_eq!(followup["round"], serde_json::json!(0));
+        assert_eq!(followup["reason"], serde_json::json!("RECHECK"));
+        assert_eq!(followup["state"], serde_json::json!("WAITING"));
+        for key in ["deadlineAt", "nextCheckAt"] {
+            let text = followup[key].as_str().unwrap();
+            assert!(text.ends_with('Z'), "{key} must be UTC RFC3339: {text}");
+            assert_eq!(
+                DateTime::parse_from_rfc3339(text)
+                    .unwrap()
+                    .offset()
+                    .local_minus_utc(),
+                0
+            );
+        }
+        assert_eq!(
+            followup["deadlineAt"],
+            serde_json::json!("2026-12-17T11:00:00Z")
+        );
+        assert_eq!(
+            followup["nextCheckAt"],
+            serde_json::json!("2026-12-17T10:15:00Z")
+        );
+        assert!(value.get("ownerFollowupGap").is_none());
+
+        for (kind, next, kind_text, next_text) in [
+            (
+                OwnerFollowupGapKind::AuthorityMissing,
+                OwnerFollowupGapNextAction::RestoreAuthority,
+                "AUTHORITY_MISSING",
+                "RESTORE_AUTHORITY",
+            ),
+            (
+                OwnerFollowupGapKind::DeliveryUnknown,
+                OwnerFollowupGapNextAction::Reconcile,
+                "DELIVERY_UNKNOWN",
+                "RECONCILE",
+            ),
+            (
+                OwnerFollowupGapKind::SourceUnverified,
+                OwnerFollowupGapNextAction::Reconcile,
+                "SOURCE_UNVERIFIED",
+                "RECONCILE",
+            ),
+            (
+                OwnerFollowupGapKind::NoDisposition,
+                OwnerFollowupGapNextAction::ReviewOrBind,
+                "NO_DISPOSITION",
+                "REVIEW_OR_BIND",
+            ),
+        ] {
+            let gap = OwnerFollowupGap::new(kind);
+            assert_eq!(gap.next_action, next);
+            assert_eq!(kind.as_str(), kind_text);
+            assert_eq!(next.as_str(), next_text);
+            assert_eq!(
+                serde_json::to_value(&gap).unwrap(),
+                serde_json::json!({"kind": kind_text, "nextAction": next_text})
+            );
+        }
+
+        let handed_off = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 7,
+            round: 3,
+            state: FollowupState::GovRequired,
+            reason: FollowupReason::Deadline,
+            deadline_at: t(60),
+            next_check_at: None,
+            created_at: t(1),
+            updated_at: t(45),
+        };
+        let handoff_projection = project_owner_followup_at(
+            Some(&handed_off),
+            coords,
+            Some(owner),
+            7,
+            t(61),
+            FollowupGapFacts {
+                no_disposition: true,
+                ..FollowupGapFacts::default()
+            },
+        );
+        let value = serde_json::to_value(&handoff_projection).unwrap();
+        assert_eq!(value["ownerFollowup"]["round"], serde_json::json!(3));
+        assert_eq!(value["ownerFollowup"]["state"], serde_json::json!("GOV_REQUIRED"));
+        assert_eq!(value["ownerFollowup"]["reason"], serde_json::json!("DEADLINE"));
+        assert!(value["ownerFollowup"]["nextCheckAt"].is_null());
+        assert_eq!(
+            value["ownerFollowupGap"],
+            serde_json::json!({
+                "kind": "NO_DISPOSITION",
+                "nextAction": "REVIEW_OR_BIND"
+            })
+        );
     }
 
     #[test]
