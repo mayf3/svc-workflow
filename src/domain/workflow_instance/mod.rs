@@ -7,6 +7,7 @@ pub mod assistance;
 pub mod combined_errors;
 pub mod commands;
 pub mod errors;
+pub mod escalation_import;
 pub mod events;
 pub mod import;
 pub mod recovery;
