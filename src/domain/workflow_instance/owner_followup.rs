@@ -25,6 +25,10 @@ pub const MAX_DELIVERY_ATTEMPTS: u8 = 3;
 pub const MAX_DELIVERY_LEASE_SECONDS: i64 = 30;
 /// Backoff after failed attempts 1 and 2, respectively.
 pub const DELIVERY_BACKOFF_SECONDS: [i64; 2] = [15, 60];
+/// CTR-OF-007 closed request phase value.
+pub const OWNER_FOLLOWUP_PHASE: &str = "OWNER_FOLLOWUP";
+/// CTR-OF-007 unique supplementary key prefix.
+pub const OWNER_FOLLOWUP_KEY_PREFIX: &str = "wfassist-followup";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FollowupError {
@@ -947,6 +951,273 @@ pub fn freeze_delivery(
         round.lease_expires_at = None;
     }
     Ok(true)
+}
+
+/// Stop an in-flight delivery immediately after a deterministic protocol or
+/// configuration mismatch. No further attempt is scheduled; the attempt count
+/// and the unconfirmed delivery gap remain visible for reconciliation.
+pub fn stop_delivery(round: &mut FollowupRound, now: DateTime<Utc>) -> Result<(), FollowupError> {
+    if round.delivery_state != RoundDeliveryState::InFlight {
+        return Err(FollowupError::InvalidTransition(format!(
+            "round delivery state {} cannot be stopped",
+            round.delivery_state.as_str()
+        )));
+    }
+    round.delivery_state = RoundDeliveryState::Exhausted;
+    round.exhausted_at = Some(now);
+    round.next_delivery_at = None;
+    round.lease_expires_at = None;
+    round.updated_at = now;
+    Ok(())
+}
+
+/// CTR-OF-007 closed request phase. Only `OWNER_FOLLOWUP` parses/serializes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OwnerFollowupPhase {
+    #[serde(rename = "OWNER_FOLLOWUP")]
+    OwnerFollowup,
+}
+
+impl OwnerFollowupPhase {
+    pub fn as_str(self) -> &'static str {
+        OWNER_FOLLOWUP_PHASE
+    }
+}
+
+/// CTR-OF-007 closed JSON request body. Field order matches the wire contract;
+/// serialization yields the exact original bytes retried for one round.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnerFollowupRequest {
+    pub phase: OwnerFollowupPhase,
+    pub workflow_instance_id: Uuid,
+    pub node_visit_id: Uuid,
+    pub assistance_case_id: Uuid,
+    pub owner_principal_id: Uuid,
+    pub round: u8,
+    pub reason: FollowupReason,
+}
+
+impl OwnerFollowupRequest {
+    pub fn new(
+        coordinates: FollowupCoordinates,
+        owner_principal_id: Uuid,
+        round: u8,
+        reason: FollowupReason,
+    ) -> Result<Self, FollowupError> {
+        if !(1..=MAX_FOLLOWUP_ROUNDS).contains(&round) {
+            return Err(FollowupError::InvalidInput(format!(
+                "followup round must be in 1..={MAX_FOLLOWUP_ROUNDS}"
+            )));
+        }
+        Ok(Self {
+            phase: OwnerFollowupPhase::OwnerFollowup,
+            workflow_instance_id: coordinates.workflow_instance_id,
+            node_visit_id: coordinates.node_visit_id,
+            assistance_case_id: coordinates.assistance_case_id,
+            owner_principal_id,
+            round,
+            reason,
+        })
+    }
+
+    pub fn from_round(round: &FollowupRound) -> Result<Self, FollowupError> {
+        Self::new(
+            round.coordinates,
+            round.owner_principal_id,
+            round.round,
+            round.reason,
+        )
+    }
+
+    /// Unique supplementary key:
+    /// `wfassist-followup-<assistanceCaseId>-<ownerPrincipalId>-<round>`.
+    pub fn request_key(&self) -> String {
+        format!(
+            "{OWNER_FOLLOWUP_KEY_PREFIX}-{}-{}-{}",
+            self.assistance_case_id, self.owner_principal_id, self.round
+        )
+    }
+
+    /// Deterministic original request bytes for all retries of this round.
+    pub fn to_json_bytes(&self) -> Result<Vec<u8>, FollowupError> {
+        serde_json::to_vec(self)
+            .map_err(|error| FollowupError::InvalidInput(format!("followup request serialization failed: {error}")))
+    }
+}
+
+pub fn followup_request_key(
+    assistance_case_id: Uuid,
+    owner_principal_id: Uuid,
+    round: u8,
+) -> Result<String, FollowupError> {
+    if !(1..=MAX_FOLLOWUP_ROUNDS).contains(&round) {
+        return Err(FollowupError::InvalidInput(format!(
+            "followup round must be in 1..={MAX_FOLLOWUP_ROUNDS}"
+        )));
+    }
+    Ok(format!(
+        "{OWNER_FOLLOWUP_KEY_PREFIX}-{assistance_case_id}-{owner_principal_id}-{round}"
+    ))
+}
+
+/// Strict closed request parser. Rejects unknown/missing fields, duplicate
+/// keys, non-canonical UUIDs, wrong phase/reason values and rounds outside
+/// 1..=3.
+pub fn parse_owner_followup_request(body: &[u8]) -> Result<OwnerFollowupRequest, FollowupError> {
+    let request: OwnerFollowupRequest = serde_json::from_slice(body)
+        .map_err(|error| FollowupError::InvalidInput(format!("invalid followup request: {error}")))?;
+    if !(1..=MAX_FOLLOWUP_ROUNDS).contains(&request.round) {
+        return Err(FollowupError::InvalidInput(format!(
+            "followup round must be in 1..={MAX_FOLLOWUP_ROUNDS}"
+        )));
+    }
+    let raw: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|error| FollowupError::InvalidInput(format!("invalid followup request: {error}")))?;
+    let canonical = serde_json::to_value(&request)
+        .map_err(|error| FollowupError::InvalidInput(format!("invalid followup request: {error}")))?;
+    for field in [
+        "workflowInstanceId",
+        "nodeVisitId",
+        "assistanceCaseId",
+        "ownerPrincipalId",
+    ] {
+        if raw.get(field).and_then(|value| value.as_str())
+            != canonical.get(field).and_then(|value| value.as_str())
+        {
+            return Err(FollowupError::InvalidInput(
+                "followup request ids must be canonical lowercase UUIDs".into(),
+            ));
+        }
+    }
+    Ok(request)
+}
+
+/// Closed CTR-OF-007 acknowledgement body:
+/// `{"ok":true,"requestId":"<exact-followup-key>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OwnerFollowupAckBody {
+    ok: bool,
+    request_id: String,
+}
+
+pub fn parse_owner_followup_ack(
+    body: &[u8],
+    expected_request_key: &str,
+) -> Result<(), FollowupError> {
+    let ack: OwnerFollowupAckBody = serde_json::from_slice(body)
+        .map_err(|error| FollowupError::InvalidInput(format!("invalid followup acknowledgement: {error}")))?;
+    if !ack.ok {
+        return Err(FollowupError::InvalidInput(
+            "followup acknowledgement is not ok".into(),
+        ));
+    }
+    if ack.request_id != expected_request_key {
+        return Err(FollowupError::InvalidInput(
+            "followup acknowledgement requestId mismatch".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowupResponseClass {
+    Accepted,
+    Unauthorized,
+    Retryable,
+    DeterministicMismatch,
+}
+
+/// Classify one follow-up HTTP response. Only HTTP 200 with the exact closed
+/// JSON acknowledgement is success; 401 invalidates the cached token and is
+/// retryable; 408/429/5xx are retryable; every other status (including
+/// redirects, 2xx other than 200 and other 4xx) or a malformed/wrong-key 200
+/// body is a deterministic protocol/config mismatch that stops further sends.
+pub fn classify_followup_response(
+    status: u16,
+    body: &[u8],
+    expected_request_key: &str,
+) -> FollowupResponseClass {
+    match status {
+        200 => match parse_owner_followup_ack(body, expected_request_key) {
+            Ok(()) => FollowupResponseClass::Accepted,
+            Err(_) => FollowupResponseClass::DeterministicMismatch,
+        },
+        401 => FollowupResponseClass::Unauthorized,
+        408 | 429 => FollowupResponseClass::Retryable,
+        500..=599 => FollowupResponseClass::Retryable,
+        _ => FollowupResponseClass::DeterministicMismatch,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowupSendEligibility {
+    Sendable,
+    NotDue,
+    Stale,
+}
+
+/// Re-verify one round before send: current Case-derived obligation, Owner
+/// eligibility and epoch, valid round/reason and the fixed deadline. Ordinary
+/// rounds expire at the hard deadline; a `DEADLINE` round may still retry
+/// (15s/60s, at most 3 attempts) driven solely by its delivery state, even
+/// after the obligation solidified `GOV_REQUIRED`.
+pub fn delivery_eligibility(
+    obligation: &FollowupObligation,
+    round: &FollowupRound,
+    current_owner: Option<Uuid>,
+    current_epoch: i64,
+    now: DateTime<Utc>,
+) -> FollowupSendEligibility {
+    if !round_fence_matches(round, obligation, current_owner, current_epoch) {
+        return FollowupSendEligibility::Stale;
+    }
+    if round.reason != obligation.reason {
+        return FollowupSendEligibility::Stale;
+    }
+    if round.reason != FollowupReason::Deadline && now >= obligation.deadline_at {
+        return FollowupSendEligibility::Stale;
+    }
+    if round.delivery_state != RoundDeliveryState::Unsent {
+        return FollowupSendEligibility::NotDue;
+    }
+    if round.attempt_count >= MAX_DELIVERY_ATTEMPTS {
+        return FollowupSendEligibility::Stale;
+    }
+    if round
+        .next_delivery_at
+        .is_some_and(|next_delivery| next_delivery <= now)
+    {
+        FollowupSendEligibility::Sendable
+    } else {
+        FollowupSendEligibility::NotDue
+    }
+}
+
+/// Compute the obligation update after a round ACK. `None` means the ACK only
+/// reconciles a non-current/frozen old round or the obligation already
+/// solidified `GOV_REQUIRED`, which must never be rewritten.
+pub fn obligation_after_ack(
+    obligation: &FollowupObligation,
+    round: &FollowupRound,
+    current_owner: Option<Uuid>,
+    current_epoch: i64,
+    acked_at: DateTime<Utc>,
+) -> Option<FollowupObligation> {
+    if !round_fence_matches(round, obligation, current_owner, current_epoch) {
+        return None;
+    }
+    if obligation.state == FollowupState::GovRequired {
+        return None;
+    }
+    let outcome = acknowledge_current_round(obligation, round, acked_at);
+    let mut next = obligation.clone();
+    next.state = outcome.state;
+    next.reason = outcome.reason;
+    next.next_check_at = outcome.next_check_at;
+    next.updated_at = std::cmp::max(acked_at, obligation.updated_at);
+    Some(next)
 }
 
 #[cfg(test)]
@@ -1915,5 +2186,349 @@ mod tests {
         assert_eq!(next.next_check_at, None);
         assert_eq!(next.round, 1, "no unattributed new round row");
         assert!(plan.allocation.is_none());
+    }
+
+    #[test]
+    fn ctr_of_007_request_body_is_closed_and_key_is_exact() {
+        let coords = coordinates();
+        let owner = Uuid::new_v4();
+        let request =
+            OwnerFollowupRequest::new(coords, owner, 1, FollowupReason::Recheck).unwrap();
+        let key = format!(
+            "wfassist-followup-{}-{}-1",
+            coords.assistance_case_id, owner
+        );
+        assert_eq!(request.request_key(), key);
+        assert_eq!(
+            followup_request_key(coords.assistance_case_id, owner, 1).unwrap(),
+            key
+        );
+        let bytes = request.to_json_bytes().unwrap();
+        let expected = format!(
+            r#"{{"phase":"OWNER_FOLLOWUP","workflowInstanceId":"{}","nodeVisitId":"{}","assistanceCaseId":"{}","ownerPrincipalId":"{}","round":1,"reason":"RECHECK"}}"#,
+            coords.workflow_instance_id,
+            coords.node_visit_id,
+            coords.assistance_case_id,
+            owner
+        );
+        assert_eq!(String::from_utf8(bytes.clone()).unwrap(), expected);
+        assert_eq!(parse_owner_followup_request(&bytes).unwrap(), request);
+        // Retrying the same round re-serializes identical original bytes.
+        assert_eq!(request.to_json_bytes().unwrap(), bytes);
+        assert_eq!(
+            OwnerFollowupRequest::new(coords, owner, 2, FollowupReason::OwnerChanged)
+                .unwrap()
+                .request_key(),
+            format!(
+                "wfassist-followup-{}-{}-2",
+                coords.assistance_case_id, owner
+            )
+        );
+        assert_eq!(
+            OwnerFollowupRequest::new(coords, owner, 3, FollowupReason::Deadline)
+                .unwrap()
+                .to_json_bytes()
+                .unwrap(),
+            format!(
+                r#"{{"phase":"OWNER_FOLLOWUP","workflowInstanceId":"{}","nodeVisitId":"{}","assistanceCaseId":"{}","ownerPrincipalId":"{}","round":3,"reason":"DEADLINE"}}"#,
+                coords.workflow_instance_id,
+                coords.node_visit_id,
+                coords.assistance_case_id,
+                owner
+            )
+            .into_bytes()
+        );
+
+        // Closed set: invalid rounds never construct a key or body.
+        assert!(OwnerFollowupRequest::new(coords, owner, 0, FollowupReason::Recheck).is_err());
+        assert!(OwnerFollowupRequest::new(coords, owner, 4, FollowupReason::Recheck).is_err());
+        assert!(followup_request_key(coords.assistance_case_id, owner, 0).is_err());
+        assert!(followup_request_key(coords.assistance_case_id, owner, 4).is_err());
+
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        let extra_field = text.replace('}', r#","extra":true}"#);
+        assert!(parse_owner_followup_request(extra_field.as_bytes()).is_err());
+        let wrong_phase = text.replace("OWNER_FOLLOWUP", "OWNER_ASSISTANCE");
+        assert!(parse_owner_followup_request(wrong_phase.as_bytes()).is_err());
+        let wrong_reason = text.replace("RECHECK", "OTHER");
+        assert!(parse_owner_followup_request(wrong_reason.as_bytes()).is_err());
+        let uppercase_id = text.replace(
+            &coords.assistance_case_id.to_string(),
+            &coords.assistance_case_id.to_string().to_uppercase(),
+        );
+        assert!(parse_owner_followup_request(uppercase_id.as_bytes()).is_err());
+        let out_of_range = text.replace(r#""round":1"#, r#""round":4"#);
+        assert!(parse_owner_followup_request(out_of_range.as_bytes()).is_err());
+        let zero_round = text.replace(r#""round":1"#, r#""round":0"#);
+        assert!(parse_owner_followup_request(zero_round.as_bytes()).is_err());
+        let duplicate = text.replace(
+            r#""phase":"OWNER_FOLLOWUP","#,
+            r#""phase":"OWNER_FOLLOWUP","phase":"OWNER_FOLLOWUP","#,
+        );
+        assert!(parse_owner_followup_request(duplicate.as_bytes()).is_err());
+        let missing = r#"{"phase":"OWNER_FOLLOWUP"}"#;
+        assert!(parse_owner_followup_request(missing.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn ctr_of_007_response_is_closed_and_only_exact_ack_accepts() {
+        let key = "wfassist-followup-00000000-0000-0000-0000-000000000001-00000000-0000-0000-0000-000000000002-1";
+        let good = format!(r#"{{"ok":true,"requestId":"{key}"}}"#);
+        assert!(parse_owner_followup_ack(good.as_bytes(), key).is_ok());
+        assert_eq!(
+            classify_followup_response(200, good.as_bytes(), key),
+            FollowupResponseClass::Accepted
+        );
+
+        let cases = [
+            format!(r#"{{"ok":false,"requestId":"{key}"}}"#),
+            r#"{"ok":true,"requestId":"wfassist-followup-other"}"#.to_string(),
+            format!(r#"{{"ok":true,"requestId":"{key}","extra":1}}"#),
+            format!(r#"{{"ok":true,"requestId":"{key}","ok":true}}"#),
+            format!(r#"{{"ok":"true","requestId":"{key}"}}"#),
+            format!(r#"{{"ok":true}}"#),
+            r#"{"requestId":"wfassist-followup-other"}"#.to_string(),
+            "not-json".to_string(),
+            "[]".to_string(),
+        ];
+        for body in cases {
+            assert!(
+                parse_owner_followup_ack(body.as_bytes(), key).is_err(),
+                "body must be rejected: {body}"
+            );
+            assert_eq!(
+                classify_followup_response(200, body.as_bytes(), key),
+                FollowupResponseClass::DeterministicMismatch,
+                "bad 200 body must stop delivery: {body}"
+            );
+        }
+
+        assert_eq!(
+            classify_followup_response(401, b"", key),
+            FollowupResponseClass::Unauthorized
+        );
+        for status in [408, 429, 500, 502, 503, 599] {
+            assert_eq!(
+                classify_followup_response(status, b"", key),
+                FollowupResponseClass::Retryable,
+                "status {status}"
+            );
+        }
+        for status in [201, 204, 302, 307, 400, 403, 404, 405, 409, 422] {
+            assert_eq!(
+                classify_followup_response(status, b"", key),
+                FollowupResponseClass::DeterministicMismatch,
+                "status {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctr_of_007_stop_delivery_is_immediate_and_retains_attempt_budget() {
+        let coords = coordinates();
+        let owner = Uuid::new_v4();
+        let mut round = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(0),
+        )
+        .unwrap();
+        assert_eq!(backoff_after_attempt(0), Some(Duration::seconds(15)));
+        assert_eq!(backoff_after_attempt(1), Some(Duration::seconds(15)));
+        assert_eq!(backoff_after_attempt(2), Some(Duration::seconds(60)));
+        assert_eq!(backoff_after_attempt(3), None);
+
+        // Lease is capped at 30 seconds and attempt count advances.
+        claim_delivery(&mut round, t(0), 120).unwrap();
+        assert_eq!(round.attempt_count, 1);
+        assert_eq!(round.lease_expires_at, Some(t(0) + Duration::seconds(30)));
+        // Deterministic protocol/config mismatch stops on the first attempt.
+        stop_delivery(&mut round, t(1)).unwrap();
+        assert_eq!(round.delivery_state, RoundDeliveryState::Exhausted);
+        assert_eq!(round.attempt_count, 1);
+        assert_eq!(round.exhausted_at, Some(t(1)));
+        assert_eq!(round.next_delivery_at, None);
+        assert_eq!(round.lease_expires_at, None);
+        assert!(claim_delivery(&mut round, t(100), 30).is_err());
+        assert!(is_unresolved_delivery(&round));
+
+        // Retryable failures retain the 3-attempt budget with 15s/60s gaps.
+        let mut retry = FollowupRound::unsent(
+            coords,
+            2,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(0),
+        )
+        .unwrap();
+        claim_delivery(&mut retry, t(0), 30).unwrap();
+        fail_delivery(&mut retry, t(0) + Duration::seconds(5)).unwrap();
+        assert_eq!(retry.attempt_count, 1);
+        assert_eq!(retry.next_delivery_at, Some(t(0) + Duration::seconds(15)));
+        assert!(claim_delivery(&mut retry, t(0) + Duration::seconds(14), 30).is_err());
+        claim_delivery(&mut retry, t(0) + Duration::seconds(15), 30).unwrap();
+        fail_delivery(&mut retry, t(0) + Duration::seconds(16)).unwrap();
+        assert_eq!(retry.attempt_count, 2);
+        assert_eq!(retry.next_delivery_at, Some(t(0) + Duration::seconds(75)));
+        assert!(claim_delivery(&mut retry, t(0) + Duration::seconds(74), 30).is_err());
+        claim_delivery(&mut retry, t(0) + Duration::seconds(75), 30).unwrap();
+        fail_delivery(&mut retry, t(0) + Duration::seconds(80)).unwrap();
+        assert_eq!(retry.delivery_state, RoundDeliveryState::Exhausted);
+        assert_eq!(retry.attempt_count, 3);
+        assert!(claim_delivery(&mut retry, t(500), 30).is_err());
+
+        // Abrupt crash/restart keeps the attempt count and applies backoff.
+        let mut crashed = FollowupRound::unsent(
+            coords,
+            3,
+            owner,
+            1,
+            FollowupReason::Deadline,
+            t(45),
+        )
+        .unwrap();
+        claim_delivery(&mut crashed, t(45), 30).unwrap();
+        assert!(release_expired_lease(&mut crashed, t(45) + Duration::seconds(29)).unwrap() == false);
+        assert!(release_expired_lease(&mut crashed, t(45) + Duration::seconds(30)).unwrap());
+        assert_eq!(crashed.attempt_count, 1);
+        assert_eq!(crashed.delivery_state, RoundDeliveryState::Unsent);
+        assert_eq!(
+            crashed.next_delivery_at,
+            Some(t(45) + Duration::seconds(30))
+        );
+    }
+
+    #[test]
+    fn ctr_of_007_gov_required_is_preserved_while_delivery_retries_continue() {
+        let coords = coordinates();
+        let owner = Uuid::new_v4();
+        let obligation = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 1,
+            round: 3,
+            state: FollowupState::GovRequired,
+            reason: FollowupReason::Deadline,
+            deadline_at: t(60),
+            next_check_at: None,
+            created_at: t(0),
+            updated_at: t(45),
+        };
+        let mut round = FollowupRound::unsent(
+            coords,
+            3,
+            owner,
+            1,
+            FollowupReason::Deadline,
+            t(45),
+        )
+        .unwrap();
+        assert_eq!(
+            delivery_eligibility(&obligation, &round, Some(owner), 1, t(45)),
+            FollowupSendEligibility::Sendable
+        );
+        claim_delivery(&mut round, t(45), 30).unwrap();
+        fail_delivery(&mut round, t(45) + Duration::seconds(5)).unwrap();
+        assert_eq!(
+            delivery_eligibility(&obligation, &round, Some(owner), 1, t(45) + Duration::seconds(10)),
+            FollowupSendEligibility::NotDue
+        );
+        claim_delivery(&mut round, t(45) + Duration::seconds(15), 30).unwrap();
+        acknowledge_delivery(&mut round, t(45) + Duration::seconds(20)).unwrap();
+        assert_eq!(round.delivery_state, RoundDeliveryState::Acked);
+        // A solidified GOV_REQUIRED obligation is never rewritten by ACK.
+        assert!(obligation_after_ack(
+            &obligation,
+            &round,
+            Some(owner),
+            1,
+            t(45) + Duration::seconds(20)
+        )
+        .is_none());
+        let outcome =
+            acknowledge_current_round(&obligation, &round, t(45) + Duration::seconds(20));
+        assert_eq!(outcome.state, FollowupState::GovRequired);
+        assert_eq!(outcome.reason, FollowupReason::Deadline);
+        assert_eq!(outcome.next_check_at, None);
+
+        // Ordinary round expires at the hard deadline; DEADLINE round remains
+        // eligible under GOV_REQUIRED.
+        let ordinary = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 1,
+            round: 1,
+            state: FollowupState::Pending,
+            reason: FollowupReason::Recheck,
+            deadline_at: t(60),
+            next_check_at: Some(t(30)),
+            created_at: t(0),
+            updated_at: t(15),
+        };
+        let ordinary_round = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            1,
+            FollowupReason::Recheck,
+            t(15),
+        )
+        .unwrap();
+        assert_eq!(
+            delivery_eligibility(&ordinary, &ordinary_round, Some(owner), 1, t(59)),
+            FollowupSendEligibility::Sendable
+        );
+        assert_eq!(
+            delivery_eligibility(&ordinary, &ordinary_round, Some(owner), 1, t(60)),
+            FollowupSendEligibility::Stale
+        );
+        assert_eq!(
+            delivery_eligibility(&obligation, &round, Some(owner), 2, t(46)),
+            FollowupSendEligibility::Stale,
+            "epoch change invalidates the old round"
+        );
+        assert_eq!(
+            delivery_eligibility(&obligation, &round, Some(Uuid::new_v4()), 1, t(46)),
+            FollowupSendEligibility::Stale,
+            "owner change invalidates the old round"
+        );
+
+        // A normal ACK returns the obligation to WAITING with same owner,
+        // round/reason and 15-minute cadence; a late old-owner ACK updates
+        // nothing.
+        let pending = FollowupObligation {
+            coordinates: coords,
+            owner_principal_id: Some(owner),
+            eligibility_epoch: 2,
+            round: 1,
+            state: FollowupState::Pending,
+            reason: FollowupReason::OwnerChanged,
+            deadline_at: t(60),
+            next_check_at: Some(t(30)),
+            created_at: t(0),
+            updated_at: t(15),
+        };
+        let mut acked = FollowupRound::unsent(
+            coords,
+            1,
+            owner,
+            2,
+            FollowupReason::OwnerChanged,
+            t(15),
+        )
+        .unwrap();
+        claim_delivery(&mut acked, t(15), 30).unwrap();
+        acknowledge_delivery(&mut acked, t(16)).unwrap();
+        let next = obligation_after_ack(&pending, &acked, Some(owner), 2, t(16)).unwrap();
+        assert_eq!(next.state, FollowupState::Waiting);
+        assert_eq!(next.reason, FollowupReason::OwnerChanged);
+        assert_eq!(next.round, 1);
+        assert_eq!(next.next_check_at, Some(t(31)));
+        assert!(obligation_after_ack(&pending, &acked, Some(Uuid::new_v4()), 2, t(16)).is_none());
+        assert!(obligation_after_ack(&pending, &acked, Some(owner), 3, t(16)).is_none());
     }
 }

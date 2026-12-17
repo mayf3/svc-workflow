@@ -22,16 +22,22 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::domain::workflow_instance::owner_followup::{
-    freeze_delivery, initial_plan, is_unresolved_delivery, plan_progress, project_owner_followup_at,
-    FollowupCoordinates, FollowupError, FollowupGapFacts, FollowupObligation, FollowupReason,
-    FollowupRound, FollowupState, OwnerFollowupProjection, ProgressInput, ProgressPlan,
-    RoundDeliveryState,
+    acknowledge_delivery, claim_delivery, delivery_eligibility, fail_delivery, followup_request_key,
+    freeze_delivery, initial_plan, is_unresolved_delivery, obligation_after_ack, plan_progress,
+    project_owner_followup_at, release_expired_lease, stop_delivery, FollowupCoordinates,
+    FollowupError, FollowupGapFacts, FollowupObligation, FollowupReason, FollowupRound,
+    FollowupSendEligibility, FollowupState, OwnerFollowupProjection, OwnerFollowupRequest,
+    ProgressInput, ProgressPlan, RoundDeliveryState,
 };
 
 /// Rows handled per independent pass before yielding to other work.
 pub const REDISCOVERY_BATCH_LIMIT: i64 = 32;
 /// Bounded look-ahead across contended rows within one batch pass.
 pub const REDISCOVERY_SCAN_LIMIT: i64 = REDISCOVERY_BATCH_LIMIT * 4;
+/// CTR-OF-007 follow-up rounds claimed per delivery pass.
+pub const FOLLOWUP_DELIVERY_BATCH_LIMIT: i64 = 20;
+/// CTR-OF-007 delivery lease upper bound (never longer than 30 seconds).
+pub const FOLLOWUP_DELIVERY_LEASE_SECONDS: i64 = 30;
 
 const OBLIGATION_COLUMNS: &str = "assistance_case_id, domain_id, workflow_instance_id, \
     node_visit_id, owner_principal_id, eligibility_epoch, round, state, reason, \
@@ -1195,6 +1201,423 @@ pub async fn rediscover_batch(pool: &PgPool) -> Result<RediscoveryStats, Followu
     discover_new_cases(pool, REDISCOVERY_BATCH_LIMIT, &mut stats).await?;
     progress_due_obligations(pool, REDISCOVERY_BATCH_LIMIT, &mut stats).await?;
     Ok(stats)
+}
+
+// ---------------------------------------------------------------------------
+// CTR-OF-007: independent follow-up delivery claim / ACK / failure hooks.
+//
+// Claiming commits the IN_FLIGHT intent before any HTTP I/O, so the peer can
+// read back the target, round, reason, obligation state and next check. The
+// claim transaction and the post-I/O ACK/failure transaction are both short:
+// no database lock or connection is held while a token or POST request is in
+// flight.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, sqlx::FromRow)]
+struct DeliveryCandidate {
+    assistance_case_id: Uuid,
+    round: i16,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct DeliveryCaseRow {
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct DeliveryInstanceRow {
+    domain_id: Uuid,
+}
+
+/// One claimed round ready for exactly one HTTP attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowupDeliveryClaim {
+    pub case_id: Uuid,
+    pub round_no: u8,
+    pub attempt_count: u8,
+    pub request: OwnerFollowupRequest,
+    pub request_key: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FollowupClaimBatch {
+    pub claims: Vec<FollowupDeliveryClaim>,
+    pub invalidated: u64,
+    pub failed: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowupAckOutcome {
+    Recorded { obligation_updated: bool },
+    AlreadyAcked,
+    Skipped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowupDeliveryFailureKind {
+    Retryable,
+    DeterministicStop,
+}
+
+enum ClaimOutcome {
+    Claimed(FollowupDeliveryClaim),
+    Invalidated,
+    Skipped,
+}
+
+async fn lock_obligation_wait(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+) -> Result<Option<FollowupObligation>, FollowupError> {
+    let row: Option<ObligationRow> = sqlx::query_as(&format!(
+        "SELECT {OBLIGATION_COLUMNS} FROM workflow_owner_followups
+          WHERE assistance_case_id = $1
+          FOR UPDATE"
+    ))
+    .bind(case_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    row.map(ObligationRow::try_into_domain).transpose()
+}
+
+async fn lock_round_wait(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+    round: u8,
+) -> Result<Option<FollowupRound>, FollowupError> {
+    let row: Option<RoundRow> = sqlx::query_as(&format!(
+        "SELECT {ROUND_COLUMNS} FROM workflow_owner_followup_rounds
+          WHERE assistance_case_id = $1 AND round = $2
+          FOR UPDATE"
+    ))
+    .bind(case_id)
+    .bind(i16::from(round))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    row.map(RoundRow::try_into_domain).transpose()
+}
+
+async fn lock_delivery_case_and_instance(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+) -> Result<Option<(DeliveryCaseRow, DeliveryInstanceRow)>, FollowupError> {
+    let instance_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT workflow_instance_id FROM workflow_assistance_cases WHERE assistance_case_id = $1",
+    )
+    .bind(case_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(instance_id) = instance_id else {
+        return Ok(None);
+    };
+    let instance: Option<DeliveryInstanceRow> = sqlx::query_as(
+        "SELECT domain_id FROM workflow_instances
+          WHERE workflow_instance_id = $1
+          FOR SHARE SKIP LOCKED",
+    )
+    .bind(instance_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(instance) = instance else {
+        return Ok(None);
+    };
+    let case_row: Option<DeliveryCaseRow> = sqlx::query_as(
+        "SELECT workflow_instance_id, node_visit_id
+           FROM workflow_assistance_cases
+          WHERE assistance_case_id = $1
+          FOR UPDATE SKIP LOCKED",
+    )
+    .bind(case_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(case_row.map(|case_row| (case_row, instance)))
+}
+
+async fn lock_delivery_case_and_instance_wait(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+) -> Result<Option<(DeliveryCaseRow, DeliveryInstanceRow)>, FollowupError> {
+    let instance_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT workflow_instance_id FROM workflow_assistance_cases WHERE assistance_case_id = $1",
+    )
+    .bind(case_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(instance_id) = instance_id else {
+        return Ok(None);
+    };
+    let instance: Option<DeliveryInstanceRow> = sqlx::query_as(
+        "SELECT domain_id FROM workflow_instances
+          WHERE workflow_instance_id = $1
+          FOR SHARE",
+    )
+    .bind(instance_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some(instance) = instance else {
+        return Ok(None);
+    };
+    let case_row: Option<DeliveryCaseRow> = sqlx::query_as(
+        "SELECT workflow_instance_id, node_visit_id
+           FROM workflow_assistance_cases
+          WHERE assistance_case_id = $1
+          FOR SHARE",
+    )
+    .bind(case_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(case_row.map(|case_row| (case_row, instance)))
+}
+
+async fn claim_one_followup_round(
+    pool: &PgPool,
+    case_id: Uuid,
+    round_no: u8,
+) -> Result<ClaimOutcome, FollowupError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let Some((case_row, instance)) = lock_delivery_case_and_instance(&mut tx, case_id).await?
+    else {
+        return Ok(ClaimOutcome::Skipped);
+    };
+    let Some(obligation) = lock_obligation(&mut tx, case_id).await? else {
+        return Ok(ClaimOutcome::Skipped);
+    };
+    let fence = current_owner_fence(&mut tx, instance.domain_id).await?;
+    let now = database_now(&mut tx).await?;
+    let Some(mut round) = lock_round(&mut tx, case_id, round_no).await? else {
+        return Ok(ClaimOutcome::Skipped);
+    };
+
+    let coordinates = obligation.coordinates;
+    let r_matches_case = coordinates.assistance_case_id == case_id
+        && coordinates.workflow_instance_id == case_row.workflow_instance_id
+        && coordinates.node_visit_id == case_row.node_visit_id
+        && coordinates.domain_id == instance.domain_id
+        && round.coordinates == coordinates;
+    let open_and_ordinary: bool = if r_matches_case {
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS (
+                SELECT 1
+                  FROM workflow_assistance_cases c
+                  JOIN workflow_instances wi
+                    ON wi.workflow_instance_id = c.workflow_instance_id
+                 WHERE c.assistance_case_id = $1
+                   AND {OPEN_CASE_FILTER}
+            )"
+        ))
+        .bind(case_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?
+    } else {
+        false
+    };
+
+    if !open_and_ordinary {
+        if freeze_delivery(&mut round, now).map_err(domain)? {
+            update_round(&mut tx, &round).await?;
+        }
+        tx.commit().await.map_err(storage)?;
+        return Ok(ClaimOutcome::Invalidated);
+    }
+
+    // A crashed worker's IN_FLIGHT lease is released as a failed attempt
+    // before eligibility is re-evaluated; the attempt count stays bounded.
+    if round.delivery_state == RoundDeliveryState::InFlight {
+        if release_expired_lease(&mut round, now).map_err(domain)? {
+            update_round(&mut tx, &round).await?;
+        }
+    }
+
+    match delivery_eligibility(
+        &obligation,
+        &round,
+        fence.owner_principal_id,
+        fence.eligibility_epoch,
+        now,
+    ) {
+        FollowupSendEligibility::Stale => {
+            if freeze_delivery(&mut round, now).map_err(domain)? {
+                update_round(&mut tx, &round).await?;
+            }
+            tx.commit().await.map_err(storage)?;
+            Ok(ClaimOutcome::Invalidated)
+        }
+        FollowupSendEligibility::NotDue => {
+            tx.commit().await.map_err(storage)?;
+            Ok(ClaimOutcome::Skipped)
+        }
+        FollowupSendEligibility::Sendable => {
+            let request = OwnerFollowupRequest::from_round(&round).map_err(domain)?;
+            let request_key = request.request_key();
+            claim_delivery(&mut round, now, FOLLOWUP_DELIVERY_LEASE_SECONDS).map_err(domain)?;
+            update_round(&mut tx, &round).await?;
+            let attempt_count = round.attempt_count;
+            tx.commit().await.map_err(storage)?;
+            Ok(ClaimOutcome::Claimed(FollowupDeliveryClaim {
+                case_id,
+                round_no,
+                attempt_count,
+                request,
+                request_key,
+            }))
+        }
+    }
+}
+
+/// Claim due follow-up rounds, each in its own short transaction. A stale row
+/// is invalidated (frozen) immediately; contended or failing rows never block
+/// later candidates in the batch.
+pub async fn claim_due_followup_rounds(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<FollowupClaimBatch, FollowupError> {
+    let candidates: Vec<DeliveryCandidate> = sqlx::query_as(
+        "SELECT assistance_case_id, round
+           FROM workflow_owner_followup_rounds
+          WHERE frozen_at IS NULL
+            AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp())
+              OR (delivery_state = 'IN_FLIGHT' AND lease_expires_at <= clock_timestamp()))
+          ORDER BY COALESCE(next_delivery_at, lease_expires_at),
+                   assistance_case_id, round
+          LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(storage)?;
+    let mut batch = FollowupClaimBatch::default();
+    for candidate in candidates {
+        let round_no = match u8::try_from(candidate.round) {
+            Ok(round_no) if (1..=3).contains(&round_no) => round_no,
+            _ => {
+                batch.failed += 1;
+                continue;
+            }
+        };
+        match claim_one_followup_round(pool, candidate.assistance_case_id, round_no).await {
+            Ok(ClaimOutcome::Claimed(claim)) => batch.claims.push(claim),
+            Ok(ClaimOutcome::Invalidated) => batch.invalidated += 1,
+            Ok(ClaimOutcome::Skipped) => {}
+            Err(error) => {
+                batch.failed += 1;
+                tracing::warn!(
+                    case_id = %candidate.assistance_case_id,
+                    round = round_no,
+                    error = %error,
+                    "owner followup delivery claim failed"
+                );
+            }
+        }
+    }
+    Ok(batch)
+}
+
+/// Record a durable HTTP 200 acknowledgement. The original Case/instance/
+/// visit and exact supplementary key are re-verified under short locks before
+/// the ACK is committed; the obligation is updated only while the round is
+/// current and not already solidified `GOV_REQUIRED`. A late ACK for an old
+/// round reconciles only that round.
+pub async fn record_followup_ack(
+    pool: &PgPool,
+    case_id: Uuid,
+    round_no: u8,
+    request_key: &str,
+) -> Result<FollowupAckOutcome, FollowupError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let Some((case_row, instance)) = lock_delivery_case_and_instance_wait(&mut tx, case_id).await?
+    else {
+        return Ok(FollowupAckOutcome::Skipped);
+    };
+    let Some(obligation) = lock_obligation_wait(&mut tx, case_id).await? else {
+        return Ok(FollowupAckOutcome::Skipped);
+    };
+    let Some(mut round) = lock_round_wait(&mut tx, case_id, round_no).await? else {
+        return Ok(FollowupAckOutcome::Skipped);
+    };
+    if round.coordinates.assistance_case_id != case_id
+        || round.coordinates.workflow_instance_id != case_row.workflow_instance_id
+        || round.coordinates.node_visit_id != case_row.node_visit_id
+        || round.coordinates.domain_id != instance.domain_id
+        || round.round != round_no
+    {
+        return Err(FollowupError::Conflict(
+            "followup acknowledgement coordinates mismatch".into(),
+        ));
+    }
+    let expected_key =
+        followup_request_key(case_id, round.owner_principal_id, round.round).map_err(domain)?;
+    if request_key != expected_key {
+        return Err(FollowupError::Conflict(
+            "followup acknowledgement key mismatch".into(),
+        ));
+    }
+    let now = database_now(&mut tx).await?;
+    let acknowledged = acknowledge_delivery(&mut round, now).map_err(domain)?;
+    if !acknowledged {
+        tx.commit().await.map_err(storage)?;
+        return Ok(FollowupAckOutcome::AlreadyAcked);
+    }
+    update_round(&mut tx, &round).await?;
+    let fence = current_owner_fence(&mut tx, instance.domain_id).await?;
+    let mut obligation_updated = false;
+    if let Some(next) = obligation_after_ack(
+        &obligation,
+        &round,
+        fence.owner_principal_id,
+        fence.eligibility_epoch,
+        now,
+    ) {
+        if !update_obligation(&mut tx, &next).await? {
+            return Err(FollowupError::Conflict(
+                "followup obligation changed before acknowledgement".into(),
+            ));
+        }
+        obligation_updated = true;
+    }
+    tx.commit().await.map_err(storage)?;
+    Ok(FollowupAckOutcome::Recorded { obligation_updated })
+}
+
+/// Release one failed delivery attempt. The delivery state alone drives the
+/// 15s/60s backoff or immediate `EXHAUSTED` stop; the obligation row is never
+/// touched, so a solidified `GOV_REQUIRED` handoff can never revert.
+pub async fn record_followup_failure(
+    pool: &PgPool,
+    case_id: Uuid,
+    round_no: u8,
+    attempt_count: u8,
+    kind: FollowupDeliveryFailureKind,
+) -> Result<bool, FollowupError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let Some(mut round) = lock_round_wait(&mut tx, case_id, round_no).await? else {
+        return Ok(false);
+    };
+    // A stale result from an older attempt must never settle a newer claim.
+    if round.delivery_state != RoundDeliveryState::InFlight
+        || round.attempt_count != attempt_count
+    {
+        return Ok(false);
+    }
+    let now = database_now(&mut tx).await?;
+    match kind {
+        FollowupDeliveryFailureKind::Retryable => fail_delivery(&mut round, now).map_err(domain)?,
+        FollowupDeliveryFailureKind::DeterministicStop => {
+            stop_delivery(&mut round, now).map_err(domain)?
+        }
+    }
+    update_round(&mut tx, &round).await?;
+    tx.commit().await.map_err(storage)?;
+    Ok(true)
 }
 
 #[cfg(test)]
