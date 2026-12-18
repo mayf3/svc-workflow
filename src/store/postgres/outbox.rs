@@ -15,6 +15,79 @@
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+/// CTR-WTE-003: the controlled HR escalation wake outbox channel.
+pub const HR_ESCALATION_WAKE_KIND: &str = "HR_ESCALATION_WAKE";
+pub const HR_ESCALATION_PHASE: &str = "HR_ESCALATION";
+
+/// Closed escalation reason set (CTR-WTE-003).
+pub const HR_ESCALATION_REASONS: [&str; 5] = [
+    "AGENT_NOT_FOUND",
+    "AGENT_DISABLED",
+    "SLA_EXHAUSTED",
+    "OWNER_UNASSIGNED",
+    "GOV_ESCALATION",
+];
+
+pub fn is_valid_hr_escalation_reason(reason: &str) -> bool {
+    HR_ESCALATION_REASONS.contains(&reason)
+}
+
+/// `wfhr-<workflowInstanceId>-<nodeVisitId>-<reason>-<generation>`.
+pub fn hr_escalation_request_id(
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+    reason: &str,
+    generation: i32,
+) -> String {
+    format!("wfhr-{workflow_instance_id}-{node_visit_id}-{reason}-{generation}")
+}
+
+/// Bounded HR_ESCALATION_WAKE retry schedule (CTR-WTE-006):
+/// 15s / 60s / 300s, capped at 600s. `attempt_index` is the zero-based
+/// number of prior failed attempts.
+pub fn hr_escalation_backoff_seconds(attempt_index: i32) -> i64 {
+    match attempt_index.max(0) {
+        0 => 15,
+        1 => 60,
+        2 => 300,
+        _ => 600,
+    }
+}
+
+/// Build the closed CTR-WTE-003 HR_ESCALATION_WAKE payload. Returns an error
+/// for any reason outside the closed set or a non-positive generation.
+#[allow(clippy::too_many_arguments)]
+pub fn build_hr_escalation_wake_payload(
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+    owner_principal_id: Option<Uuid>,
+    target_agent_id: Option<&str>,
+    reason: &str,
+    generation: i32,
+    deadline_at: chrono::DateTime<chrono::Utc>,
+) -> Result<serde_json::Value, &'static str> {
+    if !is_valid_hr_escalation_reason(reason) {
+        return Err("reason is outside the closed HR escalation reason set");
+    }
+    if generation < 1 {
+        return Err("generation must be >= 1");
+    }
+    let request_id =
+        hr_escalation_request_id(workflow_instance_id, node_visit_id, reason, generation);
+    let deadline_at = deadline_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    Ok(serde_json::json!({
+        "phase": HR_ESCALATION_PHASE,
+        "workflowInstanceId": workflow_instance_id,
+        "nodeVisitId": node_visit_id,
+        "ownerPrincipalId": owner_principal_id,
+        "targetAgentId": target_agent_id,
+        "reason": reason,
+        "generation": generation,
+        "deadlineAt": deadline_at,
+        "requestId": request_id,
+    }))
+}
+
 /// Queue one FORUM_EVENT row (idempotent on `(outbox_kind, event_key)`).
 pub async fn queue_forum_event(
     tx: &mut Transaction<'_, Postgres>,
@@ -116,6 +189,64 @@ pub(crate) async fn queue_owner_assistance_wake(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Queue one durable HR_ESCALATION_WAKE outbox fact (CTR-WTE-003 /
+/// CTR-WTE-004). `(outbox_kind, event_key)` = `(HR_ESCALATION_WAKE,
+/// requestId)` makes repeated/replayed emissions converge on one row. Only
+/// BUSINESS-class instances may emit; NON_BUSINESS_TEST stays side-effect
+/// free. `enabled=false` (the default WORKFLOW_TIMER_ESCALATION_ENABLED)
+/// emits zero rows. Returns whether a new row was inserted.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn queue_hr_escalation_wake(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+    owner_principal_id: Option<Uuid>,
+    target_agent_id: Option<&str>,
+    reason: &str,
+    generation: i32,
+    deadline_at: chrono::DateTime<chrono::Utc>,
+    enabled: bool,
+) -> Result<bool, sqlx::Error> {
+    if !enabled {
+        return Ok(false);
+    }
+    let payload = build_hr_escalation_wake_payload(
+        workflow_instance_id,
+        node_visit_id,
+        owner_principal_id,
+        target_agent_id,
+        reason,
+        generation,
+        deadline_at,
+    )
+    .map_err(|message| sqlx::Error::Protocol(message.to_string()))?;
+    let class: String = sqlx::query_scalar(
+        "SELECT execution_class::text FROM workflow_instances WHERE workflow_instance_id = $1",
+    )
+    .bind(workflow_instance_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if class != "BUSINESS" {
+        return Ok(false);
+    }
+    let request_id =
+        hr_escalation_request_id(workflow_instance_id, node_visit_id, reason, generation);
+    let inserted = sqlx::query(
+        "INSERT INTO workflow_outbox
+             (outbox_id, workflow_instance_id, outbox_kind, event_key, payload)
+         VALUES ($1, $2, 'HR_ESCALATION_WAKE', $3, $4)
+         ON CONFLICT (outbox_kind, event_key) DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(workflow_instance_id)
+    .bind(request_id)
+    .bind(payload)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(inserted == 1)
 }
 
 /// The PENDING canonical binding fact, written in the create transaction for
@@ -266,6 +397,37 @@ pub(crate) async fn mark_attempt_failed(
     Ok(())
 }
 
+/// Record one retryable HR_ESCALATION_WAKE attempt failure with an explicit
+/// bounded delay (CTR-WTE-006: 15s / 60s / 300s, capped at 600s). The
+/// correctness-path row stays pending (never silently dropped); deterministic
+/// 4xx rejections settle via `mark_dead_lettered` instead.
+pub(crate) async fn mark_attempt_failed_scheduled(
+    tx: &mut Transaction<'_, Postgres>,
+    outbox_id: Uuid,
+    error: &str,
+    delay_seconds: i64,
+) -> Result<(), sqlx::Error> {
+    let sanitized: String = error
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(500)
+        .collect();
+    let delay_seconds = delay_seconds.clamp(1, 600);
+    sqlx::query(
+        "UPDATE workflow_outbox
+            SET attempt_count = LEAST(attempt_count::bigint + 1, 2147483647)::int,
+                next_attempt_at = now() + make_interval(secs => $3),
+                last_error = $2
+          WHERE outbox_id = $1 AND delivered_at IS NULL",
+    )
+    .bind(outbox_id)
+    .bind(sanitized)
+    .bind(delay_seconds)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Dead-letter a row immediately (a deterministically rejected delivery with
 /// no retry value). The row, its payload and the failure reason are retained.
 pub(crate) async fn mark_dead_lettered(
@@ -347,6 +509,114 @@ pub(crate) async fn pending_bindings(
     .bind(limit)
     .fetch_all(pool)
     .await
+}
+
+#[cfg(test)]
+mod timer_escalation_tests {
+    use super::*;
+
+    #[test]
+    fn hr_wake_payload_is_closed_and_request_id_is_exact() {
+        let instance = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
+        let visit = Uuid::parse_str("22222222-2222-2222-2222-222222222222").unwrap();
+        let owner = Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap();
+        let deadline = chrono::DateTime::parse_from_rfc3339("2026-12-18T12:34:56.789Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let payload = build_hr_escalation_wake_payload(
+            instance,
+            visit,
+            Some(owner),
+            Some("agent-7"),
+            "AGENT_NOT_FOUND",
+            3,
+            deadline,
+        )
+        .expect("closed payload");
+        let object = payload.as_object().expect("payload object");
+        assert_eq!(object.len(), 9, "closed payload has exactly nine fields");
+        assert_eq!(payload["phase"], "HR_ESCALATION");
+        assert_eq!(
+            payload["requestId"],
+            "wfhr-11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222-AGENT_NOT_FOUND-3"
+        );
+        assert_eq!(payload["ownerPrincipalId"], owner.to_string());
+        assert_eq!(payload["targetAgentId"], "agent-7");
+        assert_eq!(payload["generation"], 3);
+        assert_eq!(payload["deadlineAt"], "2026-12-18T12:34:56.789Z");
+
+        let nullable = build_hr_escalation_wake_payload(
+            instance,
+            visit,
+            None,
+            None,
+            "SLA_EXHAUSTED",
+            1,
+            deadline,
+        )
+        .expect("nullable payload");
+        assert!(nullable["ownerPrincipalId"].is_null());
+        assert!(nullable["targetAgentId"].is_null());
+        assert_eq!(
+            nullable["requestId"],
+            "wfhr-11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222-SLA_EXHAUSTED-1"
+        );
+    }
+
+    #[test]
+    fn hr_wake_payload_rejects_unknown_reason_and_bad_generation() {
+        let instance = Uuid::new_v4();
+        let visit = Uuid::new_v4();
+        let deadline = chrono::Utc::now();
+        assert!(build_hr_escalation_wake_payload(
+            instance,
+            visit,
+            None,
+            None,
+            "UNKNOWN_REASON",
+            1,
+            deadline,
+        )
+        .is_err());
+        assert!(build_hr_escalation_wake_payload(
+            instance,
+            visit,
+            None,
+            None,
+            "AGENT_DISABLED",
+            0,
+            deadline,
+        )
+        .is_err());
+        for reason in HR_ESCALATION_REASONS {
+            assert!(is_valid_hr_escalation_reason(reason));
+            assert!(build_hr_escalation_wake_payload(
+                instance,
+                visit,
+                None,
+                None,
+                reason,
+                1,
+                deadline,
+            )
+            .is_ok());
+        }
+    }
+
+    #[test]
+    fn hr_wake_backoff_is_15_60_300_and_capped_at_600() {
+        assert_eq!(hr_escalation_backoff_seconds(0), 15);
+        assert_eq!(hr_escalation_backoff_seconds(1), 60);
+        assert_eq!(hr_escalation_backoff_seconds(2), 300);
+        assert_eq!(hr_escalation_backoff_seconds(3), 600);
+        assert_eq!(hr_escalation_backoff_seconds(4), 600);
+        assert_eq!(hr_escalation_backoff_seconds(10_000), 600);
+        assert_eq!(hr_escalation_backoff_seconds(-1), 15);
+        for attempt in -1..100 {
+            assert!(hr_escalation_backoff_seconds(attempt) <= 600);
+            assert!(hr_escalation_backoff_seconds(attempt) >= 15);
+        }
+    }
 }
 
 #[cfg(test)]

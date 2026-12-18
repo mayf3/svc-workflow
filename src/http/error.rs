@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::application::definition_governance::DefinitionGovernanceError as DGError;
 use crate::application::domain_membership::DomainMembershipError as DMError;
 use crate::application::workflow_instance::query_types::WorkflowQueryError;
+use crate::application::workflow_instance::execution_unrunnable::ExecutionUnrunnableError;
 use crate::auth::admission::AdmissionError;
 use crate::domain::provisioning::ProvisioningError as PError;
 use crate::domain::workflow_instance::assistance::AssistanceError;
@@ -590,6 +591,43 @@ impl ApiError {
             ),
             E::StorageError(detail) => {
                 tracing::error!(error = %detail, "archive storage failure");
+                Self::service_unavailable("service_unavailable", "storage is unavailable")
+            }
+        }
+    }
+
+    pub fn from_execution_unrunnable(error: ExecutionUnrunnableError) -> Self {
+        use ExecutionUnrunnableError as E;
+        match error {
+            E::InvalidPayload(_) => Self::bad_request(
+                "invalid_payload",
+                "request body is not valid for this endpoint",
+            ),
+            E::StaleVisit => conflict("stale_visit", "node visit is not the current visit"),
+            E::InactiveInstance => {
+                conflict("inactive_instance", "workflow instance is not active")
+            }
+            E::NonBusinessInstance => conflict(
+                "non_business_instance",
+                "workflow instance is not BUSINESS class",
+            ),
+            E::InstanceMismatch => conflict(
+                "instance_mismatch",
+                "node visit does not belong to the workflow instance",
+            ),
+            E::PayloadMismatch => {
+                conflict("idempotency_conflict", "idempotency key was reused")
+            }
+            E::CommandStillProcessing => conflict(
+                "command_still_processing",
+                "command with this idempotency key is still processing",
+            ),
+            E::InternalConsistency(detail) => {
+                tracing::error!(error = %detail, "execution-unrunnable consistency failure");
+                internal("internal_consistency_error", "internal consistency error")
+            }
+            E::StorageError(detail) => {
+                tracing::error!(error = %detail, "execution-unrunnable storage failure");
                 Self::service_unavailable("service_unavailable", "storage is unavailable")
             }
         }

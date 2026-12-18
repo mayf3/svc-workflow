@@ -157,6 +157,7 @@ async fn retired_review_and_owner_replacement_take_publication_before_business()
         forum: None,
         kick: None,
         owner_assistance_wake: Err("isolated disabled transport"),
+        hr_escalation_wake: Ok(None),
         poll_interval_ms: 10,
     });
     let sequence = async {

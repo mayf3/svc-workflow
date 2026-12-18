@@ -60,6 +60,7 @@ async fn drain(
             client_secret: "synthetic".into(),
             audience: "svc-workflow".into(),
         })),
+        hr_escalation_wake: Ok(None),
     };
     let pool = pool.clone();
     let worker = tokio::spawn(svc_workflow::forum_sync::run_loop(pool, config));

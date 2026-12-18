@@ -774,6 +774,7 @@ fn kick_only_config(base_url: &str) -> OutboxReconcilerConfig {
             token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     }
 }
 
@@ -864,6 +865,7 @@ async fn forum_api_outage_does_not_block_kick_channel() {
             token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     };
     let forum = ForumClient::new(config);
     let delivered = svc_workflow::forum_sync::run_once(&pool, &forum).await;
@@ -897,6 +899,7 @@ async fn kick_disabled_leaves_kick_rows_untouched() {
         poll_interval_ms: 250,
         kick: None,
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     };
     let forum = ForumClient::new(config);
     svc_workflow::forum_sync::run_once(&pool, &forum).await;
@@ -1224,6 +1227,7 @@ async fn transport_unknown_result_schedules_retry_and_carries_stable_request_id(
             token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     };
     let forum = ForumClient::new(config);
     let delivered = svc_workflow::forum_sync::run_once(&pool, &forum).await;
@@ -1278,6 +1282,7 @@ async fn restart_does_not_lose_pending_rows() {
             token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     };
     let worker_a = ForumClient::new(config);
     let delivered = svc_workflow::forum_sync::run_once(&pool, &worker_a).await;
@@ -1354,6 +1359,7 @@ fn forum_and_kick_config(forum_base: &str, kick_base: &str) -> OutboxReconcilerC
             token_source: svc_workflow::forum_sync::KickTokenSource::Static("kick-static-token".to_string()),
         }),
         owner_assistance_wake: Ok(None),
+        hr_escalation_wake: Ok(None),
     }
 }
 
@@ -1590,6 +1596,7 @@ async fn all_three_channels_deliver_independently_in_one_pass() {
             client_secret: "wake-secret".to_string(),
             audience: "svc-workflow".to_string(),
         })),
+        hr_escalation_wake: Ok(None),
     };
     let forum = ForumClient::new(config);
     let delivered = svc_workflow::forum_sync::run_once(&pool, &forum).await;

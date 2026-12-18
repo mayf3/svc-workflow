@@ -29,7 +29,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 44;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 45;
 
 pub fn router(state: AppState, config: &HttpConfig) -> Router {
     let request_id = HeaderName::from_static("x-request-id");
@@ -242,6 +242,10 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalations",
             post(handlers::escalations::create),
+        )
+        .route(
+            "/internal/v1/workflow-execution/execution-unrunnable",
+            post(handlers::execution_unrunnable::report),
         )
         .route(
             "/internal/v1/dispatch-intents",

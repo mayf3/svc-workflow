@@ -1,4 +1,4 @@
-//! The durable outbox reconciler — three independent delivery channels over
+//! The durable outbox reconciler — four independent delivery channels over
 //! one reconciler with channel-local polling loops:
 //!
 //!   - `EXECUTION_KICK` push-first poll trigger for freshly created dispatch
@@ -6,6 +6,8 @@
 //!     correctness path)
 //!   - `FORUM_EVENT` canonical forum thread ensure + event projection
 //!   - `OWNER_ASSISTANCE_WAKE` durable Domain Owner assistance wakes
+//!   - `HR_ESCALATION_WAKE` durable HR exception escalation wakes
+//!     (CTR-WTE-003/006, gated by WORKFLOW_TIMER_ESCALATION_ENABLED=false)
 //!
 //! Channel independence (the reason this module exists):
 //!   - Each channel has its own enable flag, credentials and endpoint; a
@@ -116,6 +118,153 @@ pub struct OwnerAssistanceWakeConfig {
     pub audience: String,
 }
 
+/// CTR-WTE-003: durable HR escalation wake channel. Uses the verified
+/// loopback wake base URL with path `/workflow-execution/hr-escalation-wakes`
+/// and dedicated client-credentials only (no static/kick/admission fallback).
+pub struct HrEscalationWakeConfig {
+    pub url: String,
+    pub auth_base_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub audience: String,
+}
+
+const HR_ESCALATION_WAKE_PATH: &str = "/workflow-execution/hr-escalation-wakes";
+const HR_ESCALATION_WAKE_CONFIG_ERROR: &str =
+    "hr escalation wake configuration is incomplete or invalid";
+
+impl HrEscalationWakeConfig {
+    fn from_values(values: [Option<std::ffi::OsString>; 5]) -> Result<Option<Self>, &'static str> {
+        if values.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let [Some(url), Some(auth_base_url), Some(client_id), Some(client_secret), Some(audience)] =
+            values
+        else {
+            return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
+        };
+        let (Ok(url), Ok(auth_base_url), Ok(client_id), Ok(client_secret), Ok(audience)) = (
+            url.into_string(),
+            auth_base_url.into_string(),
+            client_id.into_string(),
+            client_secret.into_string(),
+            audience.into_string(),
+        ) else {
+            return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
+        };
+        if [
+            url.as_str(),
+            auth_base_url.as_str(),
+            client_id.as_str(),
+            client_secret.as_str(),
+            audience.as_str(),
+        ]
+        .iter()
+        .any(|value| value.trim().is_empty())
+        {
+            return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
+        }
+        validate_hr_escalation_wake_url(&url)?;
+        validate_auth_base_url(&auth_base_url).map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+        Ok(Some(Self {
+            url,
+            auth_base_url,
+            client_id,
+            client_secret,
+            audience,
+        }))
+    }
+
+    /// Resolve the HR escalation wake configuration:
+    /// 1. URL: explicit `WORKFLOW_HR_ESCALATION_WAKE_URL`, else the verified
+    ///    `WORKFLOW_OWNER_ASSISTANCE_WAKE_URL` with only its path replaced to
+    ///    `/workflow-execution/hr-escalation-wakes`.
+    /// 2. Credentials: dedicated `WORKFLOW_HR_ESCALATION_WAKE_*`, else the
+    ///    verified owner-wake dedicated client credentials. Never falls back
+    ///    to static/kick/admission credentials.
+    fn from_env() -> Result<Option<Self>, &'static str> {
+        let dedicated_url = std::env::var_os("WORKFLOW_HR_ESCALATION_WAKE_URL");
+        let dedicated_auth = [
+            std::env::var_os("WORKFLOW_HR_ESCALATION_WAKE_AUTH_BASE_URL"),
+            std::env::var_os("WORKFLOW_HR_ESCALATION_WAKE_CLIENT_ID"),
+            std::env::var_os("WORKFLOW_HR_ESCALATION_WAKE_CLIENT_SECRET"),
+            std::env::var_os("WORKFLOW_HR_ESCALATION_WAKE_AUDIENCE"),
+        ];
+        let any_dedicated_auth = dedicated_auth.iter().any(Option::is_some);
+        let needs_owner = dedicated_url.is_none() || !any_dedicated_auth;
+        let owner_wake = if needs_owner {
+            Some(
+                OwnerAssistanceWakeConfig::from_env()
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+            )
+        } else {
+            None
+        };
+
+        let url = match dedicated_url {
+            Some(url) => url
+                .into_string()
+                .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+            None => {
+                let owner = owner_wake
+                    .as_ref()
+                    .and_then(|owner| owner.as_ref())
+                    .ok_or(HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+                let mut parsed = reqwest::Url::parse(&owner.url)
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+                parsed.set_path(HR_ESCALATION_WAKE_PATH);
+                parsed.to_string()
+            }
+        };
+        validate_hr_escalation_wake_url(&url)?;
+
+        let (auth_base_url, client_id, client_secret, audience) = if any_dedicated_auth {
+            let [Some(auth), Some(client_id), Some(client_secret), Some(audience)] = dedicated_auth
+            else {
+                return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
+            };
+            (
+                auth.into_string()
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+                client_id
+                    .into_string()
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+                client_secret
+                    .into_string()
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+                audience
+                    .into_string()
+                    .map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?,
+            )
+        } else {
+            let owner = owner_wake
+                .as_ref()
+                .and_then(|owner| owner.as_ref())
+                .ok_or(HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+            (
+                owner.auth_base_url.clone(),
+                owner.client_id.clone(),
+                owner.client_secret.clone(),
+                owner.audience.clone(),
+            )
+        };
+        if [auth_base_url.as_str(), client_id.as_str(), client_secret.as_str(), audience.as_str()]
+            .iter()
+            .any(|value| value.trim().is_empty())
+        {
+            return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
+        }
+        validate_auth_base_url(&auth_base_url).map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+        Ok(Some(Self {
+            url,
+            auth_base_url,
+            client_id,
+            client_secret,
+            audience,
+        }))
+    }
+}
+
 /// The reconciler's per-channel configuration. Built once at startup; the
 /// loop is spawned only when `any_channel_enabled()` is true.
 pub struct OutboxReconcilerConfig {
@@ -124,6 +273,9 @@ pub struct OutboxReconcilerConfig {
     /// An error is retained so each outbox attempt fails closed with a
     /// sanitized configuration error rather than disabling the reconciler.
     pub owner_assistance_wake: Result<Option<OwnerAssistanceWakeConfig>, &'static str>,
+    /// CTR-WTE-003/006 HR escalation wake channel, gated by
+    /// WORKFLOW_TIMER_ESCALATION_ENABLED (default false).
+    pub hr_escalation_wake: Result<Option<HrEscalationWakeConfig>, &'static str>,
     pub poll_interval_ms: u64,
 }
 
@@ -192,6 +344,21 @@ fn validate_wake_url(value: &str) -> Result<(), &'static str> {
         || url.fragment().is_some()
     {
         return Err("owner assistance wake configuration is incomplete or invalid");
+    }
+    Ok(())
+}
+
+fn validate_hr_escalation_wake_url(value: &str) -> Result<(), &'static str> {
+    let url = reqwest::Url::parse(value).map_err(|_| HR_ESCALATION_WAKE_CONFIG_ERROR)?;
+    if url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || url.path() != HR_ESCALATION_WAKE_PATH
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
     }
     Ok(())
 }
@@ -294,10 +461,16 @@ impl OutboxReconcilerConfig {
         };
         let kick = Self::kick_from_env(legacy_forum_enabled);
         let owner_assistance_wake = Self::wake_from_env(legacy_forum_enabled);
+        let hr_escalation_wake = if crate::timer_reconciler::timer_escalation_enabled() {
+            HrEscalationWakeConfig::from_env()
+        } else {
+            Ok(None)
+        };
         Self {
             forum,
             kick,
             owner_assistance_wake,
+            hr_escalation_wake,
             poll_interval_ms: std::env::var("WORKFLOW_OUTBOX_INTERVAL_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
@@ -428,11 +601,18 @@ impl OutboxReconcilerConfig {
 
     /// True when at least one channel will claim its rows.
     pub fn any_channel_enabled(&self) -> bool {
-        self.forum.is_some() || self.kick.is_some() || self.wake_channel_active()
+        self.forum.is_some()
+            || self.kick.is_some()
+            || self.wake_channel_active()
+            || self.hr_wake_channel_active()
     }
 
     fn wake_channel_active(&self) -> bool {
         matches!(self.owner_assistance_wake, Ok(Some(_)) | Err(_))
+    }
+
+    fn hr_wake_channel_active(&self) -> bool {
+        matches!(self.hr_escalation_wake, Ok(Some(_)) | Err(_))
     }
 
     /// The channels that will claim rows, for the startup log.
@@ -446,6 +626,9 @@ impl OutboxReconcilerConfig {
         }
         if self.wake_channel_active() {
             names.push("OWNER_ASSISTANCE_WAKE");
+        }
+        if self.hr_wake_channel_active() {
+            names.push("HR_ESCALATION_WAKE");
         }
         names
     }
@@ -540,14 +723,19 @@ impl ForumClient {
         }
     }
 
-    async fn owner_wake_bearer(
+    #[allow(clippy::too_many_arguments)]
+    async fn wake_bearer(
         &self,
-        config: &OwnerAssistanceWakeConfig,
+        label: &str,
+        auth_base_url: &str,
+        client_id: &str,
+        client_secret: &str,
+        audience: &str,
     ) -> Result<(OwnerWakeTokenKey, String), String> {
         const SCOPE: &str = "workflow.execute";
         let key = OwnerWakeTokenKey {
-            client_id: config.client_id.clone(),
-            audience: config.audience.clone(),
+            client_id: client_id.to_string(),
+            audience: audience.to_string(),
             scope: SCOPE.to_string(),
         };
         // Hold the async mutex across the fetch so concurrent misses for this
@@ -560,15 +748,14 @@ impl ForumClient {
         }
         tokens.remove(&key);
 
-        let credentials = format!("{}:{}", config.client_id, config.client_secret);
+        let credentials = format!("{client_id}:{client_secret}");
         use base64::Engine;
         let authorization = format!(
             "Basic {}",
             base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes())
         );
-        let base = reqwest::Url::parse(&config.auth_base_url).map_err(|_| {
-            "owner assistance wake configuration is incomplete or invalid".to_string()
-        })?;
+        let base = reqwest::Url::parse(auth_base_url)
+            .map_err(|_| format!("{label} configuration is incomplete or invalid"))?;
         let token_path = format!("{}/oauth/token", base.path().trim_end_matches('/'));
         let mut token_url = base;
         token_url.set_path(&token_path);
@@ -578,17 +765,17 @@ impl ForumClient {
             .header(reqwest::header::AUTHORIZATION, authorization)
             .form(&[
                 ("grant_type", "client_credentials"),
-                ("resource", config.audience.as_str()),
+                ("resource", audience),
                 ("scope", SCOPE),
             ]);
         let request_started = Instant::now();
         let response = request
             .send()
             .await
-            .map_err(|_| "owner assistance wake Auth request failed".to_string())?;
+            .map_err(|_| format!("{label} Auth request failed"))?;
         if response.status() != reqwest::StatusCode::OK {
             return Err(format!(
-                "owner assistance wake Auth returned {}",
+                "{label} Auth returned {}",
                 response.status().as_u16()
             ));
         }
@@ -600,23 +787,23 @@ impl ForumClient {
             scope: String,
         }
         let token: TokenResponse = response.json().await.map_err(|_| {
-            "owner assistance wake Auth returned an invalid token response".to_string()
+            format!("{label} Auth returned an invalid token response")
         })?;
         if token.token_type != "Bearer"
             || token.access_token.trim().is_empty()
             || token.scope != SCOPE
             || !(1..=600).contains(&token.expires_in)
         {
-            return Err(
-                "owner assistance wake Auth returned an invalid token response".to_string(),
-            );
+            return Err(format!(
+                "{label} Auth returned an invalid token response"
+            ));
         }
         let renewal_margin = Duration::from_secs_f64((token.expires_in as f64 * 0.10).min(60.0));
         let renew_at = request_started + Duration::from_secs(token.expires_in) - renewal_margin;
         if Instant::now() >= renew_at {
-            return Err(
-                "owner assistance wake Auth token arrived after its renewal point".to_string(),
-            );
+            return Err(format!(
+                "{label} Auth token arrived after its renewal point"
+            ));
         }
         let bearer = token.access_token;
         tokens.insert(
@@ -627,6 +814,34 @@ impl ForumClient {
             },
         );
         Ok((key, bearer))
+    }
+
+    async fn owner_wake_bearer(
+        &self,
+        config: &OwnerAssistanceWakeConfig,
+    ) -> Result<(OwnerWakeTokenKey, String), String> {
+        self.wake_bearer(
+            "owner assistance wake",
+            &config.auth_base_url,
+            &config.client_id,
+            &config.client_secret,
+            &config.audience,
+        )
+        .await
+    }
+
+    async fn hr_wake_bearer(
+        &self,
+        config: &HrEscalationWakeConfig,
+    ) -> Result<(OwnerWakeTokenKey, String), String> {
+        self.wake_bearer(
+            "hr escalation wake",
+            &config.auth_base_url,
+            &config.client_id,
+            &config.client_secret,
+            &config.audience,
+        )
+        .await
     }
 
     async fn invalidate_owner_wake_bearer(&self, key: &OwnerWakeTokenKey, bearer: &str) {
@@ -1064,6 +1279,9 @@ pub async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
     if forum.config.wake_channel_active() {
         delivered += drain_channel(pool, forum, "OWNER_ASSISTANCE_WAKE").await;
     }
+    if forum.config.hr_wake_channel_active() {
+        delivered += drain_channel(pool, forum, "HR_ESCALATION_WAKE").await;
+    }
     if forum.config.kick.is_some() {
         delivered += drain_channel(pool, forum, "EXECUTION_KICK").await;
     }
@@ -1228,6 +1446,7 @@ async fn deliver_claimed(
         "OWNER_ASSISTANCE_WAKE" => deliver_owner_assistance_wake(forum, &row)
             .await
             .map_err(ChannelFailure::Retryable),
+        "HR_ESCALATION_WAKE" => deliver_hr_escalation_wake(forum, &row).await,
         other => Err(ChannelFailure::Retryable(format!(
             "unknown outbox kind {other}"
         ))),
@@ -1248,16 +1467,24 @@ async fn deliver_claimed(
         Err(ChannelFailure::Retryable(message)) => {
             // Only the latency-only kick channel dead-letters at the retry
             // cap; the correctness-path channels keep their never-dead-letter
-            // discipline (no silent loss of a forum projection or an owner
-            // notification).
-            let cap = if kind == "EXECUTION_KICK" {
-                Some(outbox::EXECUTION_KICK_MAX_ATTEMPTS)
+            // discipline (no silent loss of a forum projection, owner
+            // notification, or HR escalation wake). HR_ESCALATION_WAKE uses
+            // the bounded 15s/60s/300s/600s schedule (CTR-WTE-006).
+            if kind == "HR_ESCALATION_WAKE" {
+                let delay = outbox::hr_escalation_backoff_seconds(row.attempt_count);
+                outbox::mark_attempt_failed_scheduled(&mut tx, row.outbox_id, message, delay)
+                    .await
+                    .map_err(|e| e.to_string())?;
             } else {
-                None
-            };
-            outbox::mark_attempt_failed(&mut tx, row.outbox_id, message, cap)
-                .await
-                .map_err(|e| e.to_string())?;
+                let cap = if kind == "EXECUTION_KICK" {
+                    Some(outbox::EXECUTION_KICK_MAX_ATTEMPTS)
+                } else {
+                    None
+                };
+                outbox::mark_attempt_failed(&mut tx, row.outbox_id, message, cap)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
             OutboxOutcome::RetryScheduled
         }
     };
@@ -1403,6 +1630,91 @@ async fn deliver_owner_assistance_wake(
     }
 }
 
+/// CTR-WTE-003: strict acknowledgement decoder. Only the closed JSON object
+/// `{"ok":true,"requestId":"<exact expected requestId>"}` counts as durable
+/// peer acceptance — extra fields, `ok:false`, a missing/mismatched
+/// `requestId`, or malformed JSON are never acknowledged.
+fn hr_escalation_ack_matches(body: &[u8], expected_request_id: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Ack {
+        ok: bool,
+        request_id: String,
+    }
+    serde_json::from_slice::<Ack>(body)
+        .is_ok_and(|ack| ack.ok && ack.request_id == expected_request_id)
+}
+
+/// CTR-WTE-003/006: deliver one HR_ESCALATION_WAKE row. Only HTTP 200 with
+/// the exact closed acknowledgement succeeds; 401 invalidates the token cache;
+/// deterministic 4xx (non-401/408/429) is permanent (dead-lettered); all other
+/// responses are retryable with the bounded 15s/60s/300s/600s schedule.
+async fn deliver_hr_escalation_wake(
+    forum: &ForumClient,
+    row: &outbox::OutboxRow,
+) -> Result<(), ChannelFailure> {
+    let config = forum
+        .config
+        .hr_escalation_wake
+        .as_ref()
+        .map_err(|error| ChannelFailure::Retryable((*error).to_string()))?
+        .as_ref()
+        .ok_or_else(|| {
+            ChannelFailure::Retryable(HR_ESCALATION_WAKE_CONFIG_ERROR.to_string())
+        })?;
+    if row.payload.get("requestId").and_then(|value| value.as_str())
+        != Some(row.event_key.as_str())
+    {
+        return Err(ChannelFailure::Permanent(
+            "hr escalation wake payload requestId does not match event_key".to_string(),
+        ));
+    }
+    let (key, bearer) = forum
+        .hr_wake_bearer(config)
+        .await
+        .map_err(ChannelFailure::Retryable)?;
+    let response = forum
+        .owner_wake_http
+        .post(&config.url)
+        .bearer_auth(&bearer)
+        .json(&row.payload)
+        .send()
+        .await
+        .map_err(|error| {
+            ChannelFailure::Retryable(format!("hr escalation wake request failed: {error}"))
+        })?;
+    let status = response.status();
+    let code = status.as_u16();
+    if code == 401 {
+        forum.invalidate_owner_wake_bearer(&key, &bearer).await;
+        return Err(ChannelFailure::Retryable(
+            "hr escalation wake endpoint 401: token invalidated; retry scheduled".to_string(),
+        ));
+    }
+    if code == 200 {
+        let body = response.bytes().await.map_err(|_| {
+            ChannelFailure::Retryable(
+                "hr escalation wake endpoint 200 body could not be read".to_string(),
+            )
+        })?;
+        if hr_escalation_ack_matches(&body, &row.event_key) {
+            return Ok(());
+        }
+        return Err(ChannelFailure::Retryable(
+            "hr escalation wake endpoint returned 200 without the exact acknowledgement"
+                .to_string(),
+        ));
+    }
+    if (400..500).contains(&code) && code != 408 && code != 429 {
+        return Err(ChannelFailure::Permanent(format!(
+            "hr escalation wake endpoint {code}: deterministic rejection — retry stopped"
+        )));
+    }
+    Err(ChannelFailure::Retryable(format!(
+        "hr escalation wake endpoint returned {code}"
+    )))
+}
+
 /// The background loop. Spawned by main when any channel is enabled.
 pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
     tracing::info!(channels = ?config.enabled_channel_names(), interval_ms = config.poll_interval_ms, "outbox reconciler loop started");
@@ -1414,6 +1726,7 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
         forum,
         kick,
         owner_assistance_wake,
+        hr_escalation_wake,
         poll_interval_ms,
     } = config;
     let channels = [
@@ -1423,6 +1736,7 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
                 forum: None,
                 kick,
                 owner_assistance_wake: Ok(None),
+                hr_escalation_wake: Ok(None),
                 poll_interval_ms,
             },
         ),
@@ -1432,6 +1746,7 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
                 forum,
                 kick: None,
                 owner_assistance_wake: Ok(None),
+                hr_escalation_wake: Ok(None),
                 poll_interval_ms,
             },
         ),
@@ -1441,6 +1756,17 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
                 forum: None,
                 kick: None,
                 owner_assistance_wake,
+                hr_escalation_wake: Ok(None),
+                poll_interval_ms,
+            },
+        ),
+        (
+            "HR_ESCALATION_WAKE",
+            OutboxReconcilerConfig {
+                forum: None,
+                kick: None,
+                owner_assistance_wake: Ok(None),
+                hr_escalation_wake,
                 poll_interval_ms,
             },
         ),
@@ -1938,6 +2264,7 @@ mod owner_assistance_wake_tests {
                 client_secret: "owner-wake-secret".to_string(),
                 audience: "svc-workflow".to_string(),
             })),
+            hr_escalation_wake: Ok(None),
         })
     }
     fn row(payload: serde_json::Value) -> outbox::OutboxRow {
@@ -2456,6 +2783,7 @@ mod owner_assistance_wake_tests {
                 token_source: KickTokenSource::Static("kick-token".to_string()),
             }),
             owner_assistance_wake: Ok(None),
+            hr_escalation_wake: Ok(None),
         })
     }
 
@@ -2864,6 +3192,7 @@ mod owner_assistance_wake_tests {
                 client_secret: "task-owner-wake-secret".to_string(),
                 audience: "svc-workflow".to_string(),
             })),
+            hr_escalation_wake: Ok(None),
         };
         let forum = ForumClient::new(config);
 
@@ -3018,6 +3347,7 @@ mod owner_assistance_wake_tests {
                 },
             }),
             owner_assistance_wake: Ok(None),
+            hr_escalation_wake: Ok(None),
         });
 
         deliver_kick(&forum, &kick_row(serde_json::json!({"n": 1})))
@@ -3047,5 +3377,295 @@ mod owner_assistance_wake_tests {
             "机读凭据必须以 HTTP Basic 发送"
         );
         server.abort();
+    }
+
+    // ── CTR-WTE-003/006: HR_ESCALATION_WAKE delivery ────────────────────────
+
+    fn hr_row(reason: &str) -> outbox::OutboxRow {
+        let instance = Uuid::new_v4();
+        let visit = Uuid::new_v4();
+        let request_id = outbox::hr_escalation_request_id(instance, visit, reason, 1);
+        let payload = outbox::build_hr_escalation_wake_payload(
+            instance,
+            visit,
+            None,
+            Some("agent-7"),
+            reason,
+            1,
+            chrono::Utc::now(),
+        )
+        .expect("closed HR payload");
+        outbox::OutboxRow {
+            outbox_id: Uuid::new_v4(),
+            workflow_instance_id: instance,
+            outbox_kind: "HR_ESCALATION_WAKE".to_string(),
+            event_key: request_id,
+            payload,
+            attempt_count: 0,
+        }
+    }
+
+    fn hr_client(addr: &str) -> ForumClient {
+        ForumClient::new(OutboxReconcilerConfig {
+            forum: None,
+            poll_interval_ms: 5_000,
+            kick: None,
+            owner_assistance_wake: Ok(None),
+            hr_escalation_wake: Ok(Some(HrEscalationWakeConfig {
+                url: format!("http://{addr}/workflow-execution/hr-escalation-wakes"),
+                auth_base_url: format!("http://{addr}"),
+                client_id: "hr-wake-client".to_string(),
+                client_secret: "hr-wake-secret".to_string(),
+                audience: "svc-workflow".to_string(),
+            })),
+        })
+    }
+
+    async fn hr_ack_capture_handler(
+        State(capture): State<Capture>,
+        headers: HeaderMap,
+        Json(body): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        capture
+            .wake_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *capture.authorization.lock().unwrap() = headers
+            .get(reqwest::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        let request_id = body["requestId"].as_str().unwrap_or_default().to_string();
+        *capture.body.lock().unwrap() = Some(body);
+        Json(serde_json::json!({"ok": true, "requestId": request_id}))
+    }
+
+    async fn hr_unauthorized_then_ack_handler(
+        State(capture): State<Capture>,
+        Json(body): Json<serde_json::Value>,
+    ) -> (StatusCode, Json<serde_json::Value>) {
+        let attempt = capture
+            .wake_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if attempt == 0 {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({"ok": false})),
+            )
+        } else {
+            let request_id = body["requestId"].as_str().unwrap_or_default().to_string();
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({"ok": true, "requestId": request_id})),
+            )
+        }
+    }
+
+    async fn spawn_hr_status_stub(
+        status: StatusCode,
+        response: serde_json::Value,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route(
+                "/workflow-execution/hr-escalation-wakes",
+                post(move |Json(_): Json<serde_json::Value>| {
+                    let response = response.clone();
+                    async move { (status, Json(response)) }
+                }),
+            )
+            .route(
+                "/oauth/token",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "access_token": "fresh-token",
+                        "token_type": "Bearer",
+                        "expires_in": 600,
+                        "scope": "workflow.execute"
+                    }))
+                }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (addr.to_string(), server)
+    }
+
+    #[test]
+    fn hr_wake_ack_is_exact_and_config_validation_is_closed() {
+        let expected = "wfhr-11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222-AGENT_NOT_FOUND-1";
+        assert!(hr_escalation_ack_matches(
+            format!(r#"{{"ok":true,"requestId":"{expected}"}}"#).as_bytes(),
+            expected
+        ));
+        assert!(!hr_escalation_ack_matches(
+            format!(r#"{{"ok":true,"requestId":"{expected}","extra":1}}"#).as_bytes(),
+            expected
+        ));
+        assert!(!hr_escalation_ack_matches(
+            br#"{"ok":true,"requestId":"wfhr-other"}"#,
+            expected
+        ));
+        assert!(!hr_escalation_ack_matches(
+            format!(r#"{{"ok":false,"requestId":"{expected}"}}"#).as_bytes(),
+            expected
+        ));
+        assert!(!hr_escalation_ack_matches(
+            br#"{"ok":true}"#,
+            expected
+        ));
+        assert!(!hr_escalation_ack_matches(b"not-json", expected));
+
+        assert!(HrEscalationWakeConfig::from_values(std::array::from_fn(|_| None))
+            .unwrap()
+            .is_none());
+        let complete = [
+            Some("http://127.0.0.1:8080/workflow-execution/hr-escalation-wakes".into()),
+            Some("http://127.0.0.1:4001".into()),
+            Some("hr-client".into()),
+            Some("hr-secret".into()),
+            Some("svc-workflow".into()),
+        ];
+        assert!(HrEscalationWakeConfig::from_values(complete)
+            .unwrap()
+            .is_some());
+        // Wrong path, non-loopback host, and partial config fail closed.
+        for bad_url in [
+            "http://127.0.0.1:8080/workflow-execution/owner-assistance-wakes",
+            "http://127.0.0.1:8080/workflow-execution/hr-escalation-wakes?x=1",
+            "http://10.0.0.5:8080/workflow-execution/hr-escalation-wakes",
+        ] {
+            let values = [
+                Some(bad_url.into()),
+                Some("http://127.0.0.1:4001".into()),
+                Some("hr-client".into()),
+                Some("hr-secret".into()),
+                Some("svc-workflow".into()),
+            ];
+            assert!(HrEscalationWakeConfig::from_values(values).is_err());
+        }
+        let partial = [
+            Some("http://127.0.0.1:8080/workflow-execution/hr-escalation-wakes".into()),
+            None,
+            None,
+            None,
+            None,
+        ];
+        assert!(HrEscalationWakeConfig::from_values(partial).is_err());
+    }
+
+    #[tokio::test]
+    async fn hr_wake_uses_dedicated_credentials_and_forwards_closed_payload() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route(
+                "/workflow-execution/hr-escalation-wakes",
+                post(hr_ack_capture_handler),
+            )
+            .route("/oauth/token", post(token_handler))
+            .with_state(capture.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let row = hr_row("AGENT_NOT_FOUND");
+        let payload = row.payload.clone();
+        deliver_hr_escalation_wake(&hr_client(&addr.to_string()), &row)
+            .await
+            .expect("exact ack accepted");
+        assert_eq!(
+            capture.authorization.lock().unwrap().as_deref(),
+            Some("Bearer fresh-token")
+        );
+        assert_eq!(capture.body.lock().unwrap().as_ref(), Some(&payload));
+        assert_eq!(
+            capture.auth_authorization.lock().unwrap().as_deref(),
+            Some("Basic aHItd2FrZS1jbGllbnQ6aHItd2FrZS1zZWNyZXQ=")
+        );
+        assert_eq!(
+            capture.auth_body.lock().unwrap().as_deref(),
+            Some("grant_type=client_credentials&resource=svc-workflow&scope=workflow.execute")
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn hr_wake_401_invalidates_cached_token_and_retries() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route(
+                "/workflow-execution/hr-escalation-wakes",
+                post(hr_unauthorized_then_ack_handler),
+            )
+            .route("/oauth/token", post(token_handler))
+            .with_state(capture.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let forum = hr_client(&addr.to_string());
+        let row = hr_row("AGENT_DISABLED");
+        let error = deliver_hr_escalation_wake(&forum, &row).await.unwrap_err();
+        assert!(matches!(error, ChannelFailure::Retryable(_)));
+        assert!(error.message().contains("401"));
+        deliver_hr_escalation_wake(&forum, &row)
+            .await
+            .expect("second attempt with fresh token succeeds");
+        assert_eq!(
+            capture
+                .auth_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "401 must invalidate the cached token before the next attempt"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn hr_wake_status_classification_is_closed() {
+        // Deterministic 4xx other than 401/408/429 stops retry.
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
+        ] {
+            let (addr, server) = spawn_hr_status_stub(status, serde_json::json!({})).await;
+            let error = deliver_hr_escalation_wake(&hr_client(&addr), &hr_row("AGENT_NOT_FOUND"))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ChannelFailure::Permanent(_)),
+                "status {status} must be permanent: {error:?}"
+            );
+            server.abort();
+        }
+        // 401/408/429/5xx and non-exact 200 are retryable.
+        for status in [
+            StatusCode::UNAUTHORIZED,
+            StatusCode::REQUEST_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let (addr, server) = spawn_hr_status_stub(status, serde_json::json!({})).await;
+            let error = deliver_hr_escalation_wake(&hr_client(&addr), &hr_row("AGENT_NOT_FOUND"))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ChannelFailure::Retryable(_)),
+                "status {status} must be retryable: {error:?}"
+            );
+            server.abort();
+        }
+        for response in [
+            serde_json::json!({"ok": false, "requestId": "wfhr-other"}),
+            serde_json::json!({"ok": true, "requestId": "wfhr-other"}),
+            serde_json::json!({"ok": true, "requestId": "wfhr-other", "extra": true}),
+        ] {
+            let (addr, server) = spawn_hr_status_stub(StatusCode::OK, response).await;
+            let error = deliver_hr_escalation_wake(&hr_client(&addr), &hr_row("AGENT_NOT_FOUND"))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, ChannelFailure::Retryable(_)),
+                "non-exact 200 must be retryable: {error:?}"
+            );
+            server.abort();
+        }
     }
 }
