@@ -626,6 +626,7 @@ mod custody;
 pub use custody::put_custody;
 
 pub(crate) mod escalation;
+pub mod escalation_import;
 use escalation::ApprovedEscalationDraft;
 
 /// Atomically creates `Q` (`question_id = escalation_event_id`) revision 1 inside the

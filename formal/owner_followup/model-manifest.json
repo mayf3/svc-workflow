@@ -1,0 +1,16 @@
+{
+  "schema": "svc-workflow-owner-followup-models/v1",
+  "toolchain": "leanprover/lean4:v4.19.0",
+  "models": [
+    {
+      "module": "OwnerFollowup",
+      "namespace": "SvcWorkflow.OwnerFollowup",
+      "imports": ["Std"]
+    }
+  ],
+  "implementation_context": [
+    "src/domain/workflow_instance/owner_followup.rs",
+    "src/store/postgres/owner_followup.rs",
+    "migrations/0046_owner_followup.sql"
+  ]
+}
