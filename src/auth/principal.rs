@@ -66,6 +66,15 @@ impl FromRequestParts<AppState> for AuthenticatedPrincipal {
             ));
         }
 
+        let principal = state.auth_verifier.verify(token).await?;
+        let path = parts.uri.path();
+        if crate::http::is_timer_route(path) {
+            // Keep caller-supplied request IDs, queries and arbitrary token
+            // claims out of the timer and fast-feedback audit trail.
+            tracing::info!(event = "timer_request_authenticated", path, sub = %principal.principal_id);
+            return Ok(principal);
+        }
+
         let request_id = parts
             .headers
             .get("x-request-id")
@@ -85,8 +94,6 @@ impl FromRequestParts<AppState> for AuthenticatedPrincipal {
                 )
             })
             .unwrap_or_else(|| parts.method.to_string());
-
-        let principal = state.auth_verifier.verify(token).await?;
 
         // Structured audit logging.
         principal.auth_context.log_audit(&endpoint, &request_id);

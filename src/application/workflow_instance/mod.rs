@@ -18,6 +18,7 @@ pub mod reconcile_fairness;
 pub mod responsibility_decision;
 pub mod execute_transition;
 pub mod execution_escalation;
+pub mod execution_unrunnable;
 pub mod idempotency;
 pub mod import;
 pub mod query_service;
