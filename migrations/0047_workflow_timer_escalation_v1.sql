@@ -2,8 +2,8 @@
 --
 -- Durable workflow timers + the controlled HR escalation wake outbox kind.
 -- Purely additive; existing outbox rows and scheduling semantics remain
--- unchanged. Rollback note: after 0045 is applied, rolling the binary back to
--- a build that expects the 1..=44 migration ledger fails the strict readiness
+-- unchanged. Rollback note: after 0047 is applied, rolling the binary back to
+-- a build that expects the 1..=46 migration ledger fails the strict readiness
 -- check, so pair any rollback with the standard release-process ledger
 -- handling.
 

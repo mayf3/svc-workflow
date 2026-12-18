@@ -69,9 +69,16 @@ use std::time::{Duration, Instant};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::domain::workflow_instance::owner_followup::{
+    classify_followup_response, FollowupResponseClass, OwnerFollowupRequest,
+};
 use crate::store::postgres::outbox;
 
 const FORUM_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const OWNER_WAKE_PATH: &str = "/workflow-execution/owner-assistance-wakes";
+const OWNER_FOLLOWUP_PATH: &str = "/workflow-execution/owner-assistance-followups";
+const OWNER_FOLLOWUP_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+const OWNER_FOLLOWUP_ENABLED_ENV: &str = "WORKFLOW_OWNER_FOLLOWUP_ENABLED";
 
 #[cfg(test)]
 static CONFIG_ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -337,7 +344,7 @@ fn validate_wake_url(value: &str) -> Result<(), &'static str> {
         .map_err(|_| "owner assistance wake configuration is incomplete or invalid")?;
     if url.scheme() != "http"
         || url.host_str() != Some("127.0.0.1")
-        || url.path() != "/workflow-execution/owner-assistance-wakes"
+        || url.path() != OWNER_WAKE_PATH
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -361,6 +368,22 @@ fn validate_hr_escalation_wake_url(value: &str) -> Result<(), &'static str> {
         return Err(HR_ESCALATION_WAKE_CONFIG_ERROR);
     }
     Ok(())
+}
+
+/// CTR-OF-007: derive ONLY the verified follow-up route from the already
+/// validated loopback Owner-assistance-wake URL. Redirects, arbitrary targets,
+/// non-loopback hosts, credentials in the URL and query/fragment are refused;
+/// only the exact route path changes.
+fn derive_owner_followup_url(wake_url: &str) -> Result<String, &'static str> {
+    validate_wake_url(wake_url)?;
+    let mut url = reqwest::Url::parse(wake_url)
+        .map_err(|_| "owner assistance wake configuration is incomplete or invalid")?;
+    url.set_path(OWNER_FOLLOWUP_PATH);
+    Ok(url.to_string())
+}
+
+fn owner_followup_channel_enabled(flag: Option<&str>, wake_config_valid: bool) -> bool {
+    matches!(flag, Some("1") | Some("true") | Some("TRUE")) && wake_config_valid
 }
 
 fn validate_kick_url(value: &str) -> Result<(), &'static str> {
@@ -651,6 +674,38 @@ pub struct ForumClient {
     token: Mutex<Option<CachedToken>>,
     kick_token: Mutex<Option<CachedToken>>,
     owner_wake_tokens: tokio::sync::Mutex<HashMap<OwnerWakeTokenKey, CachedToken>>,
+    /// CTR-OF-007 default-off switch, set only on the Owner wake channel
+    /// worker when WORKFLOW_OWNER_FOLLOWUP_ENABLED is explicitly on and the
+    /// existing Owner wake master config is active.
+    owner_followup_enabled: bool,
+}
+
+#[derive(Debug)]
+enum OwnerWakeAuthError {
+    Retryable(String),
+    ProtocolMismatch(String),
+}
+
+impl OwnerWakeAuthError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Retryable(message) | Self::ProtocolMismatch(message) => message,
+        }
+    }
+}
+
+#[derive(Debug)]
+enum FollowupAttemptFailure {
+    Retryable(String),
+    DeterministicStop(String),
+}
+
+impl FollowupAttemptFailure {
+    fn message(&self) -> &str {
+        match self {
+            Self::Retryable(message) | Self::DeterministicStop(message) => message,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -724,6 +779,7 @@ impl ForumClient {
             token: Mutex::new(None),
             kick_token: Mutex::new(None),
             owner_wake_tokens: tokio::sync::Mutex::new(HashMap::new()),
+            owner_followup_enabled: false,
         }
     }
 
@@ -735,7 +791,7 @@ impl ForumClient {
         client_id: &str,
         client_secret: &str,
         audience: &str,
-    ) -> Result<(OwnerWakeTokenKey, String), String> {
+    ) -> Result<(OwnerWakeTokenKey, String), OwnerWakeAuthError> {
         const SCOPE: &str = "workflow.execute";
         let key = OwnerWakeTokenKey {
             client_id: client_id.to_string(),
@@ -758,8 +814,11 @@ impl ForumClient {
             "Basic {}",
             base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes())
         );
-        let base = reqwest::Url::parse(auth_base_url)
-            .map_err(|_| format!("{label} configuration is incomplete or invalid"))?;
+        let base = reqwest::Url::parse(auth_base_url).map_err(|_| {
+            OwnerWakeAuthError::ProtocolMismatch(format!(
+                "{label} configuration is incomplete or invalid"
+            ))
+        })?;
         let token_path = format!("{}/oauth/token", base.path().trim_end_matches('/'));
         let mut token_url = base;
         token_url.set_path(&token_path);
@@ -773,15 +832,17 @@ impl ForumClient {
                 ("scope", SCOPE),
             ]);
         let request_started = Instant::now();
-        let response = request
-            .send()
-            .await
-            .map_err(|_| format!("{label} Auth request failed"))?;
+        let response = request.send().await.map_err(|_| {
+            OwnerWakeAuthError::Retryable(format!("{label} Auth request failed"))
+        })?;
         if response.status() != reqwest::StatusCode::OK {
-            return Err(format!(
-                "{label} Auth returned {}",
-                response.status().as_u16()
-            ));
+            let status = response.status().as_u16();
+            let message = format!("{label} Auth returned {status}");
+            return Err(if matches!(status, 408 | 429 | 500..=599) {
+                OwnerWakeAuthError::Retryable(message)
+            } else {
+                OwnerWakeAuthError::ProtocolMismatch(message)
+            });
         }
         #[derive(serde::Deserialize)]
         struct TokenResponse {
@@ -791,23 +852,25 @@ impl ForumClient {
             scope: String,
         }
         let token: TokenResponse = response.json().await.map_err(|_| {
-            format!("{label} Auth returned an invalid token response")
+            OwnerWakeAuthError::ProtocolMismatch(format!(
+                "{label} Auth returned an invalid token response"
+            ))
         })?;
         if token.token_type != "Bearer"
             || token.access_token.trim().is_empty()
             || token.scope != SCOPE
             || !(1..=600).contains(&token.expires_in)
         {
-            return Err(format!(
+            return Err(OwnerWakeAuthError::ProtocolMismatch(format!(
                 "{label} Auth returned an invalid token response"
-            ));
+            )));
         }
         let renewal_margin = Duration::from_secs_f64((token.expires_in as f64 * 0.10).min(60.0));
         let renew_at = request_started + Duration::from_secs(token.expires_in) - renewal_margin;
         if Instant::now() >= renew_at {
-            return Err(format!(
+            return Err(OwnerWakeAuthError::ProtocolMismatch(format!(
                 "{label} Auth token arrived after its renewal point"
-            ));
+            )));
         }
         let bearer = token.access_token;
         tokens.insert(
@@ -823,7 +886,7 @@ impl ForumClient {
     async fn owner_wake_bearer(
         &self,
         config: &OwnerAssistanceWakeConfig,
-    ) -> Result<(OwnerWakeTokenKey, String), String> {
+    ) -> Result<(OwnerWakeTokenKey, String), OwnerWakeAuthError> {
         self.wake_bearer(
             "owner assistance wake",
             &config.auth_base_url,
@@ -846,6 +909,7 @@ impl ForumClient {
             &config.audience,
         )
         .await
+        .map_err(|error| error.message().to_string())
     }
 
     async fn invalidate_owner_wake_bearer(&self, key: &OwnerWakeTokenKey, bearer: &str) {
@@ -1283,6 +1347,28 @@ pub async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
     if forum.config.wake_channel_active() {
         delivered += drain_channel(pool, forum, "OWNER_ASSISTANCE_WAKE").await;
     }
+    if forum.owner_followup_enabled {
+        // CTR-OF-007 default-off paired follow-up: rediscover bounded original
+        // Cases in the primary DB, then deliver due rounds without holding any
+        // database lock or connection across HTTP I/O. The original
+        // OWNER_ASSISTANCE_WAKE outbox path above is untouched.
+        match crate::store::postgres::owner_followup::rediscover_batch(pool).await {
+            Ok(stats) => {
+                if stats.discovered + stats.progressed + stats.frozen > 0 {
+                    tracing::info!(
+                        discovered = stats.discovered,
+                        progressed = stats.progressed,
+                        frozen = stats.frozen,
+                        "owner followup rediscovery pass"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "owner followup rediscovery batch failed");
+            }
+        }
+        delivered += drain_owner_followups(pool, forum).await;
+    }
     if forum.config.hr_wake_channel_active() {
         delivered += drain_channel(pool, forum, "HR_ESCALATION_WAKE").await;
     }
@@ -1654,7 +1740,10 @@ async fn deliver_owner_assistance_wake(
         .map_err(|error| *error)?
         .as_ref()
         .ok_or("owner assistance wake configuration is incomplete or invalid")?;
-    let (key, bearer) = forum.owner_wake_bearer(config).await?;
+    let (key, bearer) = forum
+        .owner_wake_bearer(config)
+        .await
+        .map_err(|error| error.message().to_string())?;
     let response = forum
         .owner_wake_http
         .post(&config.url)
@@ -1810,6 +1899,201 @@ async fn send_hr_wake_if_current(
     )))
 }
 
+/// Deliver one CTR-OF-007 follow-up round. Reuses ONLY the dedicated Owner
+/// wake auth/audience/scope/token cache/boundaries/timeouts; the configured
+/// initial wake URL is verified and only its path is replaced with the exact
+/// loopback followup route. Every call performs at most one token fetch and
+/// one POST, each bounded at 5 seconds.
+async fn deliver_owner_followup_round(
+    forum: &ForumClient,
+    request: &OwnerFollowupRequest,
+    request_key: &str,
+) -> Result<(), FollowupAttemptFailure> {
+    let config = match &forum.config.owner_assistance_wake {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            return Err(FollowupAttemptFailure::DeterministicStop(
+                "owner assistance wake configuration is incomplete or invalid".to_string(),
+            ))
+        }
+        Err(error) => {
+            return Err(FollowupAttemptFailure::DeterministicStop(
+                (*error).to_string(),
+            ))
+        }
+    };
+    let url = derive_owner_followup_url(&config.url).map_err(|error| {
+        FollowupAttemptFailure::DeterministicStop(error.to_string())
+    })?;
+    let (token_key, bearer) =
+        forum
+            .owner_wake_bearer(config)
+            .await
+            .map_err(|error| match error {
+                OwnerWakeAuthError::Retryable(message) => {
+                    FollowupAttemptFailure::Retryable(message)
+                }
+                OwnerWakeAuthError::ProtocolMismatch(message) => {
+                    FollowupAttemptFailure::DeterministicStop(message)
+                }
+            })?;
+    let body = request.to_json_bytes().map_err(|error| {
+        FollowupAttemptFailure::DeterministicStop(error.to_string())
+    })?;
+    let response = forum
+        .owner_wake_http
+        .post(&url)
+        .bearer_auth(&bearer)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .timeout(OWNER_FOLLOWUP_HTTP_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            if error.is_timeout() {
+                FollowupAttemptFailure::Retryable(
+                    "owner followup request timed out after 5s".to_string(),
+                )
+            } else {
+                FollowupAttemptFailure::Retryable("owner followup request failed".to_string())
+            }
+        })?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        forum.invalidate_owner_wake_bearer(&token_key, &bearer).await;
+    }
+    let status_code = status.as_u16();
+    let body = if status == reqwest::StatusCode::OK {
+        response
+            .bytes()
+            .await
+            .map_err(|_| {
+                FollowupAttemptFailure::Retryable(
+                    "owner followup response read failed".to_string(),
+                )
+            })?
+            .to_vec()
+    } else {
+        Vec::new()
+    };
+    match classify_followup_response(status_code, &body, request_key) {
+        FollowupResponseClass::Accepted => Ok(()),
+        FollowupResponseClass::Unauthorized => Err(FollowupAttemptFailure::Retryable(
+            "owner followup endpoint returned 401".to_string(),
+        )),
+        FollowupResponseClass::Retryable => Err(FollowupAttemptFailure::Retryable(format!(
+            "owner followup endpoint returned {status_code}"
+        ))),
+        FollowupResponseClass::DeterministicMismatch => {
+            Err(FollowupAttemptFailure::DeterministicStop(format!(
+                "owner followup endpoint deterministic protocol/configuration mismatch (status {status_code})"
+            )))
+        }
+    }
+}
+
+async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient) -> usize {
+    let config_ready = match &forum.config.owner_assistance_wake {
+        Ok(Some(config)) => derive_owner_followup_url(&config.url).is_ok(),
+        _ => false,
+    };
+    if !config_ready {
+        tracing::error!(
+            "owner followup configuration is incomplete or invalid — no followup delivery attempted"
+        );
+        return 0;
+    }
+    let batch = match crate::store::postgres::owner_followup::claim_due_followup_rounds(
+        pool,
+        crate::store::postgres::owner_followup::FOLLOWUP_DELIVERY_BATCH_LIMIT,
+    )
+    .await
+    {
+        Ok(batch) => batch,
+        Err(error) => {
+            tracing::warn!(error = %error, "owner followup claim batch failed");
+            return 0;
+        }
+    };
+    let mut delivered = 0usize;
+    for claim in batch.claims {
+        match deliver_owner_followup_round(forum, &claim.request, &claim.request_key).await {
+            Ok(()) => {
+                match crate::store::postgres::owner_followup::record_followup_ack(
+                    pool,
+                    claim.case_id,
+                    claim.round_no,
+                    &claim.request_key,
+                )
+                .await
+                {
+                    Ok(outcome) => {
+                        delivered += 1;
+                        tracing::info!(
+                            case_id = %claim.case_id,
+                            round = claim.round_no,
+                            ?outcome,
+                            "owner followup round acknowledged"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            case_id = %claim.case_id,
+                            round = claim.round_no,
+                            error = %error,
+                            "owner followup acknowledgement could not be recorded; lease expiry will reconcile"
+                        );
+                    }
+                }
+            }
+            Err(failure) => {
+                let kind = match &failure {
+                    FollowupAttemptFailure::Retryable(_) => {
+                        crate::store::postgres::owner_followup::FollowupDeliveryFailureKind::Retryable
+                    }
+                    FollowupAttemptFailure::DeterministicStop(_) => {
+                        crate::store::postgres::owner_followup::FollowupDeliveryFailureKind::DeterministicStop
+                    }
+                };
+                if let Err(error) =
+                    crate::store::postgres::owner_followup::record_followup_failure(
+                        pool,
+                        claim.case_id,
+                        claim.round_no,
+                        claim.attempt_count,
+                        kind,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        case_id = %claim.case_id,
+                        round = claim.round_no,
+                        error = %error,
+                        "owner followup delivery failure could not be recorded"
+                    );
+                }
+                tracing::warn!(
+                    case_id = %claim.case_id,
+                    round = claim.round_no,
+                    attempt = claim.attempt_count,
+                    error = failure.message(),
+                    "owner followup delivery failed"
+                );
+            }
+        }
+    }
+    if batch.invalidated > 0 {
+        // Stale rows were invalidated; continue rediscovery immediately so a
+        // replacement round/owner can be scheduled without waiting a full tick.
+        if let Err(error) =
+            crate::store::postgres::owner_followup::rediscover_batch(pool).await
+        {
+            tracing::warn!(error = %error, "owner followup rediscovery after stale invalidation failed");
+        }
+    }
+    delivered
+}
+
 /// The background loop. Spawned by main when any channel is enabled.
 pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
     tracing::info!(channels = ?config.enabled_channel_names(), interval_ms = config.poll_interval_ms, "outbox reconciler loop started");
@@ -1883,7 +2167,17 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
 }
 
 async fn run_channel_loop(pool: PgPool, channel: &'static str, config: OutboxReconcilerConfig) {
-    let forum = std::sync::Arc::new(ForumClient::new(config));
+    // CTR-OF-007 default-off switch. It is honored only on the existing Owner
+    // wake channel worker (so it remains subject to the original Owner wake
+    // master switch) and only when the dedicated Wake config is valid.
+    let owner_followup_enabled = channel == "OWNER_ASSISTANCE_WAKE"
+        && owner_followup_channel_enabled(
+            std::env::var(OWNER_FOLLOWUP_ENABLED_ENV).ok().as_deref(),
+            matches!(config.owner_assistance_wake, Ok(Some(_))),
+        );
+    let mut client = ForumClient::new(config);
+    client.owner_followup_enabled = owner_followup_enabled;
+    let forum = std::sync::Arc::new(client);
     let mut ticker = tokio::time::interval(Duration::from_millis(forum.config.poll_interval_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut passes = tokio::task::JoinSet::new();
@@ -3857,5 +4151,419 @@ mod owner_assistance_wake_tests {
             );
             server.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod owner_followup_tests {
+    use super::*;
+    use crate::domain::workflow_instance::owner_followup::{
+        FollowupCoordinates, FollowupReason, OwnerFollowupRequest,
+    };
+    use axum::{
+        extract::State,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::post,
+        Json, Router,
+    };
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    fn coordinates() -> FollowupCoordinates {
+        FollowupCoordinates {
+            domain_id: Uuid::new_v4(),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: Uuid::new_v4(),
+            assistance_case_id: Uuid::new_v4(),
+        }
+    }
+
+    fn request(reason: FollowupReason) -> OwnerFollowupRequest {
+        OwnerFollowupRequest::new(coordinates(), Uuid::new_v4(), 1, reason).unwrap()
+    }
+
+    fn followup_config(addr: SocketAddr) -> OutboxReconcilerConfig {
+        OutboxReconcilerConfig {
+            forum: None,
+            kick: Some(ExecutionKickConfig {
+                url: format!("http://{addr}/workflow-execution/kicks"),
+                token_source: KickTokenSource::Static("legacy-static-token".to_string()),
+            }),
+            owner_assistance_wake: Ok(Some(OwnerAssistanceWakeConfig {
+                url: format!("http://{addr}{OWNER_WAKE_PATH}"),
+                auth_base_url: format!("http://{addr}"),
+                client_id: "owner-wake-client".to_string(),
+                client_secret: "owner-wake-secret".to_string(),
+                audience: "svc-workflow".to_string(),
+            })),
+            hr_escalation_wake: Ok(None),
+            poll_interval_ms: 5_000,
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Capture {
+        followup_calls: Arc<std::sync::atomic::AtomicUsize>,
+        auth_calls: Arc<std::sync::atomic::AtomicUsize>,
+        wake_calls: Arc<std::sync::atomic::AtomicUsize>,
+        redirect_target_calls: Arc<std::sync::atomic::AtomicUsize>,
+        bodies: Arc<StdMutex<Vec<Vec<u8>>>>,
+        authorization: Arc<StdMutex<Option<String>>>,
+        content_type: Arc<StdMutex<Option<String>>>,
+        auth_authorization: Arc<StdMutex<Option<String>>>,
+        auth_body: Arc<StdMutex<Option<String>>>,
+    }
+
+    async fn token_handler(State(capture): State<Capture>) -> Json<serde_json::Value> {
+        capture
+            .auth_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Json(serde_json::json!({
+            "access_token": "fresh-token",
+            "token_type": "Bearer",
+            "expires_in": 600,
+            "scope": "workflow.execute"
+        }))
+    }
+
+    fn ack_key(body: &serde_json::Value) -> String {
+        format!(
+            "wfassist-followup-{}-{}-{}",
+            body["assistanceCaseId"].as_str().unwrap(),
+            body["ownerPrincipalId"].as_str().unwrap(),
+            body["round"].as_u64().unwrap()
+        )
+    }
+
+    async fn followup_ok_handler(
+        State(capture): State<Capture>,
+        headers: HeaderMap,
+        body: axum::body::Bytes,
+    ) -> (StatusCode, Json<serde_json::Value>) {
+        capture
+            .followup_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *capture.authorization.lock().unwrap() = headers
+            .get(reqwest::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        *capture.content_type.lock().unwrap() = headers
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        capture.bodies.lock().unwrap().push(body.to_vec());
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let key = ack_key(&parsed);
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({"ok": true, "requestId": key})),
+        )
+    }
+
+    async fn auth_capture_handler(
+        State(capture): State<Capture>,
+        headers: HeaderMap,
+        body: String,
+    ) -> Json<serde_json::Value> {
+        capture
+            .auth_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *capture.auth_authorization.lock().unwrap() = headers
+            .get(reqwest::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        *capture.auth_body.lock().unwrap() = Some(body);
+        Json(serde_json::json!({
+            "access_token": "fresh-token",
+            "token_type": "Bearer",
+            "expires_in": 600,
+            "scope": "workflow.execute"
+        }))
+    }
+
+    async fn wake_should_not_be_called(State(capture): State<Capture>) -> StatusCode {
+        capture
+            .wake_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+
+    async fn redirect_to_target() -> axum::response::Redirect {
+        axum::response::Redirect::temporary("/redirect-target")
+    }
+
+    async fn redirect_target_handler(State(capture): State<Capture>) -> StatusCode {
+        capture
+            .redirect_target_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        StatusCode::OK
+    }
+
+    async fn serve(app: Router) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (addr, server)
+    }
+
+    #[test]
+    fn owner_followup_url_derivation_and_default_off_toggle() {
+        assert_eq!(
+            derive_owner_followup_url(
+                "http://127.0.0.1:3000/workflow-execution/owner-assistance-wakes"
+            )
+            .unwrap(),
+            "http://127.0.0.1:3000/workflow-execution/owner-assistance-followups"
+        );
+        for bad in [
+            "http://127.0.0.1:3000/workflow-execution/owner-assistance-followups",
+            "http://example.test/workflow-execution/owner-assistance-wakes",
+            "https://127.0.0.1:3000/workflow-execution/owner-assistance-wakes",
+            "http://127.0.0.1:3000/workflow-execution/owner-assistance-wakes?x=1",
+            "http://127.0.0.1:3000/workflow-execution/owner-assistance-wakes#frag",
+            "http://user:pass@127.0.0.1:3000/workflow-execution/owner-assistance-wakes",
+            "http://127.0.0.1:3000/workflow-execution/kicks",
+        ] {
+            assert!(derive_owner_followup_url(bad).is_err(), "must reject {bad}");
+        }
+        // Default-off: absent/false values never enable follow-up; the
+        // original Owner wake master/config must also be active.
+        assert!(!owner_followup_channel_enabled(None, true));
+        assert!(!owner_followup_channel_enabled(Some("0"), true));
+        assert!(!owner_followup_channel_enabled(Some("false"), true));
+        assert!(!owner_followup_channel_enabled(Some("1"), false));
+        assert!(!owner_followup_channel_enabled(Some("true"), false));
+        assert!(owner_followup_channel_enabled(Some("1"), true));
+        assert!(owner_followup_channel_enabled(Some("true"), true));
+        assert!(owner_followup_channel_enabled(Some("TRUE"), true));
+    }
+
+    #[tokio::test]
+    async fn owner_followup_posts_closed_body_to_exact_route_with_owner_auth() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/oauth/token", post(auth_capture_handler))
+            .route(OWNER_FOLLOWUP_PATH, post(followup_ok_handler))
+            .route(OWNER_WAKE_PATH, post(wake_should_not_be_called))
+            .with_state(capture.clone());
+        let (addr, server) = serve(app).await;
+        let forum = ForumClient::new(followup_config(addr));
+        let request = request(FollowupReason::Recheck);
+        let key = request.request_key();
+        let expected_bytes = request.to_json_bytes().unwrap();
+
+        deliver_owner_followup_round(&forum, &request, &key)
+            .await
+            .expect("exact 200 closed ack");
+
+        assert_eq!(
+            capture
+                .followup_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            capture.wake_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "initial wake route must remain untouched"
+        );
+        assert_eq!(
+            capture
+                .auth_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            capture.authorization.lock().unwrap().as_deref(),
+            Some("Bearer fresh-token")
+        );
+        assert_eq!(
+            capture.auth_authorization.lock().unwrap().as_deref(),
+            Some("Basic b3duZXItd2FrZS1jbGllbnQ6b3duZXItd2FrZS1zZWNyZXQ=")
+        );
+        assert_eq!(
+            capture.auth_body.lock().unwrap().as_deref(),
+            Some("grant_type=client_credentials&resource=svc-workflow&scope=workflow.execute")
+        );
+        assert_eq!(
+            capture.bodies.lock().unwrap().as_slice(),
+            &[expected_bytes.clone()]
+        );
+        assert!(
+            capture
+                .content_type
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|value| value.starts_with("application/json"))
+        );
+        server.abort();
+    }
+
+    async fn unauthorized_then_ok(
+        State(capture): State<Capture>,
+        body: axum::body::Bytes,
+    ) -> axum::response::Response {
+        let attempt = capture
+            .followup_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        capture.bodies.lock().unwrap().push(body.to_vec());
+        if attempt == 0 {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let key = ack_key(&parsed);
+        (
+            StatusCode::OK,
+            Json(serde_json::json!({"ok": true, "requestId": key})),
+        )
+            .into_response()
+    }
+
+    #[tokio::test]
+    async fn owner_followup_401_invalidates_cache_and_replays_same_bytes() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/oauth/token", post(token_handler))
+            .route(OWNER_FOLLOWUP_PATH, post(unauthorized_then_ok))
+            .with_state(capture.clone());
+        let (addr, server) = serve(app).await;
+        let forum = ForumClient::new(followup_config(addr));
+        let request = request(FollowupReason::OwnerChanged);
+        let key = request.request_key();
+
+        let first = deliver_owner_followup_round(&forum, &request, &key)
+            .await
+            .unwrap_err();
+        assert!(matches!(first, FollowupAttemptFailure::Retryable(message) if message.contains("401")));
+        assert_eq!(
+            capture
+                .auth_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            capture
+                .followup_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+
+        deliver_owner_followup_round(&forum, &request, &key)
+            .await
+            .expect("second attempt after cache invalidation");
+        assert_eq!(
+            capture
+                .auth_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "401 must invalidate the cached Owner token"
+        );
+        let bodies = capture.bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0], bodies[1], "retry must replay original bytes");
+        assert_eq!(bodies[0], request.to_json_bytes().unwrap());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn owner_followup_wrong_ack_and_mismatch_stop_or_retry_deterministically() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/oauth/token", post(token_handler))
+            .route(
+                OWNER_FOLLOWUP_PATH,
+                post(|| async {
+                    (
+                        StatusCode::OK,
+                        Json(serde_json::json!({"ok": true, "requestId": "wrong-key"})),
+                    )
+                }),
+            )
+            .with_state(capture.clone());
+        let (addr, server) = serve(app).await;
+        let forum = ForumClient::new(followup_config(addr));
+        let request = request(FollowupReason::Recheck);
+        let failure = deliver_owner_followup_round(&forum, &request, &request.request_key())
+            .await
+            .unwrap_err();
+        assert!(matches!(failure, FollowupAttemptFailure::DeterministicStop(_)));
+        server.abort();
+
+        // Redirect is never followed and counts as a deterministic mismatch.
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/oauth/token", post(token_handler))
+            .route(OWNER_FOLLOWUP_PATH, post(redirect_to_target))
+            .route("/redirect-target", post(redirect_target_handler))
+            .with_state(capture.clone());
+        let (addr, server) = serve(app).await;
+        let forum = ForumClient::new(followup_config(addr));
+        let failure = deliver_owner_followup_round(&forum, &request, &request.request_key())
+            .await
+            .unwrap_err();
+        assert!(matches!(failure, FollowupAttemptFailure::DeterministicStop(_)));
+        assert_eq!(
+            capture
+                .redirect_target_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        server.abort();
+
+        for status in [StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND, StatusCode::FORBIDDEN, StatusCode::CONFLICT, StatusCode::UNPROCESSABLE_ENTITY] {
+            let capture = Capture::default();
+            let app = Router::new()
+                .route("/oauth/token", post(token_handler))
+                .route(
+                    OWNER_FOLLOWUP_PATH,
+                    post(move || async move { status }),
+                )
+                .with_state(capture.clone());
+            let (addr, server) = serve(app).await;
+            let forum = ForumClient::new(followup_config(addr));
+            let failure = deliver_owner_followup_round(&forum, &request, &request.request_key())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(failure, FollowupAttemptFailure::DeterministicStop(_)),
+                "status {status}"
+            );
+            server.abort();
+        }
+        for status in [StatusCode::REQUEST_TIMEOUT, StatusCode::TOO_MANY_REQUESTS, StatusCode::SERVICE_UNAVAILABLE] {
+            let capture = Capture::default();
+            let app = Router::new()
+                .route("/oauth/token", post(token_handler))
+                .route(
+                    OWNER_FOLLOWUP_PATH,
+                    post(move || async move { status }),
+                )
+                .with_state(capture.clone());
+            let (addr, server) = serve(app).await;
+            let forum = ForumClient::new(followup_config(addr));
+            let failure = deliver_owner_followup_round(&forum, &request, &request.request_key())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(failure, FollowupAttemptFailure::Retryable(_)),
+                "status {status}"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn owner_followup_missing_config_has_no_credential_fallback() {
+        let mut forum = ForumClient::new(followup_config("127.0.0.1:9".parse().unwrap()));
+        forum.config.owner_assistance_wake = Ok(None);
+        let request = request(FollowupReason::Deadline);
+        let failure = deliver_owner_followup_round(&forum, &request, &request.request_key())
+            .await
+            .unwrap_err();
+        assert!(matches!(failure, FollowupAttemptFailure::DeterministicStop(_)));
+        assert!(!failure.message().contains("legacy-static-token"));
+        assert!(!failure.message().contains("owner-wake-secret"));
     }
 }

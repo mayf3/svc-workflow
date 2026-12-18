@@ -2,6 +2,11 @@
 
 use super::*;
 
+use crate::domain::workflow_instance::assistance::DecisionCohort;
+use crate::domain::workflow_instance::owner_followup::{
+    FollowupCoordinates, OwnerFollowupGap, OwnerFollowupView,
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistanceNodeSummary {
@@ -16,11 +21,19 @@ pub struct AssistanceCaseView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_obligation: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_followup: Option<OwnerFollowupView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_followup_gap: Option<OwnerFollowupGap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub governance_binding: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub governance_terminal_proof: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prerequisite_readiness: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_command_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_cohort: Option<DecisionCohort>,
     pub assistance_case_id: Uuid,
     pub workflow_instance_id: Uuid,
     pub node_visit_id: Uuid,
@@ -72,9 +85,13 @@ impl TryFrom<AssistanceViewRow> for AssistanceCaseView {
     fn try_from(row: AssistanceViewRow) -> Result<Self, Self::Error> {
         Ok(Self {
             owner_obligation: None,
+            owner_followup: None,
+            owner_followup_gap: None,
             governance_binding: None,
             governance_terminal_proof: None,
             prerequisite_readiness: None,
+            request_command_id: None,
+            decision_cohort: None,
             assistance_case_id: row.assistance_case_id,
             workflow_instance_id: row.workflow_instance_id,
             node_visit_id: row.node_visit_id,
@@ -294,6 +311,21 @@ pub(crate) async fn list_assistance(
                 item.assistance_case_id,
             )
             .await?;
+            let coordinates = FollowupCoordinates {
+                domain_id: item.domain_id,
+                workflow_instance_id: item.workflow_instance_id,
+                node_visit_id: item.node_visit_id,
+                assistance_case_id: item.assistance_case_id,
+            };
+            let projection = crate::store::postgres::owner_followup::project_owner_followup(
+                &mut tx,
+                actor,
+                coordinates,
+            )
+            .await
+            .map_err(|error| AssistanceError::StorageError(error.to_string()))?;
+            item.owner_followup = projection.owner_followup;
+            item.owner_followup_gap = projection.owner_followup_gap;
         }
     }
     tx.commit().await.map_err(storage)?;
@@ -417,8 +449,47 @@ pub(crate) async fn get_assistance_case(
     }
     let current_owner:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM domain_role_bindings b JOIN domains d USING(domain_id) JOIN principals p ON p.principal_id=b.principal_id WHERE b.domain_id=$1 AND b.principal_id=$2 AND b.role_key='DOMAIN_OWNER' AND b.enabled AND d.enabled AND p.enabled)").bind(view.domain_id).bind(actor).fetch_one(&mut *tx).await.map_err(storage)?;
     if current_owner {
+        let (request_command_id, managed): (Uuid, Option<bool>) = sqlx::query_as(
+            "SELECT c.request_command_id, b.managed
+             FROM workflow_assistance_cases c
+             LEFT JOIN workflow_m5_case_births b
+               ON b.assistance_case_id=c.assistance_case_id
+              AND b.domain_id=$2
+              AND b.workflow_instance_id=$3
+              AND b.node_visit_id=$4
+              AND b.request_command_id=c.request_command_id
+              AND b.rule_version=1
+             WHERE c.assistance_case_id=$1",
+        )
+        .bind(case_id)
+        .bind(view.domain_id)
+        .bind(view.workflow_instance_id)
+        .bind(view.node_visit_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?;
+        view.request_command_id = Some(request_command_id);
+        view.decision_cohort = Some(match managed {
+            Some(true) => DecisionCohort::Managed,
+            Some(false) => DecisionCohort::Legacy,
+            None => DecisionCohort::Unknown,
+        });
         view.owner_obligation =
             super::super::owner_obligation::case_projection::project(&mut tx, case_id).await?;
+        let projection = crate::store::postgres::owner_followup::project_owner_followup(
+            &mut tx,
+            actor,
+            FollowupCoordinates {
+                domain_id: view.domain_id,
+                workflow_instance_id: view.workflow_instance_id,
+                node_visit_id: view.node_visit_id,
+                assistance_case_id: case_id,
+            },
+        )
+        .await
+        .map_err(|error| AssistanceError::StorageError(error.to_string()))?;
+        view.owner_followup = projection.owner_followup;
+        view.owner_followup_gap = projection.owner_followup_gap;
     }
     tx.commit().await.map_err(storage)?;
     Ok(view)
@@ -441,4 +512,103 @@ pub(crate) async fn get_human_required_assistance_case(
         .map_err(storage)?
         .ok_or(AssistanceError::AssistanceCaseNotFoundOrNotVisible)?;
     HumanRequiredAssistanceCaseView::try_from(AssistanceCaseView::try_from(row)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::workflow_instance::owner_followup::{
+        FollowupReason, FollowupState, OwnerFollowupGapKind,
+    };
+    use chrono::{Duration, TimeZone};
+
+    fn case_view() -> AssistanceCaseView {
+        let case_id = Uuid::new_v4();
+        let instance_id = Uuid::new_v4();
+        let visit_id = Uuid::new_v4();
+        let node_id = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let at = Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).unwrap();
+        AssistanceCaseView {
+            owner_obligation: Some(serde_json::json!({"version": 1})),
+            owner_followup: None,
+            owner_followup_gap: None,
+            governance_binding: None,
+            governance_terminal_proof: None,
+            prerequisite_readiness: None,
+            request_command_id: None,
+            decision_cohort: None,
+            assistance_case_id: case_id,
+            workflow_instance_id: instance_id,
+            node_visit_id: visit_id,
+            status: AssistanceCaseStatus::OwnerPending,
+            domain_id: Uuid::new_v4(),
+            definition_key: "assistance".into(),
+            node: AssistanceNodeSummary {
+                node_id,
+                node_key: "draft".into(),
+                display_name: "Draft".into(),
+            },
+            requested_by_principal_id: actor,
+            request: AssistancePayload {
+                message: "Need help".into(),
+                supporting_payload: None,
+            },
+            escalated_by_principal_id: None,
+            escalation: None,
+            resolved_by_principal_id: None,
+            resolution: None,
+            workflow_state_version: 2,
+            current_node_visit_id: visit_id,
+            created_at: at,
+            escalated_at: None,
+            resolved_at: None,
+            voided_at: None,
+        }
+    }
+
+    #[test]
+    fn owner_followup_projection_serializes_top_level_siblings_and_omits_when_absent() {
+        let mut view = case_view();
+        let owner = Uuid::new_v4();
+        let deadline = Utc.with_ymd_and_hms(2026, 12, 17, 11, 32, 5).unwrap();
+        view.owner_followup = Some(OwnerFollowupView {
+            owner_principal_id: owner,
+            round: 2,
+            reason: FollowupReason::OwnerChanged,
+            state: FollowupState::Pending,
+            deadline_at: deadline,
+            next_check_at: Some(deadline - Duration::minutes(15)),
+        });
+        view.owner_followup_gap =
+            Some(OwnerFollowupGap::new(OwnerFollowupGapKind::DeliveryUnknown));
+
+        let value = serde_json::to_value(&view).unwrap();
+        assert_eq!(
+            value["ownerFollowup"],
+            serde_json::json!({
+                "ownerPrincipalId": owner.to_string(),
+                "round": 2,
+                "reason": "OWNER_CHANGED",
+                "state": "PENDING",
+                "deadlineAt": "2026-12-17T11:32:05Z",
+                "nextCheckAt": "2026-12-17T11:17:05Z"
+            })
+        );
+        assert_eq!(
+            value["ownerFollowupGap"],
+            serde_json::json!({
+                "kind": "DELIVERY_UNKNOWN",
+                "nextAction": "RECONCILE"
+            })
+        );
+        // Existing Owner projection stays unchanged as a sibling.
+        assert_eq!(value["ownerObligation"], serde_json::json!({"version": 1}));
+
+        let mut absent = case_view();
+        absent.owner_obligation = None;
+        let value = serde_json::to_value(&absent).unwrap();
+        assert!(value.get("ownerFollowup").is_none());
+        assert!(value.get("ownerFollowupGap").is_none());
+    }
 }
