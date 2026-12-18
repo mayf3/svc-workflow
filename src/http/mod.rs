@@ -22,7 +22,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{BoxError, Router};
 use tower::ServiceBuilder;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultMakeSpan, MakeSpan, TraceLayer};
 
 pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 
@@ -30,6 +30,23 @@ pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
 pub const EXPECTED_MIGRATION_VERSION: i64 = 45;
+
+const TIMER_PATH: &str = "/internal/v1/workflow-execution/timers";
+const UNRUNNABLE_PATH: &str = "/internal/v1/workflow-execution/execution-unrunnable";
+
+pub(crate) fn is_timer_route(path: &str) -> bool {
+    matches!(path, TIMER_PATH | UNRUNNABLE_PATH)
+}
+
+fn request_span(request: &axum::extract::Request) -> tracing::Span {
+    let path = request.uri().path();
+    if is_timer_route(path) {
+        // A rejected query can contain arbitrary secrets, even at debug level.
+        tracing::debug_span!("request", method = %request.method(), path)
+    } else {
+        DefaultMakeSpan::new().make_span(request)
+    }
+}
 
 pub fn router(state: AppState, config: &HttpConfig) -> Router {
     let request_id = HeaderName::from_static("x-request-id");
@@ -243,10 +260,8 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalations",
             post(handlers::escalations::create),
         )
-        .route(
-            "/internal/v1/workflow-execution/execution-unrunnable",
-            post(handlers::execution_unrunnable::report),
-        )
+        .route(UNRUNNABLE_PATH, post(handlers::execution_unrunnable::report))
+        .route(TIMER_PATH, get(handlers::workflow_timers::read))
         .route(
             "/internal/v1/dispatch-intents",
             get(handlers::dispatch_intents::list_due),
@@ -450,7 +465,7 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
                 .timeout(Duration::from_secs(config.request_timeout_seconds)),
         )
         .layer(DefaultBodyLimit::max(config.request_body_max_bytes))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
         .with_state(state)
 }
 

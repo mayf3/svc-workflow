@@ -31,10 +31,11 @@ pub use crate::store::postgres::timers::MAX_TIMER_LEASE_SECONDS as MAX_LEASE_SEC
 /// Parse `WORKFLOW_TIMER_ESCALATION_ENABLED`: default `false`; only explicit
 /// truthy values (`1`, `true`, `TRUE`) enable external HR escalation wakes.
 pub fn timer_escalation_enabled() -> bool {
-    matches!(
-        std::env::var(TIMER_ESCALATION_ENABLED_ENV).as_deref(),
-        Ok("1") | Ok("true") | Ok("TRUE")
-    )
+    parse_escalation_flag(std::env::var(TIMER_ESCALATION_ENABLED_ENV).ok().as_deref())
+}
+
+fn parse_escalation_flag(value: Option<&str>) -> bool {
+    matches!(value, Some("1" | "true" | "TRUE"))
 }
 
 pub fn clamp_lease_seconds(requested: i32) -> i32 {
@@ -60,10 +61,7 @@ pub fn timer_can_claim(
 /// Pure terminal-state monotonicity check (CTR-WTE-001): FIRED, CANCELLED
 /// and EXHAUSTED never return to ARMED (nor move to another state).
 pub fn timer_transition_allowed(from: &str, to: &str) -> bool {
-    let terminal = matches!(
-        from,
-        "FIRED" | "CANCELLED" | "EXHAUSTED"
-    );
+    let terminal = matches!(from, "FIRED" | "CANCELLED" | "EXHAUSTED");
     !terminal || from == to
 }
 
@@ -147,7 +145,7 @@ pub fn evaluate_timer_context(
         || archived
         || current_node_visit_id != Some(timer_node_visit_id)
         || !visit_exists
-        || node_type == Some("TERMINAL")
+        || !matches!(node_type, Some("TASK" | "NORMAL" | "DRAFT"))
         || !visit_has_assignee
         || timer_execution_class != "BUSINESS"
         || instance_execution_class != "BUSINESS"
@@ -166,6 +164,37 @@ struct InstanceContext {
     visit_exists: bool,
     node_type: Option<String>,
     assignee_principal_id: Option<Uuid>,
+}
+
+/// Visit eligibility and the need for an HR wake are separate decisions.
+/// A normal due timer can fire locally without creating outbox work.
+fn timer_settlement<'a>(
+    row: &'a TimerRow,
+    instance: Option<&InstanceContext>,
+) -> Result<(TimerState, Option<&'a str>), sqlx::Error> {
+    let Some(context) = instance else {
+        return Ok((TimerState::Cancelled, None));
+    };
+    let decision = evaluate_timer_context(
+        &row.execution_class,
+        &context.execution_class,
+        context.cancelled,
+        context.archived_at.is_some(),
+        context.current_node_visit_id,
+        row.node_visit_id,
+        context.visit_exists,
+        context.node_type.as_deref(),
+        context.assignee_principal_id.is_some(),
+    );
+    if decision == TimerContextDecision::Cancel {
+        return Ok((TimerState::Cancelled, None));
+    }
+    let kind = TimerKind::parse(&row.timer_kind)
+        .ok_or_else(|| sqlx::Error::Protocol("unknown timer kind".into()))?;
+    Ok((
+        TimerState::Fired,
+        kind.escalation_reason(row.escalation_reason.as_deref()),
+    ))
 }
 
 /// One reconciler pass. Returns bounded per-kind work statistics. Public so
@@ -197,8 +226,12 @@ pub async fn run_once(pool: &PgPool, config: &TimerReconcilerConfig) -> Reconcil
                         );
                     }
                 }
-                Err(error) => {
-                    tracing::warn!(timer_kind = kind.as_str(), error = %error, "timer shadow due-count query failed");
+                Err(_) => {
+                    stats.failures += 1;
+                    tracing::warn!(
+                        timer_kind = kind.as_str(),
+                        "timer shadow due-count query failed"
+                    );
                 }
             }
         }
@@ -232,10 +265,10 @@ async fn drain_kind(
         .await
         {
             Ok(rows) => rows,
-            Err(error) => {
+            Err(_) => {
                 // One kind's claim failure never blocks the other kinds.
                 stats.failures += 1;
-                tracing::warn!(timer_kind = kind.as_str(), error = %error, "timer claim batch failed");
+                tracing::warn!(timer_kind = kind.as_str(), "timer claim batch failed");
                 return;
             }
         };
@@ -264,24 +297,21 @@ async fn process_claimed_row(
 ) {
     if row.state == TimerState::Exhausted.as_str() {
         stats.exhausted += 1;
-        tracing::warn!(
-            timer_id = %row.id,
-            timer_kind = %row.timer_kind,
-            attempts = row.attempt_count,
-            "workflow timer exhausted at claim boundary"
-        );
         return;
     }
     match process_claimed_transaction(pool, row, config, stats).await {
         Ok(()) => {}
-        Err(error) => {
+        Err(_) => {
             stats.failures += 1;
-            tracing::warn!(timer_id = %row.id, error = %error, "timer processing failed; recording bounded failure");
-            if let Err(mark_error) =
-                timers::fail_claimed_timer(pool, row.id, &config.worker_id, "PROCESSING_ERROR")
-                    .await
+            tracing::warn!(timer_id = %row.id, "timer processing failed; recording bounded failure");
+            match timers::fail_claimed_timer(pool, row.id, &config.worker_id, "PROCESSING_ERROR")
+                .await
             {
-                tracing::warn!(timer_id = %row.id, error = %mark_error, "timer failure settlement failed; lease expiry recovers");
+                Ok(true) if row.attempt_count >= row.max_attempts => stats.exhausted += 1,
+                Ok(_) => {}
+                Err(_) => {
+                    tracing::warn!(timer_id = %row.id, "timer failure settlement failed; lease expiry recovers")
+                }
             }
         }
     }
@@ -308,6 +338,7 @@ async fn process_claimed_transaction(
                   ON nv.node_visit_id = wi.current_node_visit_id
                  AND nv.workflow_instance_id = wi.workflow_instance_id
            LEFT JOIN workflow_node_definitions nd ON nd.node_id = nv.node_id
+                 AND nd.definition_version_id = wi.definition_version_id
           WHERE wi.workflow_instance_id = $1
           FOR UPDATE OF wi",
     )
@@ -315,8 +346,7 @@ async fn process_claimed_transaction(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(locked) = timers::lock_claimed_timer(&mut tx, row.id, &config.worker_id).await?
-    else {
+    let Some(locked) = timers::lock_claimed_timer(&mut tx, row.id, &config.worker_id).await? else {
         tx.rollback().await?;
         return Ok(());
     };
@@ -326,95 +356,46 @@ async fn process_claimed_transaction(
     }
     let locked_row = locked.row;
 
-    let decision = match instance.as_ref() {
-        Some(context) => evaluate_timer_context(
-            &locked_row.execution_class,
-            &context.execution_class,
-            context.cancelled,
-            context.archived_at.is_some(),
-            context.current_node_visit_id,
+    let (state, reason) = timer_settlement(&locked_row, instance.as_ref())?;
+    let inserted = if let Some(reason) = reason {
+        outbox::queue_hr_escalation_wake(
+            &mut tx,
+            locked_row.workflow_instance_id,
             locked_row.node_visit_id,
-            context.visit_exists,
-            context.node_type.as_deref(),
-            context.assignee_principal_id.is_some(),
-        ),
-        None => TimerContextDecision::Cancel,
+            locked_row.owner_principal_id,
+            locked_row.target_agent_id.as_deref(),
+            reason,
+            locked_row.generation,
+            locked_row
+                .hard_deadline_at
+                .unwrap_or(locked_row.next_fire_at),
+            config.enabled,
+        )
+        .await?
+    } else {
+        false
     };
-
-    match decision {
-        TimerContextDecision::Cancel => {
-            let completed = timers::complete_claimed_timer(
-                &mut tx,
-                locked_row.id,
-                &config.worker_id,
-                TimerState::Cancelled,
-            )
-            .await?;
-            tx.commit().await?;
-            if completed {
-                stats.cancelled += 1;
-                tracing::info!(
-                    timer_id = %locked_row.id,
-                    timer_kind = %locked_row.timer_kind,
-                    workflow_instance_id = %locked_row.workflow_instance_id,
-                    node_visit_id = %locked_row.node_visit_id,
-                    "workflow timer cancelled (context no longer eligible)"
-                );
-            }
-            return Ok(());
-        }
-        TimerContextDecision::Emit => {}
-    }
-
-    let kind = TimerKind::parse(&locked_row.timer_kind).unwrap_or(TimerKind::HrEscalationSla);
-    let reason = locked_row
-        .escalation_reason
-        .as_deref()
-        .filter(|reason| outbox::is_valid_hr_escalation_reason(reason))
-        .unwrap_or_else(|| kind.default_escalation_reason());
-    let deadline_at = locked_row
-        .hard_deadline_at
-        .unwrap_or(locked_row.next_fire_at);
-    let inserted = outbox::queue_hr_escalation_wake(
-        &mut tx,
-        locked_row.workflow_instance_id,
-        locked_row.node_visit_id,
-        locked_row.owner_principal_id,
-        locked_row.target_agent_id.as_deref(),
-        reason,
-        locked_row.generation,
-        deadline_at,
-        true,
-    )
-    .await?;
-    let completed = timers::complete_claimed_timer(
-        &mut tx,
-        locked_row.id,
-        &config.worker_id,
-        TimerState::Fired,
-    )
-    .await?;
+    let completed =
+        timers::complete_claimed_timer(&mut tx, locked_row.id, &config.worker_id, state).await?;
     if !completed {
         tx.rollback().await?;
         return Ok(());
     }
     tx.commit().await?;
-    stats.fired += 1;
-    tracing::info!(
-        timer_id = %locked_row.id,
-        timer_kind = %locked_row.timer_kind,
-        workflow_instance_id = %locked_row.workflow_instance_id,
-        node_visit_id = %locked_row.node_visit_id,
-        reason,
-        wake_enqueued = inserted,
-        "workflow timer fired"
-    );
+    if state == TimerState::Cancelled {
+        stats.cancelled += 1;
+    } else {
+        stats.fired += 1;
+    }
+    locked_row.audit(state, inserted);
     Ok(())
 }
 
-/// Background loop. Spawned by main when the feature is enabled.
+/// Always observe timers. Enablement loads the paired outbox configuration
+/// on service startup. A rollback also takes effect before the next pass.
 pub async fn run_loop(pool: PgPool, config: TimerReconcilerConfig) {
     tracing::info!(
+        escalation_enabled = config.enabled,
         interval_ms = config.poll_interval_ms,
         batch_quota_per_kind = config.batch_quota_per_kind,
         max_batches_per_kind = config.max_batches_per_kind,
@@ -427,18 +408,47 @@ pub async fn run_loop(pool: PgPool, config: TimerReconcilerConfig) {
     loop {
         ticker.tick().await;
         let pass_pool = pool.clone();
-        let pass_config = config.clone();
+        let mut pass_config = config.clone();
+        pass_config.enabled &= timer_escalation_enabled();
         match tokio::task::spawn(async move { run_once(&pass_pool, &pass_config).await }).await {
             Ok(stats) => {
                 if stats.claimed > 0 || stats.shadow_due > 0 {
                     tracing::info!(?stats, "timer reconciler pass completed");
                 }
             }
-            Err(error) => {
-                tracing::error!(error = %error, "timer reconciler pass panicked — contained; the loop continues");
+            Err(_) => {
+                tracing::error!("timer reconciler pass panicked — contained; the loop continues");
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn capture_audit(emit: impl FnOnce()) -> String {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let buffer = Buffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, emit);
+    let bytes = buffer.0.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
 }
 
 #[cfg(test)]
@@ -490,7 +500,14 @@ mod tests {
         let visit = Uuid::new_v4();
         assert_eq!(
             evaluate_timer_context(
-                "BUSINESS", "BUSINESS", false, false, Some(visit), visit, true, Some("TASK"),
+                "BUSINESS",
+                "BUSINESS",
+                false,
+                false,
+                Some(visit),
+                visit,
+                true,
+                Some("TASK"),
                 true,
             ),
             TimerContextDecision::Emit
@@ -498,15 +515,29 @@ mod tests {
         // Non-business timer or instance never emits.
         assert_eq!(
             evaluate_timer_context(
-                "NON_BUSINESS_TEST", "BUSINESS", false, false, Some(visit), visit, true,
-                Some("TASK"), true,
+                "NON_BUSINESS_TEST",
+                "BUSINESS",
+                false,
+                false,
+                Some(visit),
+                visit,
+                true,
+                Some("TASK"),
+                true,
             ),
             TimerContextDecision::Cancel
         );
         assert_eq!(
             evaluate_timer_context(
-                "BUSINESS", "NON_BUSINESS_TEST", false, false, Some(visit), visit, true,
-                Some("TASK"), true,
+                "BUSINESS",
+                "NON_BUSINESS_TEST",
+                false,
+                false,
+                Some(visit),
+                visit,
+                true,
+                Some("TASK"),
+                true,
             ),
             TimerContextDecision::Cancel
         );
@@ -522,18 +553,162 @@ mod tests {
         ] {
             assert_eq!(
                 evaluate_timer_context(
-                    "BUSINESS", "BUSINESS", cancelled, archived, current, visit, exists,
-                    node_type, assigned,
+                    "BUSINESS", "BUSINESS", cancelled, archived, current, visit, exists, node_type,
+                    assigned,
                 ),
                 TimerContextDecision::Cancel
             );
         }
     }
 
+    fn active_timer() -> (TimerRow, InstanceContext) {
+        let visit = Uuid::new_v4();
+        let now = Utc::now();
+        let timer = TimerRow {
+            id: Uuid::new_v4(),
+            timer_kind: TimerKind::PeriodicCheck.as_str().into(),
+            target_key: "secret-target-key".into(),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: visit,
+            owner_principal_id: None,
+            target_agent_id: Some("Bearer secret-token".into()),
+            execution_class: "BUSINESS".into(),
+            state: "ARMED".into(),
+            next_fire_at: now,
+            hard_deadline_at: None,
+            lease_until: None,
+            lease_owner: Some("secret-lease".into()),
+            attempt_count: 1,
+            max_attempts: 3,
+            last_error_code: Some("secret-error".into()),
+            escalation_reason: None,
+            generation: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        let instance = InstanceContext {
+            current_node_visit_id: Some(visit),
+            cancelled: false,
+            archived_at: None,
+            execution_class: "BUSINESS".into(),
+            visit_exists: true,
+            node_type: Some("TASK".into()),
+            assignee_principal_id: Some(Uuid::new_v4()),
+        };
+        (timer, instance)
+    }
+
     #[test]
-    fn env_flag_defaults_to_disabled_when_unset() {
-        // Pure parser contract: absence/unknown values are false. Reading the
-        // real env is covered by config tests without mutating process env.
-        assert!(!matches!(None::<&str>, Some("1") | Some("true") | Some("TRUE")));
+    fn active_normal_execution_fires_local_timers_with_zero_hr_wakes() {
+        let (mut timer, mut instance) = active_timer();
+        for kind in [
+            TimerKind::PeriodicCheck,
+            TimerKind::WaitingResume,
+            TimerKind::OwnerFollowupDeadline,
+        ] {
+            timer.timer_kind = kind.as_str().into();
+            assert_eq!(
+                timer_settlement(&timer, Some(&instance)).unwrap(),
+                (TimerState::Fired, None)
+            );
+        }
+        for kind in [TimerKind::StepSla, TimerKind::HrEscalationSla] {
+            timer.timer_kind = kind.as_str().into();
+            assert_eq!(
+                timer_settlement(&timer, Some(&instance)).unwrap(),
+                (TimerState::Fired, Some("SLA_EXHAUSTED"))
+            );
+        }
+        timer.escalation_reason = Some("AGENT_DISABLED".into());
+        assert_eq!(
+            timer_settlement(&timer, Some(&instance)).unwrap(),
+            (TimerState::Fired, Some("AGENT_DISABLED"))
+        );
+        instance.node_type = Some("TERMINAL".into());
+        assert_eq!(
+            timer_settlement(&timer, Some(&instance)).unwrap(),
+            (TimerState::Cancelled, None)
+        );
+        instance.node_type = Some("TASK".into());
+        instance.current_node_visit_id = Some(Uuid::new_v4());
+        assert_eq!(
+            timer_settlement(&timer, Some(&instance)).unwrap(),
+            (TimerState::Cancelled, None)
+        );
+    }
+
+    #[test]
+    fn timer_audit_never_formats_private_row_fields() {
+        let (mut row, _) = active_timer();
+        row.escalation_reason = Some("secret-reason".into());
+        let audit = capture_audit(|| {
+            for state in [
+                TimerState::Fired,
+                TimerState::Cancelled,
+                TimerState::Exhausted,
+            ] {
+                row.audit(state, false);
+            }
+        });
+        for expected in [
+            "timer_fired",
+            "timer_cancelled",
+            "timer_exhausted",
+            "attempt_count=1",
+            "wake_enqueued=false",
+            &row.id.to_string(),
+            &row.workflow_instance_id.to_string(),
+            &row.node_visit_id.to_string(),
+        ] {
+            assert!(audit.contains(expected), "missing {expected}");
+        }
+        assert!(!audit.contains("secret"));
+    }
+
+    #[test]
+    fn timer_rollout_selects_shadow_then_claim_then_shadow_again() {
+        // Exercise the real pass on a closed pool. Each attempted operation
+        // fails immediately, so no PG connection or process env race is needed.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let pool = runtime.block_on(async {
+            let pool = sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy_with(sqlx::postgres::PgConnectOptions::new());
+            pool.close().await;
+            pool
+        });
+        let mut config = TimerReconcilerConfig::from_env();
+        for (flag, active) in [(None, false), (Some("true"), true), (Some("false"), false)] {
+            config.enabled = parse_escalation_flag(flag);
+            let audit = capture_audit(|| {
+                let stats = runtime.block_on(run_once(&pool, &config));
+                assert_eq!(stats.failures, TimerKind::ALL.len());
+                assert_eq!(stats.claimed, 0);
+            });
+            assert_eq!(audit.contains("timer claim batch failed"), active);
+            assert_eq!(
+                audit.contains("timer shadow due-count query failed"),
+                !active
+            );
+        }
+    }
+
+    #[test]
+    fn timer_flag_is_default_off_and_only_explicit_values_enable_dispatch() {
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("FALSE"),
+            Some(" true"),
+            Some("yes"),
+        ] {
+            assert!(!parse_escalation_flag(value));
+        }
+        for value in ["true", "TRUE", "1"] {
+            assert!(parse_escalation_flag(Some(value)));
+        }
     }
 }

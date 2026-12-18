@@ -11,6 +11,7 @@ pub mod legacy_import_repository;
 pub mod migrations;
 pub mod outbox;
 pub mod pool;
+pub(crate) mod timer_projection;
 pub mod timers;
 pub mod provisioning_repository;
 pub(crate) mod publication;

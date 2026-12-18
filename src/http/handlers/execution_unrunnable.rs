@@ -79,6 +79,31 @@ pub(crate) async fn report(
     principal: AuthenticatedPrincipal,
     payload: Result<Json<ExecutionUnrunnableBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<ExecutionUnrunnableOutcome>, ApiError> {
+    // Never format a payload, a rejection body or a database error. All API
+    // error codes are static and these coordinates are typed UUIDs.
+    let instance = payload.as_ref().ok().map(|v| v.workflow_instance_id);
+    let visit = payload.as_ref().ok().map(|v| v.node_visit_id);
+    handle_report(state, principal, payload)
+        .await
+        .inspect_err(|error| audit_rejection(instance, visit, error))
+}
+
+fn audit_rejection(instance: Option<Uuid>, visit: Option<Uuid>, error: &ApiError) {
+    tracing::warn!(
+        event = "execution_unrunnable",
+        outcome = "rejected",
+        error_code = error.code(),
+        workflow_instance_id = ?instance,
+        node_visit_id = ?visit,
+        "execution-unrunnable rejected"
+    );
+}
+
+async fn handle_report(
+    state: AppState,
+    principal: AuthenticatedPrincipal,
+    payload: Result<Json<ExecutionUnrunnableBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<ExecutionUnrunnableOutcome>, ApiError> {
     require_scope(&principal, "workflow.execute")?;
     crate::http::handlers::definitions::require_direct_token(&principal)?;
     wake::require_global_scheduler_read(&state, &principal).await?;
@@ -126,6 +151,69 @@ pub(crate) async fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_execution_unrunnable_is_a_conflict_and_rollback_is_retryable() {
+        use crate::application::workflow_instance::execution_unrunnable::{
+            validate_fast_feedback_context, ExecutionUnrunnableError,
+        };
+        use axum::{http::StatusCode, response::IntoResponse};
+
+        let visit = Uuid::new_v4();
+        for (current, node_type, cancelled, archived, code) in [
+            (Some(visit), "TERMINAL", false, false, "inactive_instance"),
+            (Some(visit), "NORMAL", true, false, "inactive_instance"),
+            (Some(visit), "NORMAL", false, true, "inactive_instance"),
+            (Some(Uuid::new_v4()), "NORMAL", false, false, "stale_visit"),
+            (None, "NORMAL", false, false, "stale_visit"),
+        ] {
+            let conflict = validate_fast_feedback_context(
+                "BUSINESS",
+                cancelled,
+                archived,
+                current,
+                visit,
+                Some(node_type),
+                true,
+            )
+            .unwrap_err();
+            let error = ApiError::from_execution_unrunnable(conflict.into());
+            assert_eq!(error.code(), code);
+            assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
+        }
+        let disabled =
+            ApiError::from_execution_unrunnable(ExecutionUnrunnableError::EscalationDisabled);
+        assert_eq!(disabled.code(), "timer_escalation_disabled");
+        assert_eq!(
+            disabled.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn rejected_execution_unrunnable_never_logs_raw_storage_or_receipt_errors() {
+        use crate::application::workflow_instance::execution_unrunnable::ExecutionUnrunnableError;
+        let audit = crate::timer_reconciler::capture_audit(|| {
+            for error in [
+                ExecutionUnrunnableError::StorageError("postgres://secret-credentials".into()),
+                ExecutionUnrunnableError::InternalConsistency("secret-receipt-body".into()),
+                ExecutionUnrunnableError::StaleVisit,
+                ExecutionUnrunnableError::EscalationDisabled,
+            ] {
+                audit_rejection(None, None, &ApiError::from_execution_unrunnable(error));
+            }
+        });
+        for code in [
+            "rejected",
+            "service_unavailable",
+            "internal_consistency_error",
+            "stale_visit",
+            "timer_escalation_disabled",
+        ] {
+            assert!(audit.contains(code), "missing rejection code {code}");
+        }
+        assert!(!audit.contains("secret"));
+    }
 
     #[test]
     fn error_code_set_is_closed() {

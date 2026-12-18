@@ -22,6 +22,7 @@ pub const FAST_FEEDBACK_GENERATION: i32 = 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionUnrunnableError {
     InvalidPayload(String),
+    EscalationDisabled,
     StaleVisit,
     InactiveInstance,
     NonBusinessInstance,
@@ -35,7 +36,10 @@ pub enum ExecutionUnrunnableError {
 impl std::fmt::Display for ExecutionUnrunnableError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidPayload(detail) => write!(f, "invalid execution-unrunnable payload: {detail}"),
+            Self::InvalidPayload(detail) => {
+                write!(f, "invalid execution-unrunnable payload: {detail}")
+            }
+            Self::EscalationDisabled => write!(f, "workflow timer escalation is disabled"),
             Self::StaleVisit => write!(f, "node visit is not the current visit"),
             Self::InactiveInstance => write!(f, "workflow instance is not active"),
             Self::NonBusinessInstance => write!(f, "workflow instance is not BUSINESS class"),
@@ -100,7 +104,7 @@ pub fn validate_fast_feedback_context(
     if execution_class != "BUSINESS" {
         return Err(FastFeedbackConflict::NonBusiness);
     }
-    if !visit_instance_matches {
+    if !visit_instance_matches || node_type.is_none() {
         return Err(FastFeedbackConflict::InstanceMismatch);
     }
     Ok(())
@@ -155,8 +159,8 @@ pub struct ExecutionUnrunnableCommand {
     pub target_agent_id: String,
     pub error_code: String,
     pub observed_at: DateTime<Utc>,
-    /// Whether HR escalation wake emission is enabled. Timer cancellation and
-    /// idempotency persistence are independent of this switch (CTR-WTE-003).
+    /// False in shadow mode and on rollback. No timer, outbox or receipt
+    /// mutation is allowed until fast feedback is enabled (CTR-WTE-008).
     pub wake_emission_enabled: bool,
 }
 
@@ -254,6 +258,37 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn disabled_fast_feedback_preserves_timers_and_receipts_before_db_access() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new());
+        pool.close().await;
+        let mut command = ExecutionUnrunnableCommand {
+            principal_id: Uuid::new_v4(),
+            idempotency_key: "same-key".into(),
+            request_hash: "0".repeat(64),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: visit(),
+            target_agent_id: "agent-7".into(),
+            error_code: "AGENT_DISABLED".into(),
+            observed_at: Utc::now(),
+            wake_emission_enabled: false,
+        };
+        // Only phase 2 may reach the closed pool. A false ACK would consume
+        // the idempotency key and lose the report on a subsequent retry.
+        for enabled in [false, true, false] {
+            command.wake_emission_enabled = enabled;
+            let error = record_execution_unrunnable(&pool, command.clone())
+                .await
+                .unwrap_err();
+            if enabled {
+                assert!(matches!(error, ExecutionUnrunnableError::StorageError(_)));
+            } else {
+                assert_eq!(error, ExecutionUnrunnableError::EscalationDisabled);
+            }
+        }
+    }
+
     #[test]
     fn request_hash_covers_every_payload_field_and_is_stable() {
         let instance = Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap();
@@ -261,11 +296,18 @@ mod tests {
         let observed = DateTime::parse_from_rfc3339("2026-12-18T12:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let base =
-            compute_execution_unrunnable_request_hash(&instance, &visit, "agent-7", "AGENT_NOT_FOUND", &observed)
-                .unwrap();
+        let base = compute_execution_unrunnable_request_hash(
+            &instance,
+            &visit,
+            "agent-7",
+            "AGENT_NOT_FOUND",
+            &observed,
+        )
+        .unwrap();
         assert_eq!(base.len(), 64);
-        assert!(base.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(base
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         assert_eq!(
             base,
             compute_execution_unrunnable_request_hash(

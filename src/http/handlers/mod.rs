@@ -18,6 +18,7 @@ pub(crate) mod submissions;
 pub(crate) mod timeline;
 pub(crate) mod transitions;
 pub(crate) mod wake;
+pub(crate) mod workflow_timers;
 pub(crate) mod worklists;
 
 use axum::http::HeaderMap;

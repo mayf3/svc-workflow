@@ -278,6 +278,68 @@ pub(crate) struct OutboxRow {
     pub attempt_count: i32,
 }
 
+impl OutboxRow {
+    /// Rebuild the closed wire shape before dispatch. A matching pair of
+    /// arbitrary event_key/requestId strings alone is not an escalation.
+    pub(crate) fn validated_hr_visit(&self) -> Option<Uuid> {
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct WakeFields<'a> {
+            node_visit_id: Uuid,
+            owner_principal_id: Option<Uuid>,
+            target_agent_id: Option<&'a str>,
+            reason: &'a str,
+            generation: i32,
+            deadline_at: chrono::DateTime<chrono::Utc>,
+        }
+        let fields = WakeFields::deserialize(&self.payload).ok()?;
+        let expected = build_hr_escalation_wake_payload(
+            self.workflow_instance_id,
+            fields.node_visit_id,
+            fields.owner_principal_id,
+            fields.target_agent_id,
+            fields.reason,
+            fields.generation,
+            fields.deadline_at,
+        )
+        .ok()?;
+        (self.outbox_kind == HR_ESCALATION_WAKE_KIND
+            && expected == self.payload
+            && expected["requestId"].as_str() == Some(self.event_key.as_str()))
+        .then_some(fields.node_visit_id)
+    }
+}
+
+/// A queued wake can outlive its Visit during backoff or a rollout pause.
+/// Re-read only this immutable Visit's current binding, never a worklist.
+pub(crate) async fn hr_wake_visit_is_current(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM workflow_instances wi
+            JOIN workflow_node_visits nv
+              ON nv.workflow_instance_id = wi.workflow_instance_id
+             AND nv.node_visit_id = wi.current_node_visit_id
+            JOIN workflow_node_definitions nd
+              ON nd.node_id = nv.node_id
+             AND nd.definition_version_id = wi.definition_version_id
+           WHERE wi.workflow_instance_id = $1 AND nv.node_visit_id = $2
+             AND wi.execution_class = 'BUSINESS' AND NOT wi.cancelled
+             AND wi.archived_at IS NULL AND nd.node_type <> 'TERMINAL'
+             AND nv.assignee_principal_id IS NOT NULL
+        )",
+    )
+    .bind(workflow_instance_id)
+    .bind(node_visit_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 /// Retry budget for the latency-only EXECUTION_KICK channel before a row
 /// dead-letters (payload and last_error are retained; the recovery entry is
 /// the requeue statement in migrations/0032_outbox_dead_letter.sql). The

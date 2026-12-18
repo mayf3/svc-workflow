@@ -599,6 +599,10 @@ impl ApiError {
     pub fn from_execution_unrunnable(error: ExecutionUnrunnableError) -> Self {
         use ExecutionUnrunnableError as E;
         match error {
+            E::EscalationDisabled => Self::service_unavailable(
+                "timer_escalation_disabled",
+                "workflow timer escalation is disabled",
+            ),
             E::InvalidPayload(_) => Self::bad_request(
                 "invalid_payload",
                 "request body is not valid for this endpoint",
@@ -622,12 +626,12 @@ impl ApiError {
                 "command_still_processing",
                 "command with this idempotency key is still processing",
             ),
-            E::InternalConsistency(detail) => {
-                tracing::error!(error = %detail, "execution-unrunnable consistency failure");
+            E::InternalConsistency(_) => {
+                tracing::error!("execution-unrunnable consistency failure");
                 internal("internal_consistency_error", "internal consistency error")
             }
-            E::StorageError(detail) => {
-                tracing::error!(error = %detail, "execution-unrunnable storage failure");
+            E::StorageError(_) => {
+                tracing::error!("execution-unrunnable storage failure");
                 Self::service_unavailable("service_unavailable", "storage is unavailable")
             }
         }

@@ -2,10 +2,10 @@
 //!
 //! One short transaction:
 //!   1. acquire the command receipt `(principal_id, idempotency_key)`;
-//!      a replay with the same payload returns the stored wake identity and
-//!      never mutates timers or outbox rows; a same-key/different-payload
+//!      a same-key replay still requires a live visit but never mutates
+//!      timers or outbox rows; a same-key/different-payload
 //!      conflict returns deterministic 409 without state change;
-//!   2. lock the instance row and revalidate active BUSINESS class + current
+//!   2. for new commands and replays, lock and validate active BUSINESS + current
 //!      visit (stale/terminal/mismatch roll back the receipt — conflicts are
 //!      never recorded as processed);
 //!   3. cancel every still-ARMED timer on the visit;
@@ -61,26 +61,30 @@ async fn acquire_receipt(
         return Ok(ReceiptAcquire::Owned(command_id));
     }
 
-    let row: Option<(String, String, String, Option<i32>, Option<serde_json::Value>)> =
-        sqlx::query_as(
-            "SELECT command_type, receipt_status::text, request_hash,
+    let row: Option<(
+        String,
+        String,
+        String,
+        Option<i32>,
+        Option<serde_json::Value>,
+    )> = sqlx::query_as(
+        "SELECT command_type, receipt_status::text, request_hash,
                     response_status, response_body
                FROM workflow_command_receipts
               WHERE principal_id = $1 AND idempotency_key = $2
               FOR UPDATE",
-        )
-        .bind(principal_id)
-        .bind(idempotency_key)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(storage)?;
-    let (command_type, status, original_hash, response_status, response_body) = row.ok_or_else(
-        || {
+    )
+    .bind(principal_id)
+    .bind(idempotency_key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let (command_type, status, original_hash, response_status, response_body) =
+        row.ok_or_else(|| {
             ExecutionUnrunnableError::InternalConsistency(
                 "receipt disappeared during acquire".to_string(),
             )
-        },
-    )?;
+        })?;
     if command_type != COMMAND_TYPE_EXECUTION_UNRUNNABLE || original_hash != request_hash {
         return Ok(ReceiptAcquire::Conflict);
     }
@@ -104,8 +108,8 @@ async fn complete_receipt(
     response_status: i32,
     response_body: &serde_json::Value,
 ) -> Result<(), ExecutionUnrunnableError> {
-    let response_digest =
-        digest::compute_json_digest(response_body).map_err(ExecutionUnrunnableError::InternalConsistency)?;
+    let response_digest = digest::compute_json_digest(response_body)
+        .map_err(ExecutionUnrunnableError::InternalConsistency)?;
     let affected = sqlx::query(
         "UPDATE workflow_command_receipts
             SET receipt_status = 'COMPLETED', response_status = $2,
@@ -139,10 +143,10 @@ struct UnrunnableInstanceRow {
     visit_instance_matches: bool,
 }
 
-async fn apply_accepted(
+async fn lock_current_visit(
     tx: &mut Transaction<'_, Postgres>,
     command: &ExecutionUnrunnableCommand,
-) -> Result<ExecutionUnrunnableOutcome, ExecutionUnrunnableError> {
+) -> Result<Uuid, ExecutionUnrunnableError> {
     // Lock order: instance row first, then timer rows (same as the timer
     // reconciler and all business transition/cancel paths).
     let instance: Option<UnrunnableInstanceRow> = sqlx::query_as(
@@ -158,6 +162,7 @@ async fn apply_accepted(
                   ON nv.node_visit_id = $2
                  AND nv.workflow_instance_id = wi.workflow_instance_id
            LEFT JOIN workflow_node_definitions nd ON nd.node_id = nv.node_id
+                 AND nd.definition_version_id = wi.definition_version_id
           WHERE wi.workflow_instance_id = $1
           FOR UPDATE OF wi",
     )
@@ -180,6 +185,14 @@ async fn apply_accepted(
         instance.visit_instance_matches,
     )?;
 
+    Ok(instance.domain_id)
+}
+
+async fn apply_accepted(
+    tx: &mut Transaction<'_, Postgres>,
+    command: &ExecutionUnrunnableCommand,
+    domain_id: Uuid,
+) -> Result<(u64, bool), ExecutionUnrunnableError> {
     // Best-effort owner context for the wake payload; NULL is permitted by
     // the closed payload contract.
     let owner_principal_id: Option<Uuid> = sqlx::query_scalar(
@@ -189,26 +202,16 @@ async fn apply_accepted(
            JOIN principals p ON p.principal_id = b.principal_id AND p.enabled = TRUE
           WHERE b.domain_id = $1 AND b.role_key = 'DOMAIN_OWNER' AND b.enabled = TRUE",
     )
-    .bind(instance.domain_id)
+    .bind(domain_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(storage)?;
 
-    let cancelled_timers = timers::cancel_visit_timers(
-        tx,
-        command.workflow_instance_id,
-        command.node_visit_id,
-    )
-    .await
-    .map_err(storage)?;
+    let cancelled_timers =
+        timers::cancel_visit_timers(tx, command.workflow_instance_id, command.node_visit_id)
+            .await
+            .map_err(storage)?;
 
-    let generation = FAST_FEEDBACK_GENERATION;
-    let request_id = outbox::hr_escalation_request_id(
-        command.workflow_instance_id,
-        command.node_visit_id,
-        &command.error_code,
-        generation,
-    );
     let wake_enqueued = outbox::queue_hr_escalation_wake(
         tx,
         command.workflow_instance_id,
@@ -216,41 +219,43 @@ async fn apply_accepted(
         owner_principal_id,
         Some(command.target_agent_id.as_str()),
         &command.error_code,
-        generation,
+        FAST_FEEDBACK_GENERATION,
         command.observed_at,
         command.wake_emission_enabled,
     )
     .await
     .map_err(storage)?;
 
-    tracing::info!(
-        workflow_instance_id = %command.workflow_instance_id,
-        node_visit_id = %command.node_visit_id,
-        target_agent_id = %command.target_agent_id,
-        reason = %command.error_code,
-        generation,
-        request_id = %request_id,
-        cancelled_timers,
-        wake_enqueued,
-        wake_emission_enabled = command.wake_emission_enabled,
-        "execution-unrunnable fast feedback accepted"
-    );
+    Ok((cancelled_timers, wake_enqueued))
+}
 
-    Ok(ExecutionUnrunnableOutcome {
+fn expected_outcome(command: &ExecutionUnrunnableCommand) -> ExecutionUnrunnableOutcome {
+    ExecutionUnrunnableOutcome {
         accepted: true,
         replayed: false,
         workflow_instance_id: command.workflow_instance_id,
         node_visit_id: command.node_visit_id,
         reason: command.error_code.clone(),
-        generation,
-        request_id,
-    })
+        generation: FAST_FEEDBACK_GENERATION,
+        request_id: outbox::hr_escalation_request_id(
+            command.workflow_instance_id,
+            command.node_visit_id,
+            &command.error_code,
+            FAST_FEEDBACK_GENERATION,
+        ),
+    }
 }
 
 pub async fn record_execution_unrunnable_tx(
     pool: &PgPool,
     command: ExecutionUnrunnableCommand,
 ) -> Result<ExecutionUnrunnableOutcome, ExecutionUnrunnableError> {
+    // A shadow/rollback report must not cancel timers or consume a receipt
+    // that could suppress the same report after enablement.
+    if !command.wake_emission_enabled {
+        return Err(ExecutionUnrunnableError::EscalationDisabled);
+    }
+
     let mut tx = pool.begin().await.map_err(storage)?;
     let receipt = acquire_receipt(
         &mut tx,
@@ -260,62 +265,93 @@ pub async fn record_execution_unrunnable_tx(
     )
     .await?;
 
-    match receipt {
-        ReceiptAcquire::Owned(command_id) => {
-            let outcome = match apply_accepted(&mut tx, &command).await {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    // Conflicts/rejections are not processed state: roll back
-                    // the receipt insert so a corrected request may proceed.
-                    tx.rollback().await.map_err(storage)?;
-                    return Err(error);
-                }
-            };
-            let body = serde_json::to_value(&outcome).map_err(|error| {
-                ExecutionUnrunnableError::InternalConsistency(format!(
-                    "outcome serialization failed: {error}"
-                ))
-            })?;
-            complete_receipt(&mut tx, command_id, 200, &body).await?;
-            tx.commit().await.map_err(storage)?;
-            Ok(outcome)
+    // Only return the closed, canonical result. A stored reply is never
+    // copied into the response or audit as arbitrary strings.
+    let mut outcome = expected_outcome(&command);
+    let body = serde_json::to_value(&outcome).map_err(|_| {
+        ExecutionUnrunnableError::InternalConsistency("outcome serialization failed".into())
+    })?;
+    let owned = match receipt {
+        ReceiptAcquire::Owned(command_id) => Some(command_id),
+        ReceiptAcquire::Replay(200, stored) if stored == body => None,
+        ReceiptAcquire::Replay(..) => {
+            return Err(ExecutionUnrunnableError::InternalConsistency(
+                "execution-unrunnable replay does not match expected outcome".into(),
+            ));
         }
-        ReceiptAcquire::Replay(status, body) => {
-            if status != 200 {
-                tx.rollback().await.map_err(storage)?;
-                return Err(ExecutionUnrunnableError::InternalConsistency(format!(
-                    "replayed execution-unrunnable receipt has unexpected status {status}"
-                )));
-            }
-            let mut outcome: ExecutionUnrunnableOutcome =
-                serde_json::from_value(body).map_err(|error| {
-                    ExecutionUnrunnableError::InternalConsistency(format!(
-                        "execution-unrunnable replay body mismatch: {error}"
-                    ))
-                })?;
+        ReceiptAcquire::Conflict => return Err(ExecutionUnrunnableError::PayloadMismatch),
+        ReceiptAcquire::Processing => return Err(ExecutionUnrunnableError::CommandStillProcessing),
+    };
+
+    // Revalidate under the same row lock even on replay. A late report
+    // must fail with 409, regardless of whether its receipt already exists.
+    // Any error before commit drops the transaction, rolling back the insert.
+    let domain_id = lock_current_visit(&mut tx, &command).await?;
+    let (cancelled_timers, wake_enqueued) = if let Some(command_id) = owned {
+        let effects = apply_accepted(&mut tx, &command, domain_id).await?;
+        complete_receipt(&mut tx, command_id, 200, &body).await?;
+        tx.commit().await.map_err(storage)?;
+        effects
+    } else {
+        tx.rollback().await.map_err(storage)?;
+        outcome.replayed = true;
+        (0, false)
+    };
+
+    audit_handled(&outcome, cancelled_timers, wake_enqueued);
+    Ok(outcome)
+}
+
+fn audit_handled(outcome: &ExecutionUnrunnableOutcome, cancelled_timers: u64, wake_enqueued: bool) {
+    tracing::info!(
+        event = "execution_unrunnable",
+        outcome = if outcome.replayed { "replayed" } else { "accepted" },
+        workflow_instance_id = %outcome.workflow_instance_id,
+        node_visit_id = %outcome.node_visit_id,
+        reason = %outcome.reason,
+        generation = outcome.generation,
+        request_id = %outcome.request_id,
+        cancelled_timers,
+        wake_enqueued,
+        "execution-unrunnable handled"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execution_unrunnable_audit_only_contains_canonical_coordinates_and_effects() {
+        let command = ExecutionUnrunnableCommand {
+            principal_id: Uuid::new_v4(),
+            idempotency_key: "secret-idempotency-key".into(),
+            request_hash: "secret-hash".into(),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: Uuid::new_v4(),
+            target_agent_id: "Bearer secret-agent-token".into(),
+            error_code: "AGENT_DISABLED".into(),
+            observed_at: Utc::now(),
+            wake_emission_enabled: true,
+        };
+        let mut outcome = expected_outcome(&command);
+        let audit = crate::timer_reconciler::capture_audit(|| {
+            audit_handled(&outcome, 3, true);
             outcome.replayed = true;
-            tx.rollback().await.map_err(storage)?;
-            tracing::info!(
-                workflow_instance_id = %outcome.workflow_instance_id,
-                node_visit_id = %outcome.node_visit_id,
-                reason = %outcome.reason,
-                request_id = %outcome.request_id,
-                "execution-unrunnable fast feedback replayed"
-            );
-            Ok(outcome)
+            audit_handled(&outcome, 0, false);
+        });
+        for expected in [
+            "execution_unrunnable",
+            "accepted",
+            "replayed",
+            "cancelled_timers=3",
+            "wake_enqueued=true",
+            "wake_enqueued=false",
+            &outcome.request_id,
+        ] {
+            assert!(audit.contains(expected), "missing audit field {expected}");
         }
-        ReceiptAcquire::Conflict => {
-            tx.rollback().await.map_err(storage)?;
-            tracing::warn!(
-                workflow_instance_id = %command.workflow_instance_id,
-                node_visit_id = %command.node_visit_id,
-                "execution-unrunnable idempotency key reused with a different payload"
-            );
-            Err(ExecutionUnrunnableError::PayloadMismatch)
-        }
-        ReceiptAcquire::Processing => {
-            tx.rollback().await.map_err(storage)?;
-            Err(ExecutionUnrunnableError::CommandStillProcessing)
-        }
+        assert!(!audit.contains("secret"));
+        assert!(!audit.contains(&command.principal_id.to_string()));
     }
 }

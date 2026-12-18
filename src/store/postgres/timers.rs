@@ -52,13 +52,14 @@ impl TimerKind {
         }
     }
 
-    /// Default closed HR_ESCALATION_WAKE reason for a due timer when the
-    /// timer row does not carry an explicit `escalation_reason`.
-    pub fn default_escalation_reason(self) -> &'static str {
-        match self {
-            Self::StepSla | Self::WaitingResume | Self::HrEscalationSla => "SLA_EXHAUSTED",
-            Self::OwnerFollowupDeadline => "OWNER_UNASSIGNED",
-            Self::PeriodicCheck => "GOV_ESCALATION",
+    /// Only an SLA timer reaching its deadline is itself evidence of an
+    /// exception. A routine check, resume or Owner follow-up must never
+    /// manufacture a governance escalation or a missing Owner.
+    pub fn escalation_reason(self, explicit: Option<&str>) -> Option<&str> {
+        match explicit {
+            Some(reason) => super::outbox::is_valid_hr_escalation_reason(reason).then_some(reason),
+            None if matches!(self, Self::StepSla | Self::HrEscalationSla) => Some("SLA_EXHAUSTED"),
+            None => None,
         }
     }
 }
@@ -121,6 +122,76 @@ pub struct TimerRow {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Deliberately excludes target keys, agents, lease owners, payloads and
+/// free-form storage errors. Registration and direct cancellation run in
+/// caller-owned transactions, so identify those writes as pending commit.
+#[derive(sqlx::FromRow)]
+struct TimerAudit {
+    id: Uuid,
+    timer_kind: String,
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+    attempt_count: i32,
+    generation: i32,
+}
+
+impl TimerAudit {
+    fn emit(
+        &self,
+        state: TimerState,
+        wake_enqueued: bool,
+        stage: &'static str,
+        reason: Option<&str>,
+    ) {
+        let event = match state {
+            TimerState::Armed => "timer_registered",
+            TimerState::Cancelled => "timer_cancelled",
+            TimerState::Fired => "timer_fired",
+            TimerState::Exhausted => "timer_exhausted",
+        };
+        let request_id = reason.map(|reason| {
+            super::outbox::hr_escalation_request_id(
+                self.workflow_instance_id,
+                self.node_visit_id,
+                reason,
+                self.generation,
+            )
+        });
+        tracing::info!(
+            event,
+            reason,
+            hr_escalation_request_id = request_id.as_deref(),
+            timer_id = %self.id,
+            timer_kind = TimerKind::parse(&self.timer_kind).map_or("UNKNOWN", TimerKind::as_str),
+            workflow_instance_id = %self.workflow_instance_id,
+            node_visit_id = %self.node_visit_id,
+            state = state.as_str(),
+            generation = self.generation,
+            attempt_count = self.attempt_count,
+            wake_enqueued,
+            stage,
+            "workflow timer audit"
+        );
+    }
+}
+
+impl TimerRow {
+    pub(crate) fn audit(&self, state: TimerState, wake_enqueued: bool) {
+        let reason = TimerKind::parse(&self.timer_kind)
+            .filter(|_| state == TimerState::Fired)
+            .and_then(|kind| kind.escalation_reason(self.escalation_reason.as_deref()));
+        TimerAudit {
+            id: self.id,
+            timer_kind: self.timer_kind.clone(),
+            workflow_instance_id: self.workflow_instance_id,
+            node_visit_id: self.node_visit_id,
+            attempt_count: self.attempt_count,
+            generation: self.generation,
+        }
+        .emit(state, wake_enqueued, "committed", reason);
+    }
+}
+
 /// Registration input for `register_timer`.
 #[derive(Debug, Clone)]
 pub struct TimerRegistration {
@@ -170,14 +241,15 @@ pub async fn register_timer(
             ));
         }
     }
-    let inserted = sqlx::query(
+    let audit = sqlx::query_as::<_, TimerAudit>(
         "INSERT INTO workflow_timers
              (id, timer_kind, target_key, workflow_instance_id, node_visit_id,
               owner_principal_id, target_agent_id, execution_class, state,
               next_fire_at, hard_deadline_at, max_attempts, escalation_reason,
               generation)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'ARMED', $9, $10, $11, $12, $13)
-         ON CONFLICT (timer_kind, target_key) DO NOTHING",
+         ON CONFLICT (timer_kind, target_key) DO NOTHING
+         RETURNING id, timer_kind, workflow_instance_id, node_visit_id, attempt_count, generation",
     )
     .bind(Uuid::new_v4())
     .bind(registration.timer_kind.as_str())
@@ -192,10 +264,12 @@ pub async fn register_timer(
     .bind(registration.max_attempts)
     .bind(registration.escalation_reason.as_deref())
     .bind(registration.generation)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    Ok(inserted == 1)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(row) = &audit {
+        row.emit(TimerState::Armed, false, "pending_commit", None);
+    }
+    Ok(audit.is_some())
 }
 
 /// Cancel one still-ARMED timer by unique identity. Returns whether a row
@@ -205,18 +279,21 @@ pub async fn cancel_timer_by_key(
     timer_kind: TimerKind,
     target_key: &str,
 ) -> Result<bool, sqlx::Error> {
-    let affected = sqlx::query(
+    let audit = sqlx::query_as::<_, TimerAudit>(
         "UPDATE workflow_timers
             SET state = 'CANCELLED', lease_owner = NULL, lease_until = NULL,
                 updated_at = clock_timestamp()
-          WHERE timer_kind = $1 AND target_key = $2 AND state = 'ARMED'",
+          WHERE timer_kind = $1 AND target_key = $2 AND state = 'ARMED'
+         RETURNING id, timer_kind, workflow_instance_id, node_visit_id, attempt_count, generation",
     )
     .bind(timer_kind.as_str())
     .bind(target_key)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    Ok(affected == 1)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(row) = &audit {
+        row.emit(TimerState::Cancelled, false, "pending_commit", None);
+    }
+    Ok(audit.is_some())
 }
 
 /// Cancel every still-ARMED timer bound to one visit in the caller's
@@ -226,19 +303,22 @@ pub async fn cancel_visit_timers(
     workflow_instance_id: Uuid,
     node_visit_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    let affected = sqlx::query(
+    let audit = sqlx::query_as::<_, TimerAudit>(
         "UPDATE workflow_timers
             SET state = 'CANCELLED', lease_owner = NULL, lease_until = NULL,
                 updated_at = clock_timestamp()
           WHERE workflow_instance_id = $1 AND node_visit_id = $2
-            AND state = 'ARMED'",
+            AND state = 'ARMED'
+         RETURNING id, timer_kind, workflow_instance_id, node_visit_id, attempt_count, generation",
     )
     .bind(workflow_instance_id)
     .bind(node_visit_id)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    Ok(affected)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in &audit {
+        row.emit(TimerState::Cancelled, false, "pending_commit", None);
+    }
+    Ok(audit.len() as u64)
 }
 
 /// Cancel every still-ARMED timer on an instance (instance terminal / cancel /
@@ -247,17 +327,20 @@ pub async fn cancel_instance_timers(
     tx: &mut Transaction<'_, Postgres>,
     workflow_instance_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    let affected = sqlx::query(
+    let audit = sqlx::query_as::<_, TimerAudit>(
         "UPDATE workflow_timers
             SET state = 'CANCELLED', lease_owner = NULL, lease_until = NULL,
                 updated_at = clock_timestamp()
-          WHERE workflow_instance_id = $1 AND state = 'ARMED'",
+          WHERE workflow_instance_id = $1 AND state = 'ARMED'
+         RETURNING id, timer_kind, workflow_instance_id, node_visit_id, attempt_count, generation",
     )
     .bind(workflow_instance_id)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    Ok(affected)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in &audit {
+        row.emit(TimerState::Cancelled, false, "pending_commit", None);
+    }
+    Ok(audit.len() as u64)
 }
 
 /// Claim up to `limit` due timers of ONE kind using the database primary
@@ -331,6 +414,11 @@ pub async fn claim_due_timers(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
+    for row in &rows {
+        if row.state == TimerState::Exhausted.as_str() {
+            row.audit(TimerState::Exhausted, false);
+        }
+    }
     rows.sort_by(|a, b| (a.next_fire_at, a.id).cmp(&(b.next_fire_at, b.id)));
     Ok(rows)
 }
@@ -488,6 +576,9 @@ pub async fn fail_claimed_timer(
         .await?;
     }
     tx.commit().await?;
+    if row.attempt_count >= row.max_attempts {
+        row.audit(TimerState::Exhausted, false);
+    }
     Ok(true)
 }
 
@@ -496,12 +587,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn timer_registration_and_direct_cancellation_audits_identify_pending_writes() {
+        let row = TimerAudit {
+            id: Uuid::new_v4(),
+            timer_kind: "STEP_SLA".into(),
+            workflow_instance_id: Uuid::new_v4(),
+            node_visit_id: Uuid::new_v4(),
+            attempt_count: 0,
+            generation: 1,
+        };
+        let audit = crate::timer_reconciler::capture_audit(|| {
+            row.emit(TimerState::Armed, false, "pending_commit", None);
+            row.emit(TimerState::Cancelled, false, "pending_commit", None);
+        });
+        for expected in [
+            "timer_registered",
+            "timer_cancelled",
+            "STEP_SLA",
+            "pending_commit",
+            &row.id.to_string(),
+        ] {
+            assert!(audit.contains(expected), "missing {expected}");
+        }
+        assert!(!audit.contains("hr_escalation_request_id"));
+    }
+
+    #[test]
     fn timer_kinds_are_closed_and_round_trip() {
         for kind in TimerKind::ALL {
             assert_eq!(TimerKind::parse(kind.as_str()), Some(kind));
-            assert!(super::super::outbox::is_valid_hr_escalation_reason(
-                kind.default_escalation_reason()
-            ));
+            for reason in super::super::outbox::HR_ESCALATION_REASONS {
+                assert_eq!(kind.escalation_reason(Some(reason)), Some(reason));
+            }
+            assert_eq!(kind.escalation_reason(Some("unknown")), None);
         }
         assert_eq!(TimerKind::parse("UNKNOWN"), None);
     }

@@ -55,7 +55,7 @@
 //!     recovery entry is the documented requeue statement in
 //!     `migrations/0032_outbox_dead_letter.sql`.
 //!   - The kind-scoped batches never select any other outbox_kind. Current
-//!     writers emit only the three kinds above; a row written by a NEWER
+//!     writers emit only the four kinds above; a row written by a NEWER
 //!     binary and read by a downgraded one would sit invisible to the drain
 //!     (visible in SQL) instead of being blindly marked delivered.
 //!
@@ -612,7 +612,11 @@ impl OutboxReconcilerConfig {
     }
 
     fn hr_wake_channel_active(&self) -> bool {
-        matches!(self.hr_escalation_wake, Ok(Some(_)) | Err(_))
+        self.hr_wake_enabled_for(crate::timer_reconciler::timer_escalation_enabled())
+    }
+
+    fn hr_wake_enabled_for(&self, enabled: bool) -> bool {
+        enabled && matches!(self.hr_escalation_wake, Ok(Some(_)) | Err(_))
     }
 
     /// The channels that will claim rows, for the startup log.
@@ -1312,6 +1316,14 @@ pub async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
 async fn drain_channel(pool: &PgPool, forum: &ForumClient, kind: &str) -> usize {
     let rows = match outbox::next_pending_batch(pool, kind, 20).await {
         Ok(rows) => rows,
+        Err(_) if kind == outbox::HR_ESCALATION_WAKE_KIND => {
+            tracing::warn!(
+                channel = kind,
+                error_code = "HR_WAKE_BATCH_QUERY_FAILED",
+                "outbox batch query failed"
+            );
+            return 0;
+        }
         Err(error) => {
             tracing::warn!(channel = kind, error = %error, "outbox batch query failed");
             return 0;
@@ -1378,6 +1390,9 @@ async fn drain_channel(pool: &PgPool, forum: &ForumClient, kind: &str) -> usize 
         {
             Ok(true) => delivered += 1,
             Ok(false) => {}
+            Err(_) if kind == outbox::HR_ESCALATION_WAKE_KIND => {
+                tracing::warn!(channel = kind, outbox_id = %candidate.outbox_id, error_code = "HR_WAKE_DRAIN_FAILED", "outbox drain step failed");
+            }
             Err(error) => {
                 tracing::warn!(channel = kind, outbox_id = %candidate.outbox_id, error = %error, "outbox drain step failed; row keeps its due state");
             }
@@ -1424,6 +1439,11 @@ async fn deliver_claimed(
     outbox_id: Uuid,
     forum_thread_id: Option<&str>,
 ) -> Result<bool, String> {
+    // A pass can span a rollback. Leave all remaining HR rows untouched,
+    // including their retry counters, even when the startup config was on.
+    if kind == outbox::HR_ESCALATION_WAKE_KIND && !forum.config.hr_wake_channel_active() {
+        return Ok(false);
+    }
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let Some(row) = outbox::claim_row(&mut tx, outbox_id, kind)
         .await
@@ -1446,11 +1466,33 @@ async fn deliver_claimed(
         "OWNER_ASSISTANCE_WAKE" => deliver_owner_assistance_wake(forum, &row)
             .await
             .map_err(ChannelFailure::Retryable),
-        "HR_ESCALATION_WAKE" => deliver_hr_escalation_wake(forum, &row).await,
+        outbox::HR_ESCALATION_WAKE_KIND => {
+            let check = async |visit| {
+                let current =
+                    outbox::hr_wake_visit_is_current(&mut tx, row.workflow_instance_id, visit)
+                        .await
+                        .map_err(|_| {
+                            ChannelFailure::Retryable("HR_WAKE_CONTEXT_LOOKUP_FAILED".into())
+                        })?;
+                hr_dispatch_allowed(forum.config.hr_wake_channel_active(), current)
+            };
+            match send_hr_wake_if_current(forum, &row, check).await {
+                // Rollback is a pause, never a delivery or failed attempt.
+                Ok(false) => {
+                    tx.rollback().await.map_err(|e| e.to_string())?;
+                    return Ok(false);
+                }
+                Ok(true) => Ok(()),
+                Err(error) => Err(error),
+            }
+        }
         other => Err(ChannelFailure::Retryable(format!(
             "unknown outbox kind {other}"
         ))),
     };
+    let hr_error = (kind == outbox::HR_ESCALATION_WAKE_KIND)
+        .then(|| result.as_ref().err().map(hr_failure_code))
+        .flatten();
     let outcome = match &result {
         Ok(()) => {
             outbox::mark_delivered(&mut tx, row.outbox_id)
@@ -1459,7 +1501,7 @@ async fn deliver_claimed(
             OutboxOutcome::Delivered
         }
         Err(ChannelFailure::Permanent(message)) => {
-            outbox::mark_dead_lettered(&mut tx, row.outbox_id, message)
+            outbox::mark_dead_lettered(&mut tx, row.outbox_id, hr_error.unwrap_or(message))
                 .await
                 .map_err(|e| e.to_string())?;
             OutboxOutcome::DeadLettered
@@ -1470,9 +1512,9 @@ async fn deliver_claimed(
             // discipline (no silent loss of a forum projection, owner
             // notification, or HR escalation wake). HR_ESCALATION_WAKE uses
             // the bounded 15s/60s/300s/600s schedule (CTR-WTE-006).
-            if kind == "HR_ESCALATION_WAKE" {
+            if let Some(code) = hr_error {
                 let delay = outbox::hr_escalation_backoff_seconds(row.attempt_count);
-                outbox::mark_attempt_failed_scheduled(&mut tx, row.outbox_id, message, delay)
+                outbox::mark_attempt_failed_scheduled(&mut tx, row.outbox_id, code, delay)
                     .await
                     .map_err(|e| e.to_string())?;
             } else {
@@ -1490,6 +1532,15 @@ async fn deliver_claimed(
     };
     tx.commit().await.map_err(|e| e.to_string())?;
     let duration_ms = started.elapsed().as_millis() as u64;
+    if kind == outbox::HR_ESCALATION_WAKE_KIND {
+        let status = match outcome {
+            OutboxOutcome::Delivered => "DELIVERED",
+            OutboxOutcome::RetryScheduled => "RETRY_SCHEDULED",
+            OutboxOutcome::DeadLettered => "DEAD_LETTERED",
+        };
+        audit_hr_wake(&row, status, hr_error, Some(duration_ms));
+        return Ok(matches!(outcome, OutboxOutcome::Delivered));
+    }
     match &outcome {
         OutboxOutcome::Delivered => {
             tracing::info!(channel = kind, outbox_id = %row.outbox_id, event_key = %row.event_key, attempt = row.attempt_count, duration_ms, "outbox row delivered");
@@ -1645,34 +1696,80 @@ fn hr_escalation_ack_matches(body: &[u8], expected_request_id: &str) -> bool {
         .is_ok_and(|ack| ack.ok && ack.request_id == expected_request_id)
 }
 
+/// CTR-WTE-005/008: a disabled channel preserves pending work. An enabled
+/// channel retires obsolete work without posting to the HR endpoint.
+fn hr_dispatch_allowed(enabled: bool, current: bool) -> Result<bool, ChannelFailure> {
+    if enabled && !current {
+        return Err(ChannelFailure::Permanent("HR_WAKE_STALE_VISIT".into()));
+    }
+    Ok(enabled)
+}
+
+fn hr_failure_code(error: &ChannelFailure) -> &'static str {
+    match error {
+        ChannelFailure::Permanent(message) if message == "HR_WAKE_STALE_VISIT" => {
+            "HR_WAKE_STALE_VISIT"
+        }
+        ChannelFailure::Permanent(message) if message == "HR_WAKE_INVALID_PAYLOAD" => {
+            "HR_WAKE_INVALID_PAYLOAD"
+        }
+        ChannelFailure::Permanent(_) => "HR_WAKE_REJECTED",
+        ChannelFailure::Retryable(_) => "HR_WAKE_RETRY",
+    }
+}
+
+fn audit_hr_wake(
+    row: &outbox::OutboxRow,
+    outcome: &'static str,
+    code: Option<&'static str>,
+    duration_ms: Option<u64>,
+) {
+    // Only an exact canonical request key can appear in the audit. Keep a
+    // malformed row traceable by its typed database IDs without echoing it.
+    let visit = row.validated_hr_visit();
+    tracing::info!(
+        event = "hr_escalation_wake",
+        outbox_id = %row.outbox_id,
+        workflow_instance_id = %row.workflow_instance_id,
+        node_visit_id = ?visit,
+        request_id = visit.map(|_| row.event_key.as_str()),
+        prior_failures = row.attempt_count,
+        outcome,
+        error_code = code,
+        duration_ms,
+        "HR escalation wake"
+    );
+}
+
 /// CTR-WTE-003/006: deliver one HR_ESCALATION_WAKE row. Only HTTP 200 with
 /// the exact closed acknowledgement succeeds; 401 invalidates the token cache;
 /// deterministic 4xx (non-401/408/429) is permanent (dead-lettered); all other
 /// responses are retryable with the bounded 15s/60s/300s/600s schedule.
-async fn deliver_hr_escalation_wake(
+async fn send_hr_wake_if_current(
     forum: &ForumClient,
     row: &outbox::OutboxRow,
-) -> Result<(), ChannelFailure> {
+    check: impl AsyncFnOnce(Uuid) -> Result<bool, ChannelFailure>,
+) -> Result<bool, ChannelFailure> {
+    let visit = row
+        .validated_hr_visit()
+        .ok_or_else(|| ChannelFailure::Permanent("HR_WAKE_INVALID_PAYLOAD".into()))?;
     let config = forum
         .config
         .hr_escalation_wake
         .as_ref()
         .map_err(|error| ChannelFailure::Retryable((*error).to_string()))?
         .as_ref()
-        .ok_or_else(|| {
-            ChannelFailure::Retryable(HR_ESCALATION_WAKE_CONFIG_ERROR.to_string())
-        })?;
-    if row.payload.get("requestId").and_then(|value| value.as_str())
-        != Some(row.event_key.as_str())
-    {
-        return Err(ChannelFailure::Permanent(
-            "hr escalation wake payload requestId does not match event_key".to_string(),
-        ));
-    }
+        .ok_or_else(|| ChannelFailure::Retryable(HR_ESCALATION_WAKE_CONFIG_ERROR.to_string()))?;
     let (key, bearer) = forum
         .hr_wake_bearer(config)
         .await
         .map_err(ChannelFailure::Retryable)?;
+    // Token acquisition can take seconds. Check the exact current Visit
+    // and rollout switch after it, immediately before starting a new wake.
+    if !check(visit).await? {
+        return Ok(false);
+    }
+    audit_hr_wake(row, "DISPATCHING", None, None);
     let response = forum
         .owner_wake_http
         .post(&config.url)
@@ -1680,9 +1777,7 @@ async fn deliver_hr_escalation_wake(
         .json(&row.payload)
         .send()
         .await
-        .map_err(|error| {
-            ChannelFailure::Retryable(format!("hr escalation wake request failed: {error}"))
-        })?;
+        .map_err(|_| ChannelFailure::Retryable("hr escalation wake request failed".into()))?;
     let status = response.status();
     let code = status.as_u16();
     if code == 401 {
@@ -1698,7 +1793,7 @@ async fn deliver_hr_escalation_wake(
             )
         })?;
         if hr_escalation_ack_matches(&body, &row.event_key) {
-            return Ok(());
+            return Ok(true);
         }
         return Err(ChannelFailure::Retryable(
             "hr escalation wake endpoint returned 200 without the exact acknowledgement"
@@ -3419,6 +3514,101 @@ mod owner_assistance_wake_tests {
                 audience: "svc-workflow".to_string(),
             })),
         })
+    }
+
+    // Transport tests below supply an already-authorized, active visit.
+    async fn deliver_hr_escalation_wake(
+        forum: &ForumClient,
+        row: &outbox::OutboxRow,
+    ) -> Result<(), ChannelFailure> {
+        assert!(send_hr_wake_if_current(forum, row, async |_| Ok(true)).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn timer_hr_wake_rollback_pauses_pending_rows_and_stale_visit_never_posts() {
+        let forum = hr_client("invalid address");
+        assert!(!forum.config.hr_wake_enabled_for(false));
+        assert!(forum.config.hr_wake_enabled_for(true));
+        assert!(hr_dispatch_allowed(true, true).unwrap());
+        // Simulate an already-acquired token so this exercises the final
+        // pre-POST check in the actual send path without opening a socket.
+        forum.owner_wake_tokens.lock().await.insert(
+            OwnerWakeTokenKey {
+                client_id: "hr-wake-client".into(),
+                audience: "svc-workflow".into(),
+                scope: "workflow.execute".into(),
+            },
+            CachedToken {
+                token: "synthetic-token".into(),
+                expires_at: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        let row = hr_row("AGENT_DISABLED");
+        for current in [true, false] {
+            let sent = send_hr_wake_if_current(&forum, &row, async |visit| {
+                assert_eq!(Some(visit), row.validated_hr_visit());
+                hr_dispatch_allowed(false, current)
+            })
+            .await
+            .unwrap();
+            assert!(!sent);
+        }
+        let stale =
+            send_hr_wake_if_current(&forum, &row, async |_| hr_dispatch_allowed(true, false))
+                .await
+                .unwrap_err();
+        assert_eq!(hr_failure_code(&stale), "HR_WAKE_STALE_VISIT");
+        assert!(!forum.config.hr_wake_enabled_for(false));
+    }
+
+    #[test]
+    fn timer_hr_wake_requires_exact_coordinates_and_redacts_delivery_failures() {
+        for reason in outbox::HR_ESCALATION_REASONS {
+            assert!(hr_row(reason).validated_hr_visit().is_some());
+        }
+        for (field, value) in [
+            ("phase", serde_json::json!("NORMAL")),
+            ("workflowInstanceId", serde_json::json!(Uuid::new_v4())),
+            ("nodeVisitId", serde_json::json!(Uuid::new_v4())),
+            ("reason", serde_json::json!("PERIODIC_POLL")),
+            ("generation", serde_json::json!(0)),
+            ("extra", serde_json::json!("synthetic-secret")),
+        ] {
+            let mut row = hr_row("SLA_EXHAUSTED");
+            row.payload[field] = value;
+            assert_eq!(row.validated_hr_visit(), None, "{field}");
+        }
+        let mut row = hr_row("SLA_EXHAUSTED");
+        row.payload["targetAgentId"] = serde_json::json!("Bearer synthetic-token");
+        let audit = crate::timer_reconciler::capture_audit(|| {
+            audit_hr_wake(&row, "DISPATCHING", None, None)
+        });
+        assert!(audit.contains(&row.event_key));
+        assert!(!audit.contains("synthetic-token"));
+        row.event_key = "synthetic-secret".into();
+        row.payload["requestId"] = serde_json::json!(row.event_key);
+        assert_eq!(row.validated_hr_visit(), None);
+        let audit = crate::timer_reconciler::capture_audit(|| {
+            audit_hr_wake(
+                &row,
+                "DEAD_LETTERED",
+                Some("HR_WAKE_INVALID_PAYLOAD"),
+                Some(1),
+            )
+        });
+        assert!(audit.contains("HR_WAKE_INVALID_PAYLOAD"));
+        assert!(audit.contains(&row.outbox_id.to_string()));
+        assert!(!audit.contains("synthetic"));
+        for failure in [
+            ChannelFailure::Permanent("synthetic-secret".into()),
+            ChannelFailure::Retryable("Bearer synthetic-token".into()),
+        ] {
+            assert!(matches!(
+                hr_failure_code(&failure),
+                "HR_WAKE_REJECTED" | "HR_WAKE_RETRY"
+            ));
+        }
     }
 
     async fn hr_ack_capture_handler(
