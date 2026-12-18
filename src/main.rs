@@ -72,11 +72,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let m5 = http::m5_channel::configured().await?;
     let app = http::router(state, &config);
 
-    // WORKFLOW_EXECUTION_CONTROL_V1 (CTR-SWEC-002): the outbox reconciler
-    // runs alongside the HTTP server. Its three channels (EXECUTION_KICK,
-    // FORUM_EVENT, OWNER_ASSISTANCE_WAKE) are configured independently — the
-    // loop starts when any channel is enabled and stays fully dormant (with
-    // an honest startup line) when none is.
+    // CTR-WTE-008: shadow observation runs even when all delivery channels
+    // are disabled. Only the outbox worker performs external wake delivery.
+    tokio::spawn(svc_workflow::timer_reconciler::run_loop(
+        pool.clone(),
+        svc_workflow::timer_reconciler::TimerReconcilerConfig::from_env(),
+    ));
+
+    // Outbox channels are configured independently.
     let outbox_config = svc_workflow::forum_sync::OutboxReconcilerConfig::from_env();
     if outbox_config.any_channel_enabled() {
         tracing::info!(channels = ?outbox_config.enabled_channel_names(), "outbox reconciler starting");
