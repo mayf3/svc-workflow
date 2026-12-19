@@ -76,7 +76,6 @@ use crate::store::postgres::outbox;
 
 const FORUM_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const OWNER_WAKE_PATH: &str = "/workflow-execution/owner-assistance-wakes";
-const OWNER_FOLLOWUP_PATH: &str = "/workflow-execution/owner-assistance-followups";
 const OWNER_FOLLOWUP_HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OWNER_FOLLOWUP_ENABLED_ENV: &str = "WORKFLOW_OWNER_FOLLOWUP_ENABLED";
 
@@ -370,15 +369,15 @@ fn validate_hr_escalation_wake_url(value: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// CTR-OF-007: derive ONLY the verified follow-up route from the already
-/// validated loopback Owner-assistance-wake URL. Redirects, arbitrary targets,
-/// non-loopback hosts, credentials in the URL and query/fragment are refused;
-/// only the exact route path changes.
+/// Phase 3 unified ingress: OWNER_FOLLOWUP shares the exact validated loopback
+/// `/workflow-execution/owner-assistance-wakes` route with initial wakes and
+/// governance child reviews (dispatched by `phase: "OWNER_FOLLOWUP"` under the
+/// same paired SERVICE principal). Redirects, arbitrary targets, non-loopback
+/// hosts, credentials in the URL and query/fragment remain refused.
 fn derive_owner_followup_url(wake_url: &str) -> Result<String, &'static str> {
     validate_wake_url(wake_url)?;
-    let mut url = reqwest::Url::parse(wake_url)
+    let url = reqwest::Url::parse(wake_url)
         .map_err(|_| "owner assistance wake configuration is incomplete or invalid")?;
-    url.set_path(OWNER_FOLLOWUP_PATH);
     Ok(url.to_string())
 }
 
@@ -4314,7 +4313,7 @@ mod owner_followup_tests {
                 "http://127.0.0.1:3000/workflow-execution/owner-assistance-wakes"
             )
             .unwrap(),
-            "http://127.0.0.1:3000/workflow-execution/owner-assistance-followups"
+            "http://127.0.0.1:3000/workflow-execution/owner-assistance-wakes"
         );
         for bad in [
             "http://127.0.0.1:3000/workflow-execution/owner-assistance-followups",
@@ -4344,8 +4343,8 @@ mod owner_followup_tests {
         let capture = Capture::default();
         let app = Router::new()
             .route("/oauth/token", post(auth_capture_handler))
-            .route(OWNER_FOLLOWUP_PATH, post(followup_ok_handler))
-            .route(OWNER_WAKE_PATH, post(wake_should_not_be_called))
+            .route(OWNER_WAKE_PATH, post(followup_ok_handler))
+            .route("/workflow-execution/owner-assistance-followups", post(wake_should_not_be_called))
             .with_state(capture.clone());
         let (addr, server) = serve(app).await;
         let forum = ForumClient::new(followup_config(addr));
@@ -4426,7 +4425,7 @@ mod owner_followup_tests {
         let capture = Capture::default();
         let app = Router::new()
             .route("/oauth/token", post(token_handler))
-            .route(OWNER_FOLLOWUP_PATH, post(unauthorized_then_ok))
+            .route(OWNER_WAKE_PATH, post(unauthorized_then_ok))
             .with_state(capture.clone());
         let (addr, server) = serve(app).await;
         let forum = ForumClient::new(followup_config(addr));
@@ -4473,7 +4472,7 @@ mod owner_followup_tests {
         let app = Router::new()
             .route("/oauth/token", post(token_handler))
             .route(
-                OWNER_FOLLOWUP_PATH,
+                OWNER_WAKE_PATH,
                 post(|| async {
                     (
                         StatusCode::OK,
@@ -4495,7 +4494,7 @@ mod owner_followup_tests {
         let capture = Capture::default();
         let app = Router::new()
             .route("/oauth/token", post(token_handler))
-            .route(OWNER_FOLLOWUP_PATH, post(redirect_to_target))
+            .route(OWNER_WAKE_PATH, post(redirect_to_target))
             .route("/redirect-target", post(redirect_target_handler))
             .with_state(capture.clone());
         let (addr, server) = serve(app).await;
@@ -4517,7 +4516,7 @@ mod owner_followup_tests {
             let app = Router::new()
                 .route("/oauth/token", post(token_handler))
                 .route(
-                    OWNER_FOLLOWUP_PATH,
+                    OWNER_WAKE_PATH,
                     post(move || async move { status }),
                 )
                 .with_state(capture.clone());
@@ -4537,7 +4536,7 @@ mod owner_followup_tests {
             let app = Router::new()
                 .route("/oauth/token", post(token_handler))
                 .route(
-                    OWNER_FOLLOWUP_PATH,
+                    OWNER_WAKE_PATH,
                     post(move || async move { status }),
                 )
                 .with_state(capture.clone());
