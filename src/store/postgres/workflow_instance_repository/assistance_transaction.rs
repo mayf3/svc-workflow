@@ -249,6 +249,7 @@ async fn replay_or_ownership<'a>(
 struct LockedInstance {
     workflow_instance_id: Uuid,
     domain_id: Uuid,
+    execution_class: String,
     current_context_revision_id: Option<Uuid>,
     current_node_visit_id: Option<Uuid>,
     workflow_state_version: i32,
@@ -266,6 +267,7 @@ async fn load_instance(
 ) -> Result<LockedInstance, AssistanceError> {
     let query = format!(
         "SELECT wi.workflow_instance_id, wi.domain_id,
+                wi.execution_class::text AS execution_class,
                 wi.current_context_revision_id, wi.current_node_visit_id,
                 wi.workflow_state_version, wi.cancelled, wi.archived_at,
                 nv.node_id, nd.node_type::text AS node_type, nv.assignee_principal_id

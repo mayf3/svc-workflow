@@ -2,6 +2,23 @@
 
 use super::*;
 use crate::store::postgres::decision_handoff::escalation;
+use crate::store::postgres::timers::{
+    cancel_timer_by_key, register_timer, TimerKind, TimerRegistration,
+};
+
+const DEFAULT_OWNER_ASSISTANCE_SLA_SECONDS: i64 = 1_800;
+
+fn owner_assistance_sla_seconds() -> i64 {
+    std::env::var("WORKFLOW_OWNER_ASSISTANCE_SLA_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(|v| v.clamp(60, 86_400))
+        .unwrap_or(DEFAULT_OWNER_ASSISTANCE_SLA_SECONDS)
+}
+
+fn owner_assistance_sla_target_key(case_id: Uuid) -> String {
+    format!("owner-assistance-sla:{case_id}")
+}
 use sqlx::Acquire;
 
 pub(crate) async fn request_assistance(
@@ -162,6 +179,29 @@ pub(crate) async fn request_assistance(
         .await
         .map_err(storage)?;
     }
+    // CTR-WTE-001 liveness: arm a durable HR escalation SLA timer atomically
+    // with the OWNER_PENDING assistance case so an unresponsive Domain Owner
+    // cannot strand a workflow indefinitely once timer escalation is enabled.
+    let sla_deadline = created_at + chrono::Duration::seconds(owner_assistance_sla_seconds());
+    register_timer(
+        &mut tx,
+        &TimerRegistration {
+            timer_kind: TimerKind::HrEscalationSla,
+            target_key: owner_assistance_sla_target_key(case_id),
+            workflow_instance_id: instance_id,
+            node_visit_id: requested_visit,
+            owner_principal_id: Some(owner),
+            target_agent_id: None,
+            execution_class: instance.execution_class.clone(),
+            next_fire_at: sla_deadline,
+            hard_deadline_at: Some(sla_deadline),
+            max_attempts: 5,
+            escalation_reason: Some("SLA_EXHAUSTED".to_string()),
+            generation: 1,
+        },
+    )
+    .await
+    .map_err(storage)?;
     let result = AssistanceCommandResult {
         assistance_case_id: case_id,
         workflow_instance_id: instance_id,
@@ -518,6 +558,15 @@ pub(crate) async fn owner_action_on_tx_with_event(
         )
         .await?;
     }
+    // CTR-WTE-001: once the Domain Owner resolves or escalates the assistance
+    // case, atomically cancel its armed HR escalation SLA timer.
+    cancel_timer_by_key(
+        tx,
+        TimerKind::HrEscalationSla,
+        &owner_assistance_sla_target_key(case_id),
+    )
+    .await
+    .map_err(storage)?;
     // CTR-SWEC-008: escalate/resolve projected to the canonical forum thread.
     let lifecycle_event_type = match action {
         OwnerAction::Escalate(_) => "assistance_escalated",

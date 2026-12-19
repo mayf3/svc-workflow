@@ -1203,4 +1203,83 @@ theorem retry_schedules_within_600_seconds
   simp [deliverEntry, pending, classified]
   omega
 
+
+-- ── Owner Assistance SLA Escalation Liveness (OWNER_PENDING -> HR_ESCALATION_WAKE) ──
+
+def ownerAssistanceSlaRegistration
+    (caseKey instanceId visitId ownerId createdAt slaSeconds : Nat)
+    (execClass : ExecutionClass) : Registration :=
+  { timerKind := .hrEscalationSla
+    targetKey := caseKey
+    workflowInstanceId := instanceId
+    nodeVisitId := visitId
+    ownerPrincipalId := some ownerId
+    executionClass := execClass
+    firstFireAt := createdAt + slaSeconds
+    hardDeadlineAt := some (createdAt + slaSeconds)
+    maxAttempts := 5
+    generation := 1 }
+
+theorem owner_assistance_sla_registration_arms_escalation_timer
+    (table : TimerTable) (caseKey instanceId visitId ownerId createdAt slaSeconds : Nat)
+    (execClass : ExecutionClass)
+    (absent : table.lookup ⟨.hrEscalationSla, caseKey⟩ = none) :
+    let reg := ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+      createdAt slaSeconds execClass
+    (table.register reg).1.lookup ⟨.hrEscalationSla, caseKey⟩ = some reg.toTimer ∧
+    reg.toTimer.state = .armed ∧
+    reg.toTimer.nextFireAt = createdAt + slaSeconds ∧
+    reg.toTimer.hardDeadlineAt = some (createdAt + slaSeconds) := by
+  dsimp only
+  have h := new_registration_creates_armed_timer_with_deadline table
+    (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+      createdAt slaSeconds execClass)
+    (by simpa [ownerAssistanceSlaRegistration, Registration.key] using absent)
+  refine ⟨by simpa [ownerAssistanceSlaRegistration, Registration.key] using h.1, h.2.1, rfl, h.2.2.1⟩
+
+theorem unresolved_owner_pending_emits_hr_wake_at_deadline
+    (caseKey instanceId visitId ownerId createdAt slaSeconds now : Nat)
+    (context : WorkflowContext) (outbox : Outbox)
+    (enabled : context.featureEnabled = true)
+    (business : context.executionClass = .business)
+    (active : context.instanceStatus = .active)
+    (sameInstance : context.instanceId = instanceId)
+    (sameVisit : context.currentVisitId = some visitId)
+    (due : createdAt + slaSeconds ≤ now) :
+    let timer := (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+      createdAt slaSeconds .business).toTimer
+    let outbox' := emitTimerWake context timer .slaExhausted now outbox
+    (outbox' { workflowInstanceId := instanceId
+               nodeVisitId := visitId
+               reason := .slaExhausted
+               generation := 1 }).isSome = true := by
+  dsimp only
+  have hgate : TimerWakeGate context
+      (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+        createdAt slaSeconds .business).toTimer now := by
+    refine ⟨enabled, rfl, business, active, sameVisit, sameInstance.symm, rfl, due⟩
+  have hallow : timerWakeAllowed context
+      (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+        createdAt slaSeconds .business).toTimer now = true := by
+    simp [timerWakeAllowed, hgate]
+  simp only [emitTimerWake, timerWakeEntry, hallow, ↓reduceIte]
+  exact outbox_enqueue_has_entry outbox _
+
+theorem owner_resolution_cancels_sla_timer_suppressing_wake
+    (caseKey instanceId visitId ownerId createdAt slaSeconds now : Nat)
+    (context : WorkflowContext) :
+    let timer := (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+      createdAt slaSeconds .business).toTimer
+    let cancelled := (cancelTimerStep timer).1
+    cancelled.state = .cancelled ∧
+    timerWakeEntry context cancelled .slaExhausted now = none := by
+  dsimp only
+  have hcancel : (cancelTimerStep
+      (ownerAssistanceSlaRegistration caseKey instanceId visitId ownerId
+        createdAt slaSeconds .business).toTimer).1.state = .cancelled := by
+    simp [cancelTimerStep, ownerAssistanceSlaRegistration, Registration.toTimer]
+  refine ⟨hcancel, ?_⟩
+  apply terminal_timer_never_emits_timer_wake
+  simp [hcancel, TimerState.isTerminal]
+
 end SvcWorkflow.WorkflowTimer
