@@ -369,6 +369,7 @@ pub(crate) async fn next_pending_batch(
                  WHERE earlier.workflow_instance_id = o.workflow_instance_id
                    AND earlier.outbox_kind = 'FORUM_EVENT'
                    AND earlier.delivered_at IS NULL
+                   AND earlier.dead_lettered_at IS NULL
                    AND (earlier.created_at, earlier.outbox_id) < (o.created_at, o.outbox_id)
             ))
           ORDER BY o.created_at, o.outbox_id
@@ -410,7 +411,7 @@ pub(crate) async fn mark_delivered(
     outbox_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE workflow_outbox SET delivered_at = now(), last_error = NULL
+        "UPDATE workflow_outbox SET delivered_at = now(), dead_lettered_at = NULL, last_error = NULL
           WHERE outbox_id = $1 AND delivered_at IS NULL",
     )
     .bind(outbox_id)
