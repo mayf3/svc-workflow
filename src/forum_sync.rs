@@ -462,7 +462,7 @@ pub(crate) async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
             "FORUM_EVENT" => deliver_forum_event(pool, forum, &row).await,
             "EXECUTION_KICK" => deliver_kick(forum, &row).await,
             "OWNER_ASSISTANCE_WAKE" => deliver_owner_assistance_wake(forum, &row).await,
-            "HR_ESCALATION_WAKE" => deliver_owner_assistance_wake(forum, &row).await,
+            "HR_ESCALATION_WAKE" => deliver_hr_escalation_wake(forum, &row).await,
             other => {
                 tracing::warn!(
                     kind = other,
@@ -581,6 +581,129 @@ async fn deliver_owner_assistance_wake(
     }
 }
 
+const HR_ESCALATION_REASONS: &[&str] = &[
+    "AGENT_NOT_FOUND",
+    "AGENT_DISABLED",
+    "SLA_EXHAUSTED",
+    "OWNER_UNASSIGNED",
+    "GOV_ESCALATION",
+];
+
+fn hr_escalation_payload(row: &outbox::OutboxRow) -> Result<(serde_json::Value, String), String> {
+    let payload = &row.payload;
+    let uuid_field = |name: &str| -> Result<String, String> {
+        let value = payload
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("HR escalation payload missing {name}"))?;
+        Uuid::parse_str(value)
+            .map(|_| value.to_string())
+            .map_err(|_| format!("HR escalation payload has invalid {name}"))
+    };
+    let workflow_instance_id = uuid_field("workflowInstanceId")?;
+    let node_visit_id = uuid_field("nodeVisitId")?;
+    let nullable_uuid = |name: &str| -> Result<Option<String>, String> {
+        match payload.get(name) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(value) => {
+                let value = value
+                    .as_str()
+                    .ok_or_else(|| format!("HR escalation payload has invalid {name}"))?;
+                Uuid::parse_str(value)
+                    .map(|_| Some(value.to_string()))
+                    .map_err(|_| format!("HR escalation payload has invalid {name}"))
+            }
+        }
+    };
+    let owner_principal_id = nullable_uuid("ownerPrincipalId")?;
+    let target_agent_id = match payload.get("targetAgentId") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "HR escalation payload has invalid targetAgentId".to_string())?
+                .to_string(),
+        ),
+    };
+    let reason = payload
+        .get("reason")
+        .and_then(serde_json::Value::as_str)
+        .filter(|reason| HR_ESCALATION_REASONS.contains(reason))
+        .ok_or_else(|| "HR escalation payload has invalid reason".to_string())?;
+    let generation = payload
+        .get("generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|generation| *generation > 0)
+        .ok_or_else(|| "HR escalation payload has invalid generation".to_string())?;
+    let deadline_at = payload
+        .get("deadlineAt")
+        .and_then(serde_json::Value::as_str)
+        .filter(|deadline| !deadline.is_empty())
+        .ok_or_else(|| "HR escalation payload missing deadlineAt".to_string())?;
+    // Derive the correlation key from the identity tuple instead of trusting
+    // arbitrary outbox fields. Retries therefore carry the same idempotency
+    // key, while secrets or unrelated producer fields never cross the seam.
+    let request_id = format!(
+        "wfhr-{workflow_instance_id}-{node_visit_id}-{reason}-{generation}"
+    );
+    let body = serde_json::json!({
+        "phase": "HR_ESCALATION",
+        "workflowInstanceId": workflow_instance_id,
+        "nodeVisitId": node_visit_id,
+        "ownerPrincipalId": owner_principal_id,
+        "targetAgentId": target_agent_id,
+        "reason": reason,
+        "generation": generation,
+        "deadlineAt": deadline_at,
+        "requestId": request_id,
+    });
+    Ok((body, request_id))
+}
+
+async fn deliver_hr_escalation_wake(
+    forum: &ForumClient,
+    row: &outbox::OutboxRow,
+) -> DeliverResult {
+    let kick = forum
+        .kick_config()
+        .ok_or("Agent Core push endpoint not configured (WORKFLOW_EXECUTION_KICK_URL/TOKEN)")?;
+    let mut url = reqwest::Url::parse(&kick.url)
+        .map_err(|error| format!("invalid WORKFLOW_EXECUTION_KICK_URL: {error}"))?;
+    url.set_path("/workflow-execution/hr-escalation-wakes");
+    url.set_query(None);
+    url.set_fragment(None);
+    let (body, request_id) = hr_escalation_payload(row)?;
+    let response = forum
+        .http
+        .post(url)
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {}", kick.token),
+        )
+        .header("Idempotency-Key", &request_id)
+        .json(body)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    if status != reqwest::StatusCode::OK {
+        return Err(format!("HR escalation wake endpoint returned {}", status.as_u16()));
+    }
+    let acknowledgement: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("HR escalation wake acknowledgement malformed: {error}"))?;
+    if acknowledgement.get("ok") != Some(&serde_json::Value::Bool(true))
+        || acknowledgement.get("requestId").and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+    {
+        return Err("HR escalation wake acknowledgement correlation mismatch".to_string());
+    }
+    Ok(())
+}
+
 /// The background loop. Spawned by main when the forum sync config resolves.
 pub async fn run_loop(pool: PgPool, config: ForumSyncConfig) {
     let forum = ForumClient::new(config);
@@ -604,6 +727,7 @@ mod owner_assistance_wake_tests {
     #[derive(Clone, Default)]
     struct Capture {
         authorization: Arc<StdMutex<Option<String>>>,
+        idempotency_key: Arc<StdMutex<Option<String>>>,
         body: Arc<StdMutex<Option<serde_json::Value>>>,
     }
 
@@ -642,6 +766,24 @@ mod owner_assistance_wake_tests {
         StatusCode::OK
     }
 
+    async fn hr_capture_handler(
+        State(capture): State<Capture>,
+        headers: HeaderMap,
+        Json(body): Json<serde_json::Value>,
+    ) -> axum::Json<serde_json::Value> {
+        *capture.authorization.lock().unwrap() = headers
+            .get(reqwest::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        *capture.idempotency_key.lock().unwrap() = headers
+            .get("Idempotency-Key")
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        let request_id = body["requestId"].clone();
+        *capture.body.lock().unwrap() = Some(body);
+        axum::Json(serde_json::json!({ "ok": true, "requestId": request_id }))
+    }
+
     #[tokio::test]
     async fn owner_wake_derives_endpoint_reuses_token_and_forwards_payload() {
         let capture = Capture::default();
@@ -674,6 +816,91 @@ mod owner_assistance_wake_tests {
             Some("Bearer push-secret")
         );
         assert_eq!(capture.body.lock().unwrap().as_ref(), Some(&payload));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn hr_escalation_wake_uses_closed_payload_and_stable_correlation() {
+        let capture = Capture::default();
+        let app = Router::new()
+            .route("/workflow-execution/hr-escalation-wakes", post(hr_capture_handler))
+            .with_state(capture.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let workflow_instance_id = Uuid::new_v4();
+        let node_visit_id = Uuid::new_v4();
+        let reason = "AGENT_DISABLED";
+        let generation = 2;
+        let expected_request_id = format!(
+            "wfhr-{workflow_instance_id}-{node_visit_id}-{reason}-{generation}"
+        );
+        let payload = serde_json::json!({
+            "workflowInstanceId": workflow_instance_id,
+            "nodeVisitId": node_visit_id,
+            "ownerPrincipalId": Uuid::new_v4(),
+            "targetAgentId": "agt_target",
+            "reason": reason,
+            "generation": generation,
+            "deadlineAt": "2026-12-22T12:00:00Z",
+            "requestId": "producer-supplied-value",
+            "secret": "must-not-cross-seam",
+        });
+        let forum = client(
+            format!("http://{addr}/workflow-execution/kicks?ignored=yes"),
+            "push-secret",
+        );
+        deliver_hr_escalation_wake(&forum, &row(payload)).await.unwrap();
+
+        let body = capture.body.lock().unwrap().clone().unwrap();
+        assert_eq!(body["phase"], "HR_ESCALATION");
+        assert_eq!(body["requestId"], expected_request_id);
+        assert!(body.get("secret").is_none());
+        assert_eq!(
+            body.as_object().unwrap().keys().cloned().collect::<Vec<_>>(),
+            vec![
+                "deadlineAt", "generation", "nodeVisitId", "ownerPrincipalId",
+                "phase", "reason", "requestId", "targetAgentId", "workflowInstanceId",
+            ]
+        );
+        assert_eq!(
+            capture.idempotency_key.lock().unwrap().as_deref(),
+            Some(expected_request_id.as_str())
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn hr_escalation_wake_rejects_wrong_ack_correlation() {
+        let app = Router::new().route(
+            "/workflow-execution/hr-escalation-wakes",
+            post(|| async { axum::Json(serde_json::json!({"ok": true, "requestId": "wrong"})) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let workflow_instance_id = Uuid::new_v4();
+        let node_visit_id = Uuid::new_v4();
+        let error = deliver_hr_escalation_wake(
+            &client(format!("http://{addr}/workflow-execution/kicks"), "push-secret"),
+            &row(serde_json::json!({
+                "workflowInstanceId": workflow_instance_id,
+                "nodeVisitId": node_visit_id,
+                "ownerPrincipalId": null,
+                "targetAgentId": null,
+                "reason": "SLA_EXHAUSTED",
+                "generation": 1,
+                "deadlineAt": "2026-12-22T12:00:00Z",
+            })),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("correlation mismatch"));
         server.abort();
     }
 
