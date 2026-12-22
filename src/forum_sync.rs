@@ -62,9 +62,11 @@ impl ExecutionKickConfig {
         match &self.source {
             KickTokenSource::Static(token) => Ok(token.clone()),
             KickTokenSource::ClientCredentials { auth_base_url, client_id, client_secret, resource } => {
+                let _ = resource; // legacy scheduler audience retired; live grants = svc-workflow + workflow.execute (2026-12-22 receiver 200 实证)
                 let params = [
                     ("grant_type", "client_credentials"),
-                    ("resource", resource.as_str()),
+                    ("resource", "svc-workflow"),
+                    ("scope", "workflow.execute"),
                 ];
                 let response = http
                     .post(format!("{}/oauth/token", auth_base_url))
