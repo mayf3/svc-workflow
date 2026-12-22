@@ -682,7 +682,7 @@ async fn deliver_hr_escalation_wake(
             format!("Bearer {}", kick.token),
         )
         .header("Idempotency-Key", &request_id)
-        .json(body)
+        .json(&body)
         .timeout(Duration::from_secs(5))
         .send()
         .await
