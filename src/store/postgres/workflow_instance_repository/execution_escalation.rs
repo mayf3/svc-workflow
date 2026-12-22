@@ -15,6 +15,7 @@ use crate::domain::workflow_instance::assistance::AssistanceError;
 use crate::domain::workflow_instance::events::{
     AssistanceEventData, ASSISTANCE_REQUESTED_EVENT_TYPE, EVENT_SCHEMA_VERSION,
 };
+use crate::store::postgres::timers::{register_timer, TimerKind, TimerRegistration};
 
 pub(crate) const MAX_ESCALATION_MESSAGE_CHARS: usize = 2000;
 
@@ -320,6 +321,41 @@ pub(crate) async fn open_owner_pending_visit_tx(
         .await
         .map_err(storage)?;
     }
+
+    // CTR-WTE-001 liveness parity: arm HR escalation SLA timer atomically for
+    // policy-created OWNER_PENDING cases (e.g. return_policy) just like manual requests.
+    let execution_class: String = sqlx::query_scalar(
+        "SELECT execution_class FROM workflow_instances WHERE workflow_instance_id = $1",
+    )
+    .bind(workflow_instance_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let sla_seconds: i64 = std::env::var("WORKFLOW_OWNER_ASSISTANCE_SLA_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .map(|v| v.clamp(60, 86_400))
+        .unwrap_or(1_800);
+    let sla_deadline = Utc::now() + chrono::Duration::seconds(sla_seconds);
+    register_timer(
+        tx,
+        &TimerRegistration {
+            timer_kind: TimerKind::HrEscalationSla,
+            target_key: format!("owner-assistance-sla:{case_id}"),
+            workflow_instance_id,
+            node_visit_id,
+            owner_principal_id: Some(owner_principal_id),
+            target_agent_id: None,
+            execution_class,
+            next_fire_at: sla_deadline,
+            hard_deadline_at: Some(sla_deadline),
+            max_attempts: 5,
+            escalation_reason: Some("SLA_EXHAUSTED".to_string()),
+            generation: 1,
+        },
+    )
+    .await
+    .map_err(storage)?;
 
     Ok(PolicyEscalationOutcome {
         assistance_case_id: case_id,
