@@ -44,11 +44,23 @@ impl ForumSyncConfig {
     /// `Some(config)` only when WORKFLOW_FORUM_SYNC_ENABLED=1|true AND the
     /// auth credentials are present; otherwise None (dormant).
     pub fn from_env() -> Option<Self> {
-        let enabled = matches!(
+        // Deployment contract (matches the 5ce28b4 production process): the
+        // reconciler stays awake whenever ANY delivery channel is configured.
+        // Forum events are the only credential-gated channel; EXECUTION_KICK /
+        // OWNER_ASSISTANCE_WAKE / HR_ESCALATION_WAKE ride the kick token and
+        // must keep flowing without forum credentials.
+        let legacy_forum_enabled = matches!(
             std::env::var("WORKFLOW_FORUM_SYNC_ENABLED").as_deref(),
             Ok("1") | Ok("true") | Ok("TRUE")
         );
-        if !enabled {
+        let kick_present = matches!(
+            (
+                std::env::var("WORKFLOW_EXECUTION_KICK_URL").as_deref(),
+                std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").as_deref(),
+            ),
+            (Ok(u), Ok(t)) if !u.is_empty() && !t.is_empty()
+        );
+        if !legacy_forum_enabled && !kick_present {
             return None;
         }
         let (auth_base_url, client_id, client_secret) = match (
@@ -61,9 +73,13 @@ impl ForumSyncConfig {
             {
                 (a, id, secret)
             }
-            _ => {
-                tracing::warn!("forum sync enabled but WORKFLOW_FORUM_AUTH_BASE_URL/CLIENT_ID/CLIENT_SECRET incomplete — reconciler stays dormant");
+            _ if legacy_forum_enabled => {
+                tracing::warn!("forum sync enabled but WORKFLOW_FORUM_AUTH_BASE_URL/CLIENT_ID/CLIENT_SECRET incomplete — forum channel stays dormant");
                 return None;
+            }
+            _ => {
+                tracing::info!("forum credentials absent — forum events dormant; kick/owner-wake/hr-wake channels stay live");
+                (String::new(), String::new(), String::new())
             }
         };
         let kick = match (
