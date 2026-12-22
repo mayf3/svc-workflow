@@ -865,7 +865,7 @@ mod owner_assistance_wake_tests {
             forum_origin: "http://127.0.0.1:9".to_string(),
             audience: "svc-forum".to_string(),
             poll_interval_ms: 5_000,
-            kick: Some(ExecutionKickConfig { url, token: token.to_string() }),
+            kick: Some(ExecutionKickConfig { url, source: KickTokenSource::Static(token.to_string()) }),
         })
     }
     fn row(payload: serde_json::Value) -> outbox::OutboxRow {
