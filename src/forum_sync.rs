@@ -213,9 +213,12 @@ impl ForumSyncConfig {
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "scheduler".to_string());
+        // 优先级实证修正（2026-12-22）：KICK_AUTH_* 三件套即 5ce28b4 注释点名的
+        // admission 客户端（无 svc-workflow 观众授权，铸造必然 400）；经实证
+        // 可用的是 OWNER_ASSISTANCE_WAKE 复用客户端，故其优先。
         for keys in [
-            ["WORKFLOW_EXECUTION_KICK_AUTH_BASE_URL", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_ID", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_SECRET"],
             ["WORKFLOW_OWNER_ASSISTANCE_WAKE_AUTH_BASE_URL", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_ID", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_SECRET"],
+            ["WORKFLOW_EXECUTION_KICK_AUTH_BASE_URL", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_ID", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_SECRET"],
         ] {
             if let Some((auth_base_url, client_id, client_secret)) = trio(keys) {
                 return Some(ExecutionKickConfig {
