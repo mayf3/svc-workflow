@@ -107,13 +107,15 @@ pub(crate) async fn queue_tiered_owner_wake(
     if row.execution_class != "BUSINESS" {
         return Ok(false);
     }
+    // Payload shape is the proven 5-field closed contract accepted by the
+    // agent-core receiver (requireClosedBody): the tier lives ONLY in the
+    // event key (dedup) and the reason string — never as an extra field.
     let payload = serde_json::json!({
         "workflowInstanceId": row.instance_id,
         "nodeVisitId": row.visit_id,
         "assistanceCaseId": row.case_id,
         "ownerPrincipalId": owner_principal_id,
         "reason": reason,
-        "tier": tier,
     });
     let inserted = sqlx::query(
         "INSERT INTO workflow_outbox
