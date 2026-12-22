@@ -450,7 +450,10 @@ async fn ensure_thread(
 pub(crate) async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
     let mut delivered = 0usize;
 
-    // 1. Ensure pending bindings (batch of 20, oldest first).
+    // 1. Ensure pending bindings (batch of 20, oldest first). Skipped while
+    // the forum channel is dormant — without credentials every attempt fails
+    // and nothing can bind anyway.
+    if forum.forum_configured() {
     match outbox::pending_bindings(pool, 20).await {
         Ok(instances) => {
             for instance_id in instances {
@@ -464,9 +467,17 @@ pub(crate) async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
             return delivered;
         }
     }
+    }
 
-    // 2. Drain the due outbox batch.
-    let rows = match outbox::next_pending_batch(pool, 20).await {
+    // 2. Drain the due outbox batch. While the forum channel is dormant,
+    // FORUM_EVENT rows stay queued untouched (data preserved for a future
+    // configured deployment) instead of head-of-line blocking every wake.
+    let batch = if forum.forum_configured() {
+        outbox::next_pending_batch(pool, 20).await
+    } else {
+        outbox::next_pending_batch_excluding_forum(pool, 20).await
+    };
+    let rows = match batch {
         Ok(rows) => rows,
         Err(error) => {
             tracing::warn!(error = %error, "outbox batch query failed");

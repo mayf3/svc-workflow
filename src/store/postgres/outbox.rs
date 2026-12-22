@@ -8,7 +8,7 @@
 //! at-least-once; dedupe rides `uq_outbox_kind_event_key` (queuing) and the
 //! per-service idempotency protocols (draining).
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 /// Queue one FORUM_EVENT row (idempotent on `(outbox_kind, event_key)`).
@@ -165,6 +165,27 @@ pub(crate) async fn next_pending_batch(
                    AND earlier.delivered_at IS NULL
                    AND (earlier.created_at, earlier.outbox_id) < (o.created_at, o.outbox_id)
             ))
+          ORDER BY o.created_at, o.outbox_id
+          LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Due batch while the forum channel is dormant: same as
+/// [`next_pending_batch`] but FORUM_EVENT rows stay queued untouched.
+pub(crate) async fn next_pending_batch_excluding_forum(
+    pool: &PgPool,
+    limit: i64,
+) -> Result<Vec<OutboxRow>, sqlx::Error> {
+    sqlx::query_as::<_, OutboxRow>(
+        "SELECT o.outbox_id, o.workflow_instance_id, o.outbox_kind,
+                o.event_key, o.payload, o.attempt_count
+           FROM workflow_outbox o
+          WHERE o.delivered_at IS NULL AND o.next_attempt_at <= now()
+            AND o.outbox_kind <> 'FORUM_EVENT'
+            AND o.outbox_kind <> 'HR_ESCALATION_WAKE'
           ORDER BY o.created_at, o.outbox_id
           LIMIT $1",
     )
