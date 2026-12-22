@@ -154,6 +154,10 @@ pub(crate) async fn next_pending_batch(
                 o.payload, o.attempt_count
            FROM workflow_outbox o
           WHERE o.delivered_at IS NULL AND o.next_attempt_at <= now()
+            -- HR_ESCALATION_WAKE rows are owned by the dedicated timer
+            -- dispatcher (timer_reconciler); keeping them in the generic
+            -- batch head-of-line blocks every other wake kind.
+            AND o.outbox_kind <> 'HR_ESCALATION_WAKE'
             AND (o.outbox_kind <> 'FORUM_EVENT' OR NOT EXISTS (
                 SELECT 1 FROM workflow_outbox earlier
                  WHERE earlier.workflow_instance_id = o.workflow_instance_id
