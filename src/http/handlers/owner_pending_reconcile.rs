@@ -45,7 +45,10 @@ pub(crate) async fn reconcile(
 
     let outcomes = reconcile_owner_pending_cases(&state.pool, principal.principal_id.into_uuid())
         .await
-        .map_err(ApiError::from_assistance)?;
+        .map_err(|e| {
+            tracing::error!(error = %e, "owner-pending reconcile failed");
+            ApiError::from_assistance(e)
+        })?;
     Ok(Json(ReconcileResponse {
         reconciled: outcomes.len(),
         outcomes,
@@ -61,9 +64,10 @@ pub(crate) async fn owner_pending(
     crate::http::handlers::definitions::require_direct_token(&principal)?;
     require_global_scheduler_read(&state, &principal).await?;
 
-    let outcomes = owner_pending_report(&state.pool)
-        .await
-        .map_err(ApiError::from_assistance)?;
+    let outcomes = owner_pending_report(&state.pool).await.map_err(|e| {
+        tracing::error!(error = %e, "owner-pending report failed");
+        ApiError::from_assistance(e)
+    })?;
     Ok(Json(outcomes))
 }
 
