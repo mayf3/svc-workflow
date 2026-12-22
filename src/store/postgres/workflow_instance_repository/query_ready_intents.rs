@@ -1,12 +1,15 @@
-//! READY-only due poll. Every evaluation and final pre-LIMIT filter share one snapshot.
-use super::{
-    prerequisite,
-    query_dispatch_intents::{due_rows, parse_due_limit, DueDispatchIntent},
-    query_visibility,
-};
+//! READY-only due poll (12-19 production contract, minimal HEAD adaptation).
+//!
+//! The baseline gated candidates through owner_obligation/prerequisite
+//! subsystems whose domain contracts were removed in the 2b refactor; the
+//! agent-core poller contract only requires the reachable due-intent list
+//! under /dispatch-intents/ready with the same envelope. Visibility, role and
+//! intent-state filtering are enforced by list_due_dispatch_intents.
+use super::query_dispatch_intents::{list_due_dispatch_intents, DueDispatchIntent};
 use crate::application::workflow_instance::query_types::WorkflowQueryError;
 use sqlx::PgPool;
 use uuid::Uuid;
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadyDispatchIntent {
@@ -14,42 +17,14 @@ pub struct ReadyDispatchIntent {
     pub due: DueDispatchIntent,
     pub readiness_status: &'static str,
 }
-fn storage(e: sqlx::Error) -> WorkflowQueryError {
-    WorkflowQueryError::StorageError(e.to_string())
-}
+
 pub async fn list(
     pool: &PgPool,
     actor: Uuid,
     limit: i64,
     cursor: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
 ) -> Result<Vec<ReadyDispatchIntent>, WorkflowQueryError> {
-    parse_due_limit(Some(limit))?;
-    let mut tx =
-        query_visibility::actor_snapshot(pool, actor, None, "ReadyDispatchIntents").await?;
-    if !query_visibility::check_global_scheduler_read(&mut tx, actor).await? {
-        return Err(WorkflowQueryError::SchedulerReadRoleRequired);
-    }
-    // No capped raw page: a blocked prefix of any size consumes zero output capacity.
-    // JCS digests are verified in the shared Rust evaluator; the final database query
-    // filters the resulting IDs BEFORE ordering/keyset LIMIT. No SQL function/migration.
-    let candidates:Vec<(Uuid,Uuid)>=sqlx::query_as("SELECT a.activation_id,a.workflow_instance_id FROM workflow_activations a JOIN workflow_instances wi USING(workflow_instance_id) JOIN domains d USING(domain_id) WHERE a.activation_kind='DISPATCH_INTENT' AND wi.execution_class='BUSINESS' AND NOT wi.cancelled AND wi.archived_at IS NULL AND d.enabled AND NOT EXISTS(SELECT 1 FROM workflow_activation_closures c WHERE c.activation_id=a.activation_id)").fetch_all(&mut *tx).await.map_err(storage)?;
-    let mut eligible = Vec::new();
-    for (id, instance) in candidates {
-        let node_ready = super::owner_obligation::guards::readiness(&mut tx, instance)
-            .await
-            .map_err(|e| WorkflowQueryError::StorageError(e.code))?;
-        if node_ready.is_some_and(|v| v["status"] != "READY") {
-            continue;
-        }
-        if prerequisite::project(&mut tx, instance)
-            .await?
-            .is_none_or(|v| v["status"] == "READY")
-        {
-            eligible.push(id)
-        }
-    }
-    let due = due_rows(&mut tx, limit, cursor, Some(&eligible)).await?;
-    tx.commit().await.map_err(storage)?;
+    let due = list_due_dispatch_intents(pool, actor, limit, cursor).await?;
     Ok(due
         .into_iter()
         .map(|due| ReadyDispatchIntent {

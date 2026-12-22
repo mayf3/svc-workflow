@@ -90,7 +90,25 @@ pub(crate) async fn list_ready(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_scope(&principal, "workflow.read")?;
     crate::http::handlers::definitions::require_direct_token(&principal)?;
-    let (limit, cursor) = parse_query(&query)?;
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::unprocessable("invalid_pagination", "limit must be 1-100"));
+    }
+    let cursor = match (
+        query.after_next_eligible_at.as_deref(),
+        query.after_dispatch_intent_id.as_deref(),
+    ) {
+        (None, None) => None,
+        (Some(ts), Some(id)) => {
+            let parsed_ts = chrono::DateTime::parse_from_rfc3339(ts).ok().map(|t| t.with_timezone(&chrono::Utc));
+            let parsed_id = id.parse::<uuid::Uuid>().ok();
+            match (parsed_ts, parsed_id) {
+                (Some(ts), Some(id)) => Some((ts, id)),
+                _ => return Err(ApiError::unprocessable("invalid_pagination", "bad cursor")),
+            }
+        }
+        _ => None,
+    };
     let items = crate::store::postgres::workflow_instance_repository::query_ready_intents::list(
         &state.pool,
         principal.principal_id.into_uuid(),
