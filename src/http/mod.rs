@@ -141,6 +141,34 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             get(handlers::dispatch_intents::list_due),
         )
         .route(
+            "/internal/v1/dispatch-intents/ready",
+            get(handlers::dispatch_intents::list_ready),
+        )
+        .route(
+            "/internal/v1/responsibilities",
+            post(handlers::responsibility::register),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/claim",
+            post(handlers::responsibility::claim),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/ack",
+            post(handlers::responsibility::ack),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/takeover",
+            post(handlers::responsibility::takeover),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/rewind",
+            post(handlers::responsibility::rewind),
+        )
+        .route(
+            "/internal/v1/responsibilities/{responsibilityId}/close-ac",
+            post(handlers::responsibility::close_ac),
+        )
+        .route(
             "/internal/v1/worklists/assigned-to-me",
             get(handlers::worklists::assigned_to_me),
         )

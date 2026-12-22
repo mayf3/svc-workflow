@@ -80,3 +80,24 @@ pub(crate) async fn list_due(
 
     Ok(Json(serde_json::json!({ "items": intents })))
 }
+
+// WPB-B2 contract restored from the 12-19 production baseline: the agent-core
+// scheduler polls /internal/v1/dispatch-intents/ready (list_due_intents).
+pub(crate) async fn list_ready(
+    State(state): State<AppState>,
+    principal: AuthenticatedPrincipal,
+    Query(query): Query<DueDispatchIntentsQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_scope(&principal, "workflow.read")?;
+    crate::http::handlers::definitions::require_direct_token(&principal)?;
+    let (limit, cursor) = parse_query(&query)?;
+    let items = crate::store::postgres::workflow_instance_repository::query_ready_intents::list(
+        &state.pool,
+        principal.principal_id.into_uuid(),
+        limit,
+        cursor,
+    )
+    .await
+    .map_err(ApiError::from_query)?;
+    Ok(Json(serde_json::json!({"items":items})))
+}

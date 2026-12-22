@@ -13,6 +13,7 @@ pub mod outbox_notify;
 pub mod pool;
 pub mod provisioning_repository;
 pub mod repository_rows;
+pub mod responsibility_chain;
 pub mod responsibility_repository;
 pub mod workflow_instance_repository;
 

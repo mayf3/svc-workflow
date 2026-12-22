@@ -16,6 +16,7 @@ pub mod definition_lookup;
 pub mod execution_escalation;
 pub mod owner_pending_reconcile;
 pub mod query_detail;
+pub mod query_ready_intents;
 pub mod query_dispatch_intents;
 pub mod query_domain_instances;
 pub mod query_global_instances;
