@@ -219,3 +219,56 @@ pub async fn owner_pending_report(
     }
     Ok(outcomes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn row(payload: serde_json::Value) -> store::OwnerPendingCaseRow {
+        store::OwnerPendingCaseRow {
+            case_id: Uuid::from_u128(1),
+            instance_id: Uuid::from_u128(2),
+            domain_id: Uuid::from_u128(3),
+            visit_id: Uuid::from_u128(4),
+            status: "OWNER_PENDING".to_string(),
+            requested_by: Uuid::from_u128(5),
+            request_payload: payload,
+            created_at: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            workflow_state_version: 7,
+            execution_class: "BUSINESS".to_string(),
+        }
+    }
+
+    #[test]
+    fn explicit_fault_class_is_preferred_and_decision_key_is_stable() {
+        let case = row(serde_json::json!({
+            "message": "missing upstream input",
+            "supportingPayload": {"faultClass": FAULT_HUMAN_ONLY}
+        }));
+        let fault = extract_fault_class(&case);
+        assert_eq!(fault, FAULT_HUMAN_ONLY);
+
+        let first = outcome(&case, &fault, 5.0, ACTION_ESCALATE_TO_HUMAN_INBOX, "human_inbox", "report-only");
+        let second = outcome(&case, &fault, 6.0, ACTION_ESCALATE_TO_HUMAN_INBOX, "human_inbox", "report-only");
+        assert_eq!(first.decision_key, second.decision_key);
+        assert_eq!(first.decision_key, "owner-pending:00000000-0000-0000-0000-000000000001:human_only_policy_or_auth:escalate_to_human_inbox");
+    }
+
+    #[test]
+    fn invalid_fault_class_falls_back_to_message_and_reason() {
+        let case = row(serde_json::json!({
+            "message": "the upstream outline is missing",
+            "supportingPayload": {"faultClass": "not-a-real-class", "reason": "missing input"}
+        }));
+        assert_eq!(extract_fault_class(&case), FAULT_MISSING_UPSTREAM_INPUT);
+    }
+
+    #[test]
+    fn unsupported_fault_class_is_reported_as_unclassified_without_side_effects() {
+        let case = row(serde_json::json!({"message": "unrecognized failure"}));
+        let fault = extract_fault_class(&case);
+        assert_eq!(fault, crate::domain::workflow_instance::owner_pending_ttl::FAULT_DOMAIN_ARBITER_RESOLVABLE);
+        assert!(decide_owner_pending_action(&case.status, "not-supported", 100.0).is_none());
+    }
+}
