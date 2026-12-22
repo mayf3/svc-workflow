@@ -486,7 +486,18 @@ pub(crate) async fn system_execution_escalation(
                 .await
                 .map_err(storage)?;
             }
+            // OWNER_PENDING TTL (Formal Module 12): a replay that finds the
+            // case STILL open must not be a silent no-op — wake the Domain
+            // Owner within the SLA tier (tiered event key dedups repeats).
+            let within_sla_case = (!outcome.escalated).then_some(outcome.assistance_case_id);
             tx.commit().await.map_err(storage)?;
+            if let Some(case_id) = within_sla_case {
+                if let Err(error) =
+                    super::owner_pending_reconcile::wake_within_sla_if_due(pool, case_id).await
+                {
+                    tracing::warn!(error = %error, "replay within-SLA owner wake failed");
+                }
+            }
             Ok(outcome)
         }
         Receipt::Conflict => {

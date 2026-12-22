@@ -129,6 +129,14 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             post(handlers::escalations::create),
         )
         .route(
+            "/internal/v1/execution-escalations/reconcile",
+            post(handlers::owner_pending_reconcile::reconcile),
+        )
+        .route(
+            "/internal/v1/execution-escalations/owner-pending",
+            get(handlers::owner_pending_reconcile::owner_pending),
+        )
+        .route(
             "/internal/v1/dispatch-intents",
             get(handlers::dispatch_intents::list_due),
         )

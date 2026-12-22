@@ -14,6 +14,7 @@ pub mod command_receipt;
 pub mod create_transaction;
 pub mod definition_lookup;
 pub mod execution_escalation;
+pub mod owner_pending_reconcile;
 pub mod query_detail;
 pub mod query_dispatch_intents;
 pub mod query_domain_instances;

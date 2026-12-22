@@ -462,6 +462,7 @@ pub(crate) async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
             "FORUM_EVENT" => deliver_forum_event(pool, forum, &row).await,
             "EXECUTION_KICK" => deliver_kick(forum, &row).await,
             "OWNER_ASSISTANCE_WAKE" => deliver_owner_assistance_wake(forum, &row).await,
+            "HR_ESCALATION_WAKE" => deliver_owner_assistance_wake(forum, &row).await,
             other => {
                 tracing::warn!(
                     kind = other,

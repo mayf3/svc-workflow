@@ -6,6 +6,7 @@ pub(crate) mod definitions;
 pub(crate) mod dispatch_intents;
 pub(crate) mod domain_members;
 pub(crate) mod escalations;
+pub(crate) mod owner_pending_reconcile;
 pub(crate) mod health;
 pub(crate) mod instances;
 pub(crate) mod provisioning;

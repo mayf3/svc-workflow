@@ -15,6 +15,7 @@ pub mod eligibility;
 pub mod execute_transition;
 pub mod execution_escalation;
 pub mod idempotency;
+pub mod owner_pending_reconcile;
 pub mod import;
 pub mod query_service;
 pub mod query_types;
