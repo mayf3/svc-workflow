@@ -160,9 +160,7 @@ pub(crate) async fn human_required(
         })));
     }
 
-    let case_id = opened
-        .assistance_case_id
-        .ok_or_else(|| ApiError::internal("escalation opened without case id"))?;
+    let case_id = opened.assistance_case_id;
     let escalation = crate::application::workflow_instance::assistance::escalate_assistance_to_human(
         &state.pool,
         crate::domain::workflow_instance::assistance::EscalateAssistanceCommand {
