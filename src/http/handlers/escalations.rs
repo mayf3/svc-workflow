@@ -123,6 +123,7 @@ pub(crate) async fn human_required(
 
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
     let idempotency_key = idempotency_key(&headers)?;
+    let idempotency_key_for_escalate = format!("{idempotency_key}:escalate");
     let request_hash = compute_escalation_request_hash(
         &body.workflow_instance_id,
         &body.node_visit_id,
@@ -165,7 +166,7 @@ pub(crate) async fn human_required(
         &state.pool,
         crate::domain::workflow_instance::assistance::EscalateAssistanceCommand {
             principal_id: principal.principal_id,
-            idempotency_key: format!("{idempotency_key}:escalate"),
+            idempotency_key: idempotency_key_for_escalate,
             command_schema_version: "v1".to_string(),
             assistance_case_id: crate::domain::ids::AssistanceCaseId::from_uuid(case_id),
             expected_workflow_state_version: opened.workflow_state_version,
