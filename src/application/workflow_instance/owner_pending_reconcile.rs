@@ -223,6 +223,7 @@ pub async fn owner_pending_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::workflow_instance::owner_pending_ttl::FAULT_MISSING_UPSTREAM_INPUT;
     use chrono::TimeZone;
 
     fn row(payload: serde_json::Value) -> store::OwnerPendingCaseRow {
