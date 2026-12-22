@@ -138,6 +138,12 @@ impl std::fmt::Display for ForumError {
 }
 
 impl ForumClient {
+    /// True when real forum credentials are configured. When false the forum
+    /// channel (bindings + FORUM_EVENT rows) is dormant by deployment reality
+    /// and must not starve the kick/owner-wake drains.
+    fn forum_configured(&self) -> bool {
+        !self.config.auth_base_url.is_empty()
+    }
     pub(crate) fn new(config: ForumSyncConfig) -> Self {
         Self {
             http: reqwest::Client::builder()
