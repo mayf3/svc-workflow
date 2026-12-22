@@ -35,9 +35,58 @@ pub struct ForumSyncConfig {
     pub kick: Option<ExecutionKickConfig>,
 }
 
+/// Credential source for the agent-core push endpoints. The verifier enforces
+/// scheduler-audience JWTs; a static `WORKFLOW_EXECUTION_KICK_TOKEN` is
+/// fallback-only (production statics are retired by agent-core JWKS checks —
+/// ported from 5ce28b4's documented credential priority).
+#[derive(Clone)]
+pub enum KickTokenSource {
+    Static(String),
+    ClientCredentials {
+        auth_base_url: String,
+        client_id: String,
+        client_secret: String,
+        resource: String,
+    },
+}
+
+#[derive(Clone)]
 pub struct ExecutionKickConfig {
     pub url: String,
-    pub token: String,
+    pub source: KickTokenSource,
+}
+
+impl ExecutionKickConfig {
+    /// Resolve a fresh Bearer token for one delivery.
+    async fn bearer_token(&self, http: &reqwest::Client) -> Result<String, String> {
+        match &self.source {
+            KickTokenSource::Static(token) => Ok(token.clone()),
+            KickTokenSource::ClientCredentials { auth_base_url, client_id, client_secret, resource } => {
+                let params = [
+                    ("grant_type", "client_credentials"),
+                    ("resource", resource.as_str()),
+                ];
+                let response = http
+                    .post(format!("{}/oauth/token", auth_base_url))
+                    .basic_auth(client_id, Some(client_secret))
+                    .form(&params)
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                    .map_err(|e| format!("kick token mint failed: {e}"))?;
+                let status = response.status();
+                if !status.is_success() {
+                    return Err(format!("kick token mint returned {}", status.as_u16()));
+                }
+                let body: serde_json::Value =
+                    response.json().await.map_err(|e| format!("kick token mint body: {e}"))?;
+                body.get("access_token")
+                    .and_then(|v| v.as_str())
+                    .map(|t| t.to_string())
+                    .ok_or_else(|| "kick token mint response lacked access_token".to_string())
+            }
+        }
+    }
 }
 
 impl ForumSyncConfig {
@@ -53,13 +102,11 @@ impl ForumSyncConfig {
             std::env::var("WORKFLOW_FORUM_SYNC_ENABLED").as_deref(),
             Ok("1") | Ok("true") | Ok("TRUE")
         );
-        let kick_present = matches!(
-            (
-                std::env::var("WORKFLOW_EXECUTION_KICK_URL").as_deref(),
-                std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").as_deref(),
-            ),
-            (Ok(u), Ok(t)) if !u.is_empty() && !t.is_empty()
-        );
+        let kick_present = std::env::var("WORKFLOW_EXECUTION_KICK_URL")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+            && (std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").map(|v| !v.trim().is_empty()).unwrap_or(false)
+                || Self::kick_mint_trio_present());
         if !legacy_forum_enabled && !kick_present {
             return None;
         }
@@ -82,15 +129,7 @@ impl ForumSyncConfig {
                 (String::new(), String::new(), String::new())
             }
         };
-        let kick = match (
-            std::env::var("WORKFLOW_EXECUTION_KICK_URL"),
-            std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN"),
-        ) {
-            (Ok(url), Ok(token)) if !url.is_empty() && !token.is_empty() => {
-                Some(ExecutionKickConfig { url, token })
-            }
-            _ => None,
-        };
+        let kick = Self::kick_from_env();
         Some(Self {
             auth_base_url,
             client_id,
@@ -134,6 +173,57 @@ impl std::fmt::Display for ForumError {
             Self::Conflict => write!(f, "forum conflict (409)"),
             Self::Status(status, detail) => write!(f, "forum http {status}: {detail}"),
         }
+    }
+}
+
+impl ForumSyncConfig {
+    fn kick_mint_trio_present() -> bool {
+        fn trio(a: &str, b: &str, c: &str) -> bool {
+            [a, b, c].iter().all(|k| {
+                std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false)
+            })
+        }
+        trio("WORKFLOW_EXECUTION_KICK_AUTH_BASE_URL", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_ID", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_SECRET")
+            || trio("WORKFLOW_OWNER_ASSISTANCE_WAKE_AUTH_BASE_URL", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_ID", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_SECRET")
+    }
+
+    /// Ported from 5ce28b4's documented credential priority (2026-12-04
+    /// machine-access-grants 实证): dedicated KICK_AUTH trio -> wake client
+    /// trio (holds svc-workflow audience + workflow.execute) -> static
+    /// Bearer (fallback only; production statics are JWKS-retired).
+    fn kick_from_env() -> Option<ExecutionKickConfig> {
+        let url = std::env::var("WORKFLOW_EXECUTION_KICK_URL").ok()?;
+        if url.trim().is_empty() {
+            return None;
+        }
+        let trio = |keys: [&str; 3]| -> Option<(String, String, String)> {
+            let vals: Vec<Option<String>> = keys.iter().map(|k| std::env::var(k).ok()).collect();
+            match (vals[0].clone(), vals[1].clone(), vals[2].clone()) {
+                (Some(a), Some(b), Some(c))
+                    if !a.trim().is_empty() && !b.trim().is_empty() && !c.trim().is_empty() =>
+                {
+                    Some((a, b, c))
+                }
+                _ => None,
+            }
+        };
+        let resource = std::env::var("WORKFLOW_EXECUTION_KICK_AUTH_RESOURCE")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "scheduler".to_string());
+        for keys in [
+            ["WORKFLOW_EXECUTION_KICK_AUTH_BASE_URL", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_ID", "WORKFLOW_EXECUTION_KICK_AUTH_CLIENT_SECRET"],
+            ["WORKFLOW_OWNER_ASSISTANCE_WAKE_AUTH_BASE_URL", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_ID", "WORKFLOW_OWNER_ASSISTANCE_WAKE_CLIENT_SECRET"],
+        ] {
+            if let Some((auth_base_url, client_id, client_secret)) = trio(keys) {
+                return Some(ExecutionKickConfig {
+                    url,
+                    source: KickTokenSource::ClientCredentials { auth_base_url, client_id, client_secret, resource },
+                });
+            }
+        }
+        let static_token = std::env::var("WORKFLOW_EXECUTION_KICK_TOKEN").ok().filter(|v| !v.trim().is_empty());
+        static_token.map(|token| ExecutionKickConfig { url, source: KickTokenSource::Static(token) })
     }
 }
 
@@ -556,12 +646,13 @@ async fn deliver_kick(forum: &ForumClient, row: &outbox::OutboxRow) -> DeliverRe
     let kick = forum
         .kick_config()
         .ok_or("kick endpoint not configured (WORKFLOW_EXECUTION_KICK_URL/TOKEN)")?;
+    let token = kick.bearer_token(&forum.http).await?;
     let response = forum
         .http
         .post(&kick.url)
         .header(
             reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", kick.token),
+            format!("Bearer {}", token),
         )
         .json(&row.payload)
         .timeout(Duration::from_secs(5))
@@ -584,6 +675,7 @@ async fn deliver_owner_assistance_wake(
     let kick = forum
         .kick_config()
         .ok_or("Agent Core push endpoint not configured (WORKFLOW_EXECUTION_KICK_URL/TOKEN)")?;
+    let bearer_token = kick.bearer_token(&forum.http).await?;
     let mut url = reqwest::Url::parse(&kick.url)
         .map_err(|error| format!("invalid WORKFLOW_EXECUTION_KICK_URL: {error}"))?;
     url.set_path("/workflow-execution/owner-assistance-wakes");
@@ -595,7 +687,7 @@ async fn deliver_owner_assistance_wake(
         .post(url)
         .header(
             reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", kick.token),
+            format!("Bearer {}", bearer_token),
         )
         .json(&row.payload)
         .timeout(Duration::from_secs(5))
@@ -701,6 +793,7 @@ async fn deliver_hr_escalation_wake(
     let kick = forum
         .kick_config()
         .ok_or("Agent Core push endpoint not configured (WORKFLOW_EXECUTION_KICK_URL/TOKEN)")?;
+    let bearer_token = kick.bearer_token(&forum.http).await?;
     let mut url = reqwest::Url::parse(&kick.url)
         .map_err(|error| format!("invalid WORKFLOW_EXECUTION_KICK_URL: {error}"))?;
     url.set_path("/workflow-execution/hr-escalation-wakes");
@@ -712,7 +805,7 @@ async fn deliver_hr_escalation_wake(
         .post(url)
         .header(
             reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", kick.token),
+            format!("Bearer {}", bearer_token),
         )
         .header("Idempotency-Key", &request_id)
         .json(&body)
