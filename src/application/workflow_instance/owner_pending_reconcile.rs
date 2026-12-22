@@ -16,8 +16,9 @@ use crate::domain::ids::{AssistanceCaseId, PrincipalId};
 use crate::domain::workflow_instance::assistance::{AssistanceError, AssistancePayload};
 use crate::domain::workflow_instance::assistance::EscalateAssistanceCommand;
 use crate::domain::workflow_instance::owner_pending_ttl::{
-    classify_fault, decide_owner_pending_action, deterministic_exit_state, FAULT_HUMAN_ONLY,
-    T_MAX_HOURS,
+    classify_fault, decide_owner_pending_action, deterministic_exit_state, ACTION_AUTO_EXIT,
+    ACTION_ESCALATE_TO_HUMAN_INBOX, ACTION_NOOP, ACTION_REASSIGN_AND_WAKE_ARBITER,
+    ACTION_WAKE_DOMAIN_OWNER, FAULT_HUMAN_ONLY, T_MAX_SECONDS,
 };
 use crate::store::postgres::workflow_instance_repository::owner_pending_reconcile as store;
 
@@ -36,6 +37,10 @@ pub struct ReconcileOutcome {
     pub notify_target: String,
     /// What actually happened on this pass (idempotent, replay-safe).
     pub result: String,
+    /// Stable key for this case's current decision (not an execution receipt).
+    /// It lets report consumers reconcile repeated reads without treating the
+    /// wall-clock age as an identity.
+    pub decision_key: String,
 }
 
 /// Honor an explicit faultClass when the producer supplied a valid one;
@@ -79,7 +84,8 @@ fn outcome(
     notify: &str,
     result: &str,
 ) -> ReconcileOutcome {
-    let ttl = row.created_at + chrono::Duration::hours(T_MAX_HOURS as i64);
+    let ttl = row.created_at + chrono::Duration::seconds(T_MAX_SECONDS);
+    let decision_key = format!("owner-pending:{}:{}:{}", row.case_id, fault_class, action);
     ReconcileOutcome {
         assistance_case_id: row.case_id,
         workflow_instance_id: row.instance_id,
@@ -91,6 +97,7 @@ fn outcome(
         action: action.to_string(),
         notify_target: notify.to_string(),
         result: result.to_string(),
+        decision_key,
     }
 }
 
@@ -120,8 +127,8 @@ pub async fn reconcile_owner_pending_cases(
             continue;
         };
         match decision.action {
-            "noop" => outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), "noop")),
-            "wake_domain_owner" => {
+            ACTION_NOOP => outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), "noop")),
+            ACTION_WAKE_DOMAIN_OWNER => {
                 let Some(owner) = store::resolve_domain_owner(pool, row.domain_id).await? else {
                     outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), "skipped:domain-owner-missing"));
                     continue;
@@ -129,7 +136,7 @@ pub async fn reconcile_owner_pending_cases(
                 let woke = store::queue_tiered_owner_wake(pool, row, owner, "sla", "OWNER_PENDING_WITHIN_SLA_WAKE").await?;
                 outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), if woke { "woke-domain-owner" } else { "wake-duplicate" }));
             }
-            "reassign_and_wake_domain_arbiter" => {
+            ACTION_REASSIGN_AND_WAKE_ARBITER => {
                 let owner = store::resolve_domain_owner(pool, row.domain_id).await?;
                 let Some(owner) = owner else {
                     outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), "skipped:domain-owner-missing"));
@@ -139,7 +146,7 @@ pub async fn reconcile_owner_pending_cases(
                 let woke = store::queue_tiered_owner_wake(pool, row, arbiter, "reassign", "REASSIGNED_TO_ARBITER_TTL").await?;
                 outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), if woke { "reassigned-and-woke-arbiter" } else { "wake-duplicate" }));
             }
-            "escalate_to_human_inbox" => {
+            ACTION_ESCALATE_TO_HUMAN_INBOX => {
                 // human_only_policy_or_auth ONLY. The existing command path
                 // enforces DOMAIN OWNER authority; anything else is skipped.
                 let command = EscalateAssistanceCommand {
@@ -170,7 +177,7 @@ pub async fn reconcile_owner_pending_cases(
                     Err(e) => outcomes.push(outcome(row, &fault_class, age, decision.action, decision.notify_target.as_str(), &format!("error:{}", e.code()))),
                 }
             }
-            "auto_exit" => {
+            ACTION_AUTO_EXIT => {
                 if fault_class == FAULT_HUMAN_ONLY {
                     // DEFERRED: the human inbox owns the case past t_max; the
                     // runtime stops paging and records the exit on the next

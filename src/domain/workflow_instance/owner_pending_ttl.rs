@@ -26,6 +26,26 @@ pub const FAULT_HUMAN_ONLY: &str = "human_only_policy_or_auth";
 pub const T_REASSIGN_HOURS: f64 = 4.0;
 /// Bounded exit threshold in hours (Lean `tMax`).
 pub const T_MAX_HOURS: f64 = 24.0;
+/// Canonical thresholds in seconds for storage and deadline calculations.
+pub const T_REASSIGN_SECONDS: i64 = 4 * 60 * 60;
+pub const T_MAX_SECONDS: i64 = 24 * 60 * 60;
+
+// Stable action vocabulary shared by the decision primitive and reports.
+pub const ACTION_NOOP: &str = "noop";
+pub const ACTION_WAKE_DOMAIN_OWNER: &str = "wake_domain_owner";
+pub const ACTION_REASSIGN_AND_WAKE_ARBITER: &str = "reassign_and_wake_domain_arbiter";
+pub const ACTION_ESCALATE_TO_HUMAN_INBOX: &str = "escalate_to_human_inbox";
+pub const ACTION_AUTO_EXIT: &str = "auto_exit";
+
+pub fn is_supported_fault_class(fault_class: &str) -> bool {
+    matches!(
+        fault_class,
+        FAULT_MISSING_UPSTREAM_INPUT
+            | FAULT_STALE_OR_SUPERSEDED
+            | FAULT_DOMAIN_ARBITER_RESOLVABLE
+            | FAULT_HUMAN_ONLY
+    )
+}
 
 /// Deterministic exit states (reconciler vocabulary, surfaced in reports and
 /// wake payloads — the assistance table has no such statuses by design).
@@ -114,18 +134,12 @@ pub fn decide_owner_pending_action(
     if state != "OWNER_PENDING" && state != "REASSIGNED_TO_ARBITER" {
         return Some(OwnerPendingDecision {
             next_state: state.to_string(),
-            action: "noop",
+            action: ACTION_NOOP,
             notify_target: NotifyTarget::None,
             must_wake_principal: false,
         });
     }
-    if !matches!(
-        fault_class,
-        FAULT_MISSING_UPSTREAM_INPUT
-            | FAULT_STALE_OR_SUPERSEDED
-            | FAULT_DOMAIN_ARBITER_RESOLVABLE
-            | FAULT_HUMAN_ONLY
-    ) {
+    if !is_supported_fault_class(fault_class) {
         return None;
     }
 
@@ -134,7 +148,7 @@ pub fn decide_owner_pending_action(
         let exit = deterministic_exit_state(fault_class)?;
         return Some(OwnerPendingDecision {
             next_state: exit.to_string(),
-            action: "auto_exit",
+            action: ACTION_AUTO_EXIT,
             notify_target: if fault_class == FAULT_HUMAN_ONLY {
                 NotifyTarget::HumanInbox
             } else {
@@ -148,14 +162,14 @@ pub fn decide_owner_pending_action(
         if fault_class == FAULT_HUMAN_ONLY {
             return Some(OwnerPendingDecision {
                 next_state: "HUMAN_REQUIRED".to_string(),
-                action: "escalate_to_human_inbox",
+                action: ACTION_ESCALATE_TO_HUMAN_INBOX,
                 notify_target: NotifyTarget::HumanInbox,
                 must_wake_principal: false,
             });
         }
         return Some(OwnerPendingDecision {
             next_state: "REASSIGNED_TO_ARBITER".to_string(),
-            action: "reassign_and_wake_domain_arbiter",
+            action: ACTION_REASSIGN_AND_WAKE_ARBITER,
             notify_target: NotifyTarget::DomainArbiter,
             must_wake_principal: true,
         });
@@ -163,7 +177,7 @@ pub fn decide_owner_pending_action(
     // Within initial SLA: actively wake the assigned Domain Owner Agent once.
     Some(OwnerPendingDecision {
         next_state: state.to_string(),
-        action: "wake_domain_owner",
+        action: ACTION_WAKE_DOMAIN_OWNER,
         notify_target: NotifyTarget::None,
         must_wake_principal: true,
     })
@@ -269,6 +283,16 @@ mod tests {
 
     #[test]
     fn rejects_unknown_fault_class() {
+        assert!(!is_supported_fault_class("bogus"));
         assert!(decide_owner_pending_action("OWNER_PENDING", "bogus", 1.0).is_none());
+    }
+
+    #[test]
+    fn thresholds_and_action_vocabulary_are_canonical() {
+        assert_eq!(T_REASSIGN_SECONDS, 14_400);
+        assert_eq!(T_MAX_SECONDS, 86_400);
+        assert_eq!(ACTION_WAKE_DOMAIN_OWNER, "wake_domain_owner");
+        assert_eq!(ACTION_REASSIGN_AND_WAKE_ARBITER, "reassign_and_wake_domain_arbiter");
+        assert_eq!(ACTION_AUTO_EXIT, "auto_exit");
     }
 }
