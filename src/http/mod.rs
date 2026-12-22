@@ -133,6 +133,10 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             post(handlers::owner_pending_reconcile::reconcile),
         )
         .route(
+            "/internal/v1/execution-escalations/human-required",
+            post(handlers::escalations::human_required),
+        )
+        .route(
             "/internal/v1/execution-escalations/owner-pending",
             get(handlers::owner_pending_reconcile::owner_pending),
         )

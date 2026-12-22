@@ -28,6 +28,17 @@ use super::{idempotency_key, require_scope, wake};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct HumanRequiredBody {
+    workflow_instance_id: Uuid,
+    node_visit_id: Uuid,
+    reason: String,
+    attempt_count: Option<i64>,
+    last_attempt_id: Option<Uuid>,
+    dispatch_intent_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ExecutionEscalationBody {
     node_visit_id: Uuid,
     reason: String,
@@ -83,4 +94,106 @@ pub(crate) async fn create(
         workflow_state_version: outcome.workflow_state_version,
         event_sequence: outcome.event_sequence,
     }))
+}
+
+/// POST /internal/v1/execution-escalations/human-required
+///
+/// Module 14 (ActiveDispatchAndHumanRoutingLiveness) direct human routing:
+/// a machine-classified `needsHumanAction` event (login expired, 409 dispute,
+/// owner decision, ambiguous external side effect after readback) must land
+/// in `HUMAN_REQUIRED` with an immediate Human Request — never parked in
+/// `OWNER_PENDING` waiting for the patrol.
+///
+/// Flow: open (or replay) the system OWNER_PENDING case, then escalate it to
+/// `HUMAN_REQUIRED` in the same request. Escalation authority follows the
+/// normal assistance contract (caller must be the domain owner of the case);
+/// for callers without that authority the response reports
+/// `degraded: "owner_pending_owner_wake_queued"` — the owner wake and forum
+/// Human Request are still queued by the ingress, so the event never sits
+/// silently, it simply routes through the owner instead of straight to human.
+pub(crate) async fn human_required(
+    State(state): State<AppState>,
+    principal: AuthenticatedPrincipal,
+    headers: HeaderMap,
+    payload: Result<Json<HumanRequiredBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_scope(&principal, "workflow.execute")?;
+    crate::http::handlers::definitions::require_direct_token(&principal)?;
+    wake::require_global_scheduler_read(&state, &principal).await?;
+
+    let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
+    let idempotency_key = idempotency_key(&headers)?;
+    let request_hash = compute_escalation_request_hash(
+        &body.workflow_instance_id,
+        &body.node_visit_id,
+        &body.reason,
+        body.attempt_count,
+        body.last_attempt_id,
+        body.dispatch_intent_id,
+    )
+    .map_err(ApiError::from_assistance)?;
+
+    let opened = create_system_execution_escalation(
+        &state.pool,
+        SystemEscalationCommand {
+            principal_id: principal.principal_id.into_uuid(),
+            idempotency_key,
+            request_hash,
+            workflow_instance_id: body.workflow_instance_id,
+            node_visit_id: body.node_visit_id,
+            reason: body.reason.clone(),
+            attempt_count: body.attempt_count,
+            last_attempt_id: body.last_attempt_id,
+            dispatch_intent_id: body.dispatch_intent_id,
+        },
+    )
+    .await
+    .map_err(ApiError::from_assistance)?;
+
+    // Replay of an already-terminal/escalated case: nothing further to do.
+    if !opened.escalated {
+        return Ok(Json(serde_json::json!({
+            "humanRequired": false,
+            "degraded": "replayed_existing_case",
+            "assistanceCaseId": opened.assistance_case_id,
+            "ownerPrincipalId": opened.owner_principal_id,
+        })));
+    }
+
+    let case_id = opened
+        .assistance_case_id
+        .ok_or_else(|| ApiError::internal("escalation opened without case id"))?;
+    let escalation = crate::application::workflow_instance::assistance::escalate_assistance_to_human(
+        &state.pool,
+        crate::domain::workflow_instance::assistance::EscalateAssistanceCommand {
+            principal_id: principal.principal_id,
+            idempotency_key: format!("{idempotency_key}:escalate"),
+            command_schema_version: "v1".to_string(),
+            assistance_case_id: crate::domain::ids::AssistanceCaseId::from_uuid(case_id),
+            expected_workflow_state_version: opened.workflow_state_version,
+            escalation: crate::domain::workflow_instance::assistance::AssistancePayload {
+                message: format!("Module 14 direct human routing: {}", body.reason),
+                supporting_payload: Some(serde_json::json!({
+                    "source": "execution_escalations_human_required",
+                    "faultClass": "human_only_policy_or_auth",
+                })),
+            },
+        },
+    )
+    .await;
+
+    match escalation {
+        Ok(_) => Ok(Json(serde_json::json!({
+            "humanRequired": true,
+            "assistanceCaseId": case_id,
+            "ownerPrincipalId": opened.owner_principal_id,
+        }))),
+        Err(e) if e.status_code() == 403 => Ok(Json(serde_json::json!({
+            "humanRequired": false,
+            "degraded": "owner_pending_owner_wake_queued",
+            "assistanceCaseId": case_id,
+            "ownerPrincipalId": opened.owner_principal_id,
+        }))),
+        Err(e) => Err(ApiError::from_assistance(e)),
+    }
 }
