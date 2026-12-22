@@ -39,10 +39,11 @@ pub(crate) async fn list_open_owner_pending_cases(
     pool: &PgPool,
 ) -> Result<Vec<OwnerPendingCaseRow>, AssistanceError> {
     sqlx::query_as(
-        "SELECT ac.assistance_case_id, ac.workflow_instance_id, wi.domain_id,
-                ac.node_visit_id, ac.status::text, ac.requested_by_principal_id,
+        "SELECT ac.assistance_case_id AS case_id, ac.workflow_instance_id AS instance_id,
+                wi.domain_id, ac.node_visit_id AS visit_id, ac.status::text AS status,
+                ac.requested_by_principal_id AS requested_by,
                 ac.request_payload, ac.created_at,
-                wi.workflow_state_version, wi.execution_class::text
+                wi.workflow_state_version, wi.execution_class::text AS execution_class
            FROM workflow_assistance_cases ac
            JOIN workflow_instances wi ON wi.workflow_instance_id = ac.workflow_instance_id
           WHERE ac.status IN ('OWNER_PENDING','HUMAN_REQUIRED')
