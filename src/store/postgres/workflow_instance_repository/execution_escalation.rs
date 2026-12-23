@@ -325,7 +325,7 @@ pub(crate) async fn open_owner_pending_visit_tx(
     // CTR-WTE-001 liveness parity: arm HR escalation SLA timer atomically for
     // policy-created OWNER_PENDING cases (e.g. return_policy) just like manual requests.
     let execution_class: String = sqlx::query_scalar(
-        "SELECT execution_class FROM workflow_instances WHERE workflow_instance_id = $1",
+        "SELECT execution_class::text FROM workflow_instances WHERE workflow_instance_id = $1",
     )
     .bind(workflow_instance_id)
     .fetch_one(&mut **tx)
