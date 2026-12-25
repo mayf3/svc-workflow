@@ -1,7 +1,7 @@
 ---
 spec_id: SELF_EVOLVING_WORKFLOW_MODEL_V1
 title: Self-Evolving Workflow Formal Model, Reverse-Merge SoD Barrier, and Lock-Mode Gate V1
-status: proposed
+status: accepted
 spec_kind: invariant
 authority_level: governing_spec
 implementation_authority: none
@@ -17,6 +17,9 @@ supersedes: []
 superseded_by: null
 owners:
   - mayf3
+date: "2026-12-25"
+accepted_by: mayf3
+accepted_date: "2026-12-25"
 ---
 
 # SELF_EVOLVING_WORKFLOW_MODEL_V1
@@ -43,13 +46,13 @@ where the lexicographic Lyapunov potential is $\Phi(W) = \text{Eval}_{\text{e2e}
 ## 3. Authority & Lifecycle Gate
 
 ```text
-STATUS = proposed
+STATUS = accepted (Owner mayf3, 2026-12-25)
 IMPLEMENTATION_AUTHORITY = none
 PRODUCTION_APPLY_AUTHORITY = none
 RUNTIME_BEHAVIOR_MODIFIED = NO
 ```
 
-This document is a **proposed** offline invariant specification only. The accompanying Lean 4 model (`formal/SelfEvolvingWorkflowModel.lean`), Python gate (`scripts/workflow_evolution_gate.py`), and unit test suite (`tests/test_workflow_evolution_gate.py`) modify zero Rust runtime code, zero HTTP endpoints, and zero PostgreSQL migrations or data.
+This document is an **accepted** offline invariant specification only. The accompanying Lean 4 model (`formal/SelfEvolvingWorkflowModel.lean`), Python gate (`scripts/workflow_evolution_gate.py`), and unit test suite (`tests/test_workflow_evolution_gate.py`) modify zero Rust runtime code, zero HTTP endpoints, and zero PostgreSQL migrations or data.
 
 Any future runtime adoption of `optimisticFinalOnly` human locks or automated cross-node reverse-merging in `svc-workflow` requires:
 
