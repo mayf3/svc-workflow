@@ -45,10 +45,16 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
         }
     };
     for (responsibility_id, evidence, node_visit_id, workflow_instance_id) in rows {
-        // 0) 58 归档/取消硬围栏：先于接管/审计，归档实例不得被接管或唤醒。
-        let fenced: Option<(bool, bool)> = match sqlx::query_as(
-            "SELECT archived_at IS NOT NULL, cancelled
-               FROM workflow_instances WHERE workflow_instance_id = $1",
+        // 0) 终态/归档/取消/过时 visit 硬围栏：先于接管/审计，已终结或已离开原 visit 的实例不得再被无限接管。
+        let fenced: Option<(bool, bool, bool, Option<Uuid>)> = match sqlx::query_as(
+            "SELECT i.archived_at IS NOT NULL,
+                    i.cancelled,
+                    COALESCE(n.node_type = 'TERMINAL', FALSE),
+                    i.current_node_visit_id
+               FROM workflow_instances i
+               LEFT JOIN workflow_node_visits v ON v.node_visit_id = i.current_node_visit_id
+               LEFT JOIN workflow_node_definitions n ON n.node_id = v.node_id
+              WHERE i.workflow_instance_id = $1",
         )
         .bind(workflow_instance_id)
         .fetch_optional(pool)
@@ -60,9 +66,9 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
                 None
             }
         };
-        // None = 实例行缺失（孤儿记录）：接管/回卷照常（不属归档围栏），仅 wake 已 fail-closed。
-        if let Some((archived, cancelled)) = fenced {
-            if archived || cancelled {
+        if let Some((archived, cancelled, is_terminal, current_visit)) = fenced {
+            let visit_stale = node_visit_id.is_some() && current_visit != node_visit_id;
+            if archived || cancelled || is_terminal || visit_stale {
                 continue;
             }
         }
