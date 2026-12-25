@@ -138,7 +138,7 @@ pub(super) async fn read_current_visit(
     let visit: Option<CurrentVisitFullRow> = sqlx::query_as(
         "SELECT nv.node_visit_id, nv.node_id, nv.assignee_principal_id, \
                 nd.node_type::TEXT AS node_type, \
-                nd.primary_advance_transition_id, nd.order_index \
+                nd.primary_advance_transition_id, nd.order_index, nd.metadata \
          FROM workflow_node_visits nv \
          JOIN workflow_node_definitions nd ON nd.node_id = nv.node_id \
          WHERE nv.node_visit_id = $1 AND nv.workflow_instance_id = $2",
@@ -160,7 +160,7 @@ pub(super) async fn read_source_node(
 ) -> Result<SourceNodeRow, ExecuteWorkflowTransitionError> {
     let node: Option<SourceNodeRow> = sqlx::query_as(
         "SELECT node_id, node_type::TEXT AS node_type, \
-                primary_advance_transition_id, order_index \
+                primary_advance_transition_id, order_index, metadata \
          FROM workflow_node_definitions \
          WHERE node_id = $1 AND definition_version_id = $2",
     )
@@ -184,7 +184,7 @@ pub(super) async fn read_transition(
     let trans: Option<TransitionDefinitionRow> = sqlx::query_as(
         "SELECT transition_id, transition_key, definition_version_id, \
                 source_node_id, target_node_id, transition_effect::TEXT AS transition_effect, \
-                submission_schema \
+                submission_schema, metadata \
          FROM workflow_transition_definitions \
          WHERE transition_id = $1 AND definition_version_id = $2",
     )
@@ -208,7 +208,7 @@ pub(super) async fn read_target_node(
     let node: Option<TargetNodeRow> = sqlx::query_as(
         "SELECT node_id, node_type::TEXT AS node_type, \
                 assignee_ref_type::TEXT AS assignee_ref_type, \
-                fixed_principal_id, assignee_input_key, order_index \
+                fixed_principal_id, assignee_input_key, order_index, metadata \
          FROM workflow_node_definitions \
          WHERE node_id = $1 AND definition_version_id = $2",
     )
@@ -343,6 +343,138 @@ pub(super) async fn verify_principal_enabled_for_transition(
         }
         _ => Ok(candidate),
     }
+}
+
+fn validate_receipt_ledger_claim(
+    ledger_claim: Option<(Uuid, String, String)>,
+    runner_principal_id: Uuid,
+    submitted_sha: &str,
+    content_sha256: Option<&str>,
+) -> Result<(), ExecuteWorkflowTransitionError> {
+    let Some((recorded_runner, recorded_commit, recorded_content)) = ledger_claim else {
+        return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "host_runner_receipt is missing or expired".to_string(),
+        ));
+    };
+    if recorded_runner != runner_principal_id {
+        return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "host_runner_receipt runner_principal_id does not match ledger".to_string(),
+        ));
+    }
+    if recorded_commit != submitted_sha {
+        return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "host_runner_receipt commit SHA does not match submitted_sha".to_string(),
+        ));
+    }
+    if let Some(expected_content) = content_sha256 {
+        if recorded_content != expected_content {
+            return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                "host_runner_receipt content SHA does not match content_sha256".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_sod(
+    sod_required: bool,
+    submitter_principal_id: Uuid,
+    target_assignee_id: Option<Uuid>,
+) -> Result<(), ExecuteWorkflowTransitionError> {
+    if sod_required && target_assignee_id == Some(submitter_principal_id) {
+        return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "sod_must_differ_from=submitter_principal_id: reviewer and submitter must differ"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Enforce host-runner attestation and separation-of-duties gates configured on
+/// the target node. The checks are deliberately fail-closed and run before any
+/// runtime fact is written.
+pub(super) async fn validate_transition_hard_gates(
+    tx: &mut Transaction<'_, Postgres>,
+    target_metadata: Option<&serde_json::Value>,
+    payload: Option<&serde_json::Value>,
+    submitter_principal_id: Uuid,
+    target_assignee_id: Option<Uuid>,
+) -> Result<(), ExecuteWorkflowTransitionError> {
+    let metadata = target_metadata.and_then(serde_json::Value::as_object);
+    let receipt_required = metadata
+        .and_then(|m| m.get("host_runner_receipt_required"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let sod_required = metadata
+        .and_then(|m| m.get("sod_must_differ_from"))
+        .and_then(serde_json::Value::as_str)
+        .map(|v| v == "submitter_principal_id")
+        .unwrap_or(false);
+
+    validate_sod(sod_required, submitter_principal_id, target_assignee_id)?;
+    if !receipt_required {
+        return Ok(());
+    }
+
+    let payload = payload.ok_or_else(|| {
+        ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "host_runner_receipt is required by target node metadata".to_string(),
+        )
+    })?;
+    let receipt = payload
+        .get("host_runner_receipt")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                "host_runner_receipt must be an object".to_string(),
+            )
+        })?;
+    let receipt_id = receipt
+        .get("receipt_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|v| Uuid::parse_str(v).ok())
+        .ok_or_else(|| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                "host_runner_receipt.receipt_id must be a UUID".to_string(),
+            )
+        })?;
+    let runner_principal_id = receipt
+        .get("runner_principal_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|v| Uuid::parse_str(v).ok())
+        .ok_or_else(|| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                "host_runner_receipt.runner_principal_id must be a UUID".to_string(),
+            )
+        })?;
+    if runner_principal_id == submitter_principal_id {
+        return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+            "host runner and submitter principals must differ".to_string(),
+        ));
+    }
+
+    let submitted_sha = payload
+        .get("submitted_sha")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                "submitted_sha is required with host_runner_receipt".to_string(),
+            )
+        })?;
+    let content_sha256 = payload
+        .get("content_sha256")
+        .and_then(serde_json::Value::as_str);
+    let matched: Option<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "SELECT receipt_id, runner_principal_id, commit_sha, content_sha256 \
+         FROM host_runner_receipts \
+         WHERE receipt_id = $1 AND issued_at <= now() AND expires_at > now()",
+    )
+    .bind(receipt_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+    let matched = matched.map(|(_id, runner, commit, content)| (runner, commit, content));
+    validate_receipt_ledger_claim(matched, runner_principal_id, submitted_sha, content_sha256)
 }
 
 /// Validate submission payload size (≤ 1 MiB).
@@ -646,8 +778,9 @@ pub(super) async fn persist_deterministic_failure(
 
 #[cfg(test)]
 mod tests {
-    use super::collect_return_contract_errors;
+    use super::{collect_return_contract_errors, validate_receipt_ledger_claim};
     use serde_json::json;
+    use uuid::Uuid;
 
     /// A fully valid RETURN payload produces no contract errors.
     #[test]
@@ -778,6 +911,40 @@ mod tests {
                 assert!(errors[0].contains("not a valid UUID"), "{}", errors[0]);
             }
         }
+    }
+
+    #[test]
+    fn hard_gate_rejects_fake_receipt() {
+        let runner = Uuid::new_v4();
+        let err = validate_receipt_ledger_claim(None, runner, "deadbeef", None).unwrap_err();
+        assert!(err.to_string().contains("missing or expired"));
+    }
+
+    #[test]
+    fn hard_gate_rejects_expired_receipt_claim() {
+        let runner = Uuid::new_v4();
+        let err = validate_receipt_ledger_claim(None, runner, "deadbeef", None).unwrap_err();
+        assert!(err.to_string().contains("missing or expired"));
+    }
+
+    #[test]
+    fn hard_gate_rejects_sha_mismatch() {
+        let runner = Uuid::new_v4();
+        let err = validate_receipt_ledger_claim(
+            Some((runner, "cafebabe".to_string(), "content".to_string())),
+            runner,
+            "deadbeef",
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("commit SHA"));
+    }
+
+    #[test]
+    fn hard_gate_rejects_same_reviewer_and_submitter() {
+        let principal = Uuid::new_v4();
+        let err = super::validate_sod(true, principal, Some(principal)).unwrap_err();
+        assert!(err.to_string().contains("reviewer and submitter must differ"));
     }
 
     // PBT: an arbitrary JSON value never panics the contract checker and the
