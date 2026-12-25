@@ -14,6 +14,8 @@ pub(super) struct TransitionDefinitionRow {
     pub(super) target_node_id: uuid::Uuid,
     pub(super) transition_effect: String,
     pub(super) submission_schema: Option<serde_json::Value>,
+    #[allow(dead_code)]
+    pub(super) metadata: Option<serde_json::Value>,
 }
 
 /// Row type for reading a target node definition (for assignee resolution + type check).
@@ -25,6 +27,7 @@ pub(super) struct TargetNodeRow {
     pub(super) fixed_principal_id: Option<uuid::Uuid>,
     pub(super) assignee_input_key: Option<String>,
     pub(super) order_index: i32,
+    pub(super) metadata: Option<serde_json::Value>,
 }
 
 impl TargetNodeRow {
@@ -50,6 +53,8 @@ pub(super) struct CurrentVisitFullRow {
     pub(super) node_type: String,
     pub(super) primary_advance_transition_id: Option<uuid::Uuid>,
     pub(super) order_index: i32,
+    #[allow(dead_code)]
+    pub(super) metadata: Option<serde_json::Value>,
 }
 
 impl CurrentVisitFullRow {
@@ -67,6 +72,8 @@ pub(super) struct SourceNodeRow {
     pub(super) node_type: String,
     pub(super) primary_advance_transition_id: Option<uuid::Uuid>,
     pub(super) order_index: i32,
+    #[allow(dead_code)]
+    pub(super) metadata: Option<serde_json::Value>,
 }
 
 impl SourceNodeRow {

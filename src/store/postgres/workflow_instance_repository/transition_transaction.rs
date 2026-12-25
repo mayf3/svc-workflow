@@ -32,7 +32,7 @@ use super::transition_validation::{
     lock_instance, read_current_visit, read_semantic_model_version, read_source_node,
     read_target_node, read_transition, resolve_assignee, validate_control_plane_policy,
     validate_definition_version_status, validate_principal_enabled, validate_return_references,
-    validate_submission_schema, validate_submission_size,
+    validate_submission_schema, validate_submission_size, validate_transition_hard_gates,
 };
 
 /// Execute the full atomic transition workflow inside a single transaction.
@@ -738,6 +738,22 @@ pub(crate) async fn execute_workflow_transition_atomically(
             }
         }
     }
+
+    // ---------------------------------------------------------------
+    // Step 13c: Host-runner receipt & separation-of-duties hard gates
+    // Runs after canonical target_assignee_id resolution and before any
+    // runtime fact write (fail-closed deterministic 422).
+    // ---------------------------------------------------------------
+    validation_result!(
+        validate_transition_hard_gates(
+            &mut tx,
+            target_node.metadata.as_ref(),
+            cmd.submission_payload.as_ref(),
+            principal_uuid,
+            target_assignee_id,
+        )
+        .await
+    );
 
     // ---------------------------------------------------------------
     // Step 14: Compute target visit_number
