@@ -1,7 +1,7 @@
 ---
 spec_id: SVC_WORKFLOW_FAILURE_RESPONSIBILITY_CHAIN_V1
 title: Post-Attempt Failure Recovery Responsibility Chain V1
-status: proposed
+status: accepted
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -23,12 +23,14 @@ superseded_by: null
 owners:
   - mayf3
 date: "2026-12-25"
+accepted_by: mayf3
+accepted_date: "2026-12-25"
 candidate_base: 9a2c191fc52c48ae8700fdf4251ea286c96b7b49
 ---
 
 # SVC_WORKFLOW_FAILURE_RESPONSIBILITY_CHAIN_V1
 
-> **Status**: `proposed` — awaiting independent exact-head semantic review and explicit Owner (`mayf3`) acceptance. This proposal grants no new implementation or production apply authority by itself and documents the live authority gap for `migrations/0033_wpb_responsibility_chain.sql` and its associated HTTP/worker/CLI surfaces present on `main@9a2c191fc52c48ae8700fdf4251ea286c96b7b49`.
+> **Status**: `accepted` — independent exact-head semantic review PASSED (`VERDICT = PASS`, `BLOCKER_COUNT = 0`, `SPEC_GAPS = 0`, recorded in `docs/reports/SVC_WORKFLOW_FAILURE_RESPONSIBILITY_CHAIN_V1_REVIEW_20261225.md`) and explicitly accepted by Owner (`mayf3`) on `2026-12-25`.
 
 ## 1. Goal & Current Gap
 
@@ -171,7 +173,7 @@ Replaces the current random fallback (`unwrap_or_else(Uuid::new_v4)`) in `POST /
 - **`STATE-FRC-001`**: On `main@9a2c191`, `migrations/0033_wpb_responsibility_chain.sql` and all 5 modules listed in §1 exist without an accepted governing Spec.
 - **`OBS-FRC-001`**: Direct source read of `0033`, `responsibility_chain.rs`, `responsibility_worker.rs`, `responsibility.rs`, and `archive_legacy_responsibilities.rs` at `9a2c191`.
 - **`EVD-FRC-001`**: `OBS-FRC-001` supports `STATE-FRC-001` and documents the gaps enumerated in §6.
-- **`DEC-FRC-001`** (`proposed`): Govern post-attempt recovery responsibility as a side-band ledger distinct from V17 task claim/pull assignment, with deterministic `rewind` identity and `canary_write_guard`.
+- **`DEC-FRC-001`** (`accepted`): Govern post-attempt recovery responsibility as a side-band ledger distinct from V17 task claim/pull assignment, with deterministic `rewind` identity and `canary_write_guard`.
 - **`ALT-FRC-001`** (`rejected`): Folding recovery tracking into `workflow_node_visits.assignee_principal_id` or deleting `0033` without migrating live callers.
 - **Migration / Compatibility / Rollback**: Additive schema already deployed at migration `0033`. No new migration is introduced by this Spec. Rollback of future `CTR-FRC-005`/`006` code changes reverts HTTP/worker code only.
 
@@ -180,5 +182,5 @@ OPEN_OWNER_DECISIONS          = NONE
 NORMATIVE_TBD                 = NONE
 UNRESOLVED_AUTHORITY_CONFLICT = NONE
 PARTIAL_SUPERSESSION          = NONE
-READY_TO_MARK_ACCEPTED        = NO (awaiting Owner mayf3 exact-head review & acceptance)
+READY_TO_MARK_ACCEPTED        = YES (accepted by Owner mayf3 on 2026-12-25)
 ```
