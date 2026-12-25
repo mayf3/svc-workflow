@@ -807,6 +807,16 @@ pub(crate) async fn execute_workflow_transition_atomically(
         .await?;
     }
 
+    // Cancel any armed SLA / visit timers on the departing source visit
+    // atomically within the transition transaction.
+    crate::store::postgres::timers::cancel_visit_timers(
+        &mut tx,
+        instance_uuid,
+        instance.current_node_visit_id,
+    )
+    .await
+    .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+
     transition_helpers::insert_node_visit(
         &mut tx,
         new_node_visit_id,
@@ -817,6 +827,20 @@ pub(crate) async fn execute_workflow_transition_atomically(
         transition.transition_id,
     )
     .await?;
+
+    if target_assignee_id.is_some() {
+        crate::store::postgres::human_inbox::arm_visit_sla_timer_on_tx(
+            &mut tx,
+            domain_uuid,
+            instance.definition_version_id,
+            instance_uuid,
+            new_node_visit_id,
+            target_node.node_id,
+            effective_context_revision_id,
+        )
+        .await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+    }
 
     // VISIT_ACTIVATION_V1: the target TASK gets its canonical activation in
     // this same transaction; TERMINAL targets create none. The kind derives

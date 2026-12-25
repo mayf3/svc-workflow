@@ -357,6 +357,20 @@ async fn process_claimed_transaction(
     let locked_row = locked.row;
 
     let (state, reason) = timer_settlement(&locked_row, instance.as_ref())?;
+    if state == TimerState::Fired
+        && matches!(
+            TimerKind::parse(&locked_row.timer_kind),
+            Some(TimerKind::StepSla | TimerKind::HrEscalationSla)
+        )
+    {
+        let sla_reason = reason.unwrap_or("SLA_EXHAUSTED");
+        let _ = crate::store::postgres::human_inbox::escalate_expired_visit_in_place_on_tx(
+            &mut tx,
+            &locked_row,
+            sla_reason,
+        )
+        .await?;
+    }
     let inserted = if let Some(reason) = reason {
         outbox::queue_hr_escalation_wake(
             &mut tx,

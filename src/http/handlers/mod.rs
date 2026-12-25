@@ -10,6 +10,7 @@ pub(crate) mod domain_members;
 pub(crate) mod escalations;
 pub(crate) mod execution_unrunnable;
 pub(crate) mod health;
+pub(crate) mod human_inbox;
 pub(crate) mod instances;
 pub(crate) mod provisioning;
 pub(crate) mod responsibility;

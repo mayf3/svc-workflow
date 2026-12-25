@@ -137,6 +137,10 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
             get(handlers::decision_handoff::list_decision_questions),
         )
         .route(
+            "/internal/v1/human-inbox/actionable-items",
+            get(handlers::human_inbox::list_actionable_items),
+        )
+        .route(
             "/internal/v1/domains/{domainId}/decision-cohort",
             put(handlers::decision_handoff::set_domain_cohort).layer(
                 middleware::from_fn_with_state(state.clone(), canary_guard::canary_write_guard),
