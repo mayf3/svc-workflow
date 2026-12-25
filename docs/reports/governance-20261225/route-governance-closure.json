@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "task_id": "GOV-CLOSURE-20261225",
+  "route_stage": "AUTHORITY_AUTHORING",
+  "authority_accepted_in_base": "NO",
+  "goal": "Close live governance authority gaps on main@9a2c191 (Timer Escalation V1 review/acceptance, Failure Responsibility Chain V1 Spec proposal, authority map ordering, proposed-spec frontmatter repair, forward-only governance gate, and OpenAPI/Model-3 census) without touching live :8989 or existing worktrees.",
+  "current_gap": "SVC_WORKFLOW_TIMER_ESCALATION_V1 remains status=proposed while migration 0047 and timer runtime are on main; migration 0033 responsibility chain endpoints lack a governing Spec; 3 proposed Specs fail YAML/schema validation; .agents/local/README.md lists superseded versions ahead of V17/V0_4_11; live 9a33616 hotfixes are bundled with an unreviewed SelfEvolvingWorkflowModel proposal on 6903b43.",
+  "done_when": "Three clean isolated worktrees exist with: (1) validated governance closure artifacts, independent review records, and passing forward-only spec gate; (2) runtime hotfix branch matching 9a33616 tree verified against Lean proofs and disposable PG16; (3) standalone self-evolving workflow model proposal passing Lean/unit/frontmatter checks. No pushes or live service mutations occur.",
+  "owner_decision_required": true,
+  "spec_gap_dependency": "LOAD_BEARING",
+  "authority": {
+    "declared_action": "NEW",
+    "ownership_known": true,
+    "accepted_meaning_changed": false,
+    "proposed_target_named": false,
+    "accepted_owner_exists": false,
+    "accepted_strict_addition": false,
+    "implementation_authority": "contracts",
+    "atomic_spec_implementation_permitted": false
+  },
+  "plan": {
+    "complexity": "COMPLEX",
+    "level": "EXEC_PLAN"
+  },
+  "assurance": {
+    "failure_consequence": "HIGH_RISK",
+    "level": "CONTROLLED",
+    "controlled_runbook_present": false
+  },
+  "execution_mandate": {
+    "status": "VALID",
+    "attributable": true,
+    "target_bound": true,
+    "scope_bound": true,
+    "allowed_effects_bound": true,
+    "forbidden_effects_bound": true,
+    "done_when_bound": true,
+    "self_issued": false
+  },
+  "write_surface": {
+    "mutation_planned": true,
+    "isolated": true
+  },
+  "evidence": {
+    "load_bearing_required": true,
+    "reviewability": "PASS",
+    "failure_class": "NONE",
+    "fabrication_observed": false
+  },
+  "live_authority_gap": {
+    "state": "DETECTED",
+    "expansion_frozen": true,
+    "auto_delete": false,
+    "permanent_grandfather": false,
+    "owner_disposition_present": true
+  },
+  "emergency": {
+    "state": "NONE",
+    "action_kind": "NONE"
+  },
+  "review": {
+    "target_head_changed": true,
+    "relevant_base_impact": false,
+    "full_rereview_required": true
+  },
+  "readiness": {
+    "implementation_allowed": "NO",
+    "merge_ready": "NO",
+    "operation_allowed": "NO"
+  },
+  "stop": {
+    "done_when_met": false,
+    "expansion_triggered": false,
+    "next_action": "RE_PREFLIGHT"
+  },
+  "findings": [
+    {
+      "kind": "SPEC_GAP",
+      "description": "SVC_WORKFLOW_TIMER_ESCALATION_V1 is status=proposed on main@9a2c191 despite migration 0047 and timer_reconciler being merged."
+    },
+    {
+      "kind": "SPEC_GAP",
+      "description": "Migration 0033 workflow_responsibility_records and /internal/v1/responsibilities/* endpoints lack a governing Spec under docs/specs/."
+    },
+    {
+      "kind": "TOOLING_DEBT",
+      "description": "Historical accepted/superseded Specs include frontmatter patterns predating strict spec-frontmatter.schema.json; forward-only gate freezes them without bulk history rewrite."
+    }
+  ]
+}

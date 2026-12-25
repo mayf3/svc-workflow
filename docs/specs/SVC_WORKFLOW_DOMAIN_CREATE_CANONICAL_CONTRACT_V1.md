@@ -9,17 +9,13 @@ production_apply_authority: none
 scope:
   - mayf3/svc-workflow
   - POST /internal/v1/domains (agent-facing coordinator domain create) wire + application + persistence behavior
+architecture_authority: SVC_WORKFLOW_ARCHITECTURE_V0_4_1
 governed_by:
   - SVC_WORKFLOW_PRODUCT_BOUNDARY_V7
-  - SVC_WORKFLOW_ARCHITECTURE_V0_4_1
 amends:
-  - mayf3/svc-workflow SVC_WORKFLOW_COORDINATOR_CONTROL_PLANE_V1 §5 S2 (Class A pre-existing
-    create capability: the census recorded it; it never froze the create wire contract. This
-    Spec freezes the replacement wire contract and supersedes the coordinator-only create gate.)
+  - "mayf3/svc-workflow SVC_WORKFLOW_COORDINATOR_CONTROL_PLANE_V1 §5 S2 (Class A pre-existing create capability: the census recorded it; it never froze the create wire contract. This Spec freezes the replacement wire contract and supersedes the coordinator-only create gate.)"
 companion_specs:
-  - mayf3/dsh-agent-core AGENT_CORE_DOMAIN_CREATE_CANONICAL_CONTRACT_BROKER_V1 (proposed;
-    companion broker delta amending the workflow_domain_admin create operation per the
-    amendment path reserved by CTR-DCP-001 of AGENT_CORE_WORKFLOW_COORDINATOR_CONTROL_PLANE_BROKER_V1)
+  - "mayf3/dsh-agent-core AGENT_CORE_DOMAIN_CREATE_CANONICAL_CONTRACT_BROKER_V1 (proposed; companion broker delta amending the workflow_domain_admin create operation per the amendment path reserved by CTR-DCP-001 of AGENT_CORE_WORKFLOW_COORDINATOR_CONTROL_PLANE_BROKER_V1)"
 external_authorities: []
 supersedes: []
 superseded_by: null

@@ -7,9 +7,9 @@ implementation_authority: none
 scope:
   - mayf3/svc-workflow
   - workflow-instance-cancel-dangling-branch-m1b
+architecture_authority: SVC_WORKFLOW_ARCHITECTURE_V0_4_3
 governed_by:
   - SVC_WORKFLOW_PRODUCT_BOUNDARY_V8
-  - SVC_WORKFLOW_ARCHITECTURE_V0_4_3
 external_authorities: []
 related_authorities:
   - SVC_WORKFLOW_CANCEL_ARCHIVE_GOVERNANCE_V0_3_2
