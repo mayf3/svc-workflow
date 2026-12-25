@@ -14,6 +14,7 @@ pub mod command_receipt;
 pub mod create_transaction;
 pub mod current_task_input;
 pub mod definition_lookup;
+pub mod dependency_cascade;
 pub mod execution_escalation;
 pub mod execution_unrunnable;
 pub(crate) mod native_repair;
