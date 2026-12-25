@@ -393,6 +393,21 @@ pub(crate) async fn create_on_tx(
     }
 
     // ---------------------------------------------------------------
+    // Step 11c: Arm durable Visit Step SLA timer if declared (Module 25)
+    // ---------------------------------------------------------------
+    crate::store::postgres::human_inbox::arm_visit_sla_timer_on_tx(
+        tx,
+        domain_uuid,
+        definition_version_uuid,
+        workflow_instance_id,
+        node_visit_id,
+        entry_node.node_id,
+        context_revision_id,
+    )
+    .await
+    .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
+
+    // ---------------------------------------------------------------
     // Step 12: Insert INSTANCE_CREATED WorkflowEvent #1
     // ---------------------------------------------------------------
     let event_sequence = 1i32;

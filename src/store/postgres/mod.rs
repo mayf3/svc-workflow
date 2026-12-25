@@ -5,6 +5,7 @@ pub mod admission_gate;
 pub mod decision_handoff;
 pub mod definition_repository;
 pub mod domain_role_repository;
+pub mod human_inbox;
 pub mod identity_successor;
 pub(crate) mod import_receipt_validation;
 pub mod legacy_import_repository;
