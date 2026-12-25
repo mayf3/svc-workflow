@@ -1050,6 +1050,37 @@ pub(crate) async fn execute_workflow_transition_atomically(
         .unwrap_or(event_sequence);
 
     // ---------------------------------------------------------------
+    // Step 17c: System B — Cross-instance dependency cascade wake
+    // ---------------------------------------------------------------
+    let child_reached_terminal = target_node.node_type_enum() == NodeType::TERMINAL;
+    let cascade_decisions = super::dependency_cascade::satisfy_child_dependencies_and_evaluate_wakes(
+        &mut tx,
+        crate::domain::ids::WorkflowInstanceId::from_uuid(instance_uuid),
+        child_reached_terminal,
+    )
+    .await
+    .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+
+    for decision in &cascade_decisions {
+        if let crate::domain::workflow_instance::dependency_dag::ParentWakeDecision::Wake {
+            parent_id,
+            next_wake_epoch,
+            next_workflow_state_version,
+            activation_pending,
+        } = decision
+        {
+            tracing::info!(
+                child_instance_id = %instance_uuid,
+                parent_instance_id = %parent_id,
+                next_wake_epoch = %next_wake_epoch,
+                next_workflow_state_version = %next_workflow_state_version,
+                activation_pending = %activation_pending,
+                "system_b_dependency_cascade_wake_ready"
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------
     // Step 18: Complete the command receipt
     // ---------------------------------------------------------------
     let response_body = serde_json::json!({
