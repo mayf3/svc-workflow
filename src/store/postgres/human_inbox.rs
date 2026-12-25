@@ -196,6 +196,53 @@ pub fn classify_fault_domain(
     None
 }
 
+/// Pure classifier for `OWNER_PENDING` assistance requests that explicitly
+/// require direct human sign-off (e.g. meta-workflow Break-Glass / dual-sign
+/// or `human_only_policy_or_auth`) and therefore should surface immediately in
+/// the human inbox without waiting for the 30-minute SLA anti-spam buffer.
+pub fn is_immediate_human_signoff_payload(request_payload: &Value) -> bool {
+    const IMMEDIATE_BOOL_KEYS: &[&str] = &[
+        "immediateHumanInbox",
+        "immediate_human_inbox",
+        "requiresHumanSignoff",
+        "requires_human_signoff",
+        "humanBreakGlass",
+        "human_break_glass",
+        "targetsMetaWorkflow",
+        "targets_meta_workflow",
+    ];
+    const FAULT_CLASS_KEYS: &[&str] = &["faultClass", "fault_class"];
+
+    let scopes = [
+        Some(request_payload),
+        request_payload.get("supportingPayload"),
+    ];
+
+    for scope in scopes.into_iter().flatten() {
+        for key in IMMEDIATE_BOOL_KEYS {
+            if let Some(val) = scope.get(*key) {
+                if val.as_bool() == Some(true)
+                    || val
+                        .as_str()
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("true"))
+                {
+                    return true;
+                }
+            }
+        }
+        for key in FAULT_CLASS_KEYS {
+            if scope
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("human_only_policy_or_auth"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Atomically arm a `TimerKind::StepSla` row in the caller's create/transition
 /// transaction whenever the entered node declares a positive SLA.
 #[allow(clippy::too_many_arguments)]
@@ -1103,11 +1150,34 @@ pub async fn list_actionable_human_items(
                 ac.status = 'HUMAN_REQUIRED'
                 OR (
                     ac.status = 'OWNER_PENDING'
-                    AND EXISTS (
-                        SELECT 1 FROM workflow_timers wt
-                         WHERE wt.node_visit_id = ac.node_visit_id
-                           AND wt.timer_kind IN ('STEP_SLA', 'HR_ESCALATION_SLA')
-                           AND wt.state IN ('FIRED', 'EXHAUSTED')
+                    AND (
+                        EXISTS (
+                            SELECT 1 FROM workflow_timers wt
+                             WHERE wt.node_visit_id = ac.node_visit_id
+                               AND wt.timer_kind IN ('STEP_SLA', 'HR_ESCALATION_SLA')
+                               AND wt.state IN ('FIRED', 'EXHAUSTED')
+                        )
+                        OR q.question_id IS NOT NULL
+                        OR LOWER(COALESCE(ac.request_payload->>'immediateHumanInbox', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'immediate_human_inbox', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'requiresHumanSignoff', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'requires_human_signoff', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'humanBreakGlass', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'human_break_glass', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'targetsMetaWorkflow', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'targets_meta_workflow', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->>'faultClass', '')) = 'human_only_policy_or_auth'
+                        OR LOWER(COALESCE(ac.request_payload->>'fault_class', '')) = 'human_only_policy_or_auth'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'immediateHumanInbox', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'immediate_human_inbox', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'requiresHumanSignoff', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'requires_human_signoff', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'humanBreakGlass', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'human_break_glass', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'targetsMetaWorkflow', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'targets_meta_workflow', '')) = 'true'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'faultClass', '')) = 'human_only_policy_or_auth'
+                        OR LOWER(COALESCE(ac.request_payload->'supportingPayload'->>'fault_class', '')) = 'human_only_policy_or_auth'
                     )
                 )
             )
@@ -1336,5 +1406,34 @@ mod tests {
             "supportingPayload": { "reason": "SLA_EXHAUSTED" }
         });
         assert_eq!(classify_fault_domain(Some(&normal_sla), None), None);
+    }
+
+    #[test]
+    fn immediate_human_signoff_classifier_fast_tracks_explicit_signoff_only() {
+        assert!(is_immediate_human_signoff_payload(&json!({
+            "summary": "元工作流升级双签确认",
+            "supportingPayload": { "targetsMetaWorkflow": true }
+        })));
+        assert!(is_immediate_human_signoff_payload(&json!({
+            "requiresHumanSignoff": true
+        })));
+        assert!(is_immediate_human_signoff_payload(&json!({
+            "supportingPayload": { "human_break_glass": true }
+        })));
+        assert!(is_immediate_human_signoff_payload(&json!({
+            "supportingPayload": { "faultClass": "human_only_policy_or_auth" }
+        })));
+
+        // Ordinary agent-recoverable faults keep the 30-minute anti-spam buffer.
+        assert!(!is_immediate_human_signoff_payload(&json!({
+            "summary": "missing build artifact",
+            "supportingPayload": {
+                "targetsMetaWorkflow": false,
+                "faultClass": "transient_infra"
+            }
+        })));
+        assert!(!is_immediate_human_signoff_payload(&json!({
+            "summary": "regular owner pending case"
+        })));
     }
 }
