@@ -36,7 +36,7 @@ jobs:
       - name: Verify cross-repo handoff & T7/personal bridge models
         run: python3 formal/handoff/verify_bridge.py --lean lean
       - name: Verify human inbox admission, custody and pagination
-        run: lean -DwarningAsError=true formal/human_inbox/Admission.lean
+        run: python3 -IB formal/human_inbox/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/human_inbox"
       - name: Verify Owner Follow-Up models (CTR-OF-005/006/007)
         run: python3 formal/owner_followup/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/owner_followup"
       - name: Verify the Svc command and event trace refinement

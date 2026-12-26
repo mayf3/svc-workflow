@@ -6,6 +6,15 @@ mod preload;
 async fn migration_exact_five_relations() {
     let p = pool().await;
     let names:Vec<String>=sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname='public' AND (tablename LIKE 'workflow_owner_%' OR tablename='workflow_operation_effects') ORDER BY tablename").fetch_all(&p).await.unwrap();
+    // The same prefix also covers the separate follow-up ledger added in
+    // 0046. Check both inventories exactly. Unexpected tables still fail.
+    let (followup, names): (Vec<_>, Vec<_>) = names
+        .into_iter()
+        .partition(|name| name.starts_with("workflow_owner_followup"));
+    assert_eq!(
+        followup,
+        vec!["workflow_owner_followup_rounds", "workflow_owner_followups"]
+    );
     assert_eq!(
         names,
         vec![
