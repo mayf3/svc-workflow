@@ -89,6 +89,19 @@ theorem sameEpoch (e : Evidence) (ok : Eligible e)
   exact Nat.le_antisymm (Nat.le_trans (mono i u hi) (Nat.le_of_eq right))
     (Nat.le_trans (Nat.le_of_eq left.symm) (mono l i lo))
 
+/-- The SQL effect and the two EventData columns are independent
+observations. An ADVANCE into the success terminal remains ADVANCE. -/
+structure Edge where
+  effect : Option String
+  key : Option String
+  reported : Option String
+  deriving DecidableEq
+
+def noEdge : Edge := ⟨none,none,none⟩
+
+def forward (key : String) : Edge :=
+  ⟨some "ADVANCE",some key,some "ADVANCE"⟩
+
 structure Row where
   domain : String
   instanceId : String
@@ -106,10 +119,11 @@ structure Row where
   seq : Nat
   status : String
   response : Nat
+  edge : Edge
 
 /-- Labels of the reference trace, independent of the database identifiers. -/
 inductive Action where
-  | create | request | escalate | resolve | submit
+  | create | request | escalate | resolve | submit (key : String)
   deriving DecidableEq
 
 def kinds : Action → String × String
@@ -117,7 +131,11 @@ def kinds : Action → String × String
   | .request  => ("ASSISTANCE_REQUESTED", "REQUEST_WORKFLOW_ASSISTANCE")
   | .escalate => ("ASSISTANCE_ESCALATED_TO_HUMAN", "ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN")
   | .resolve  => ("ASSISTANCE_RESOLVED", "RESOLVE_WORKFLOW_ASSISTANCE")
-  | .submit   => ("WORKFLOW_TRANSITION_COMMITTED", "EXECUTE_WORKFLOW_TRANSITION")
+  | .submit _ => ("WORKFLOW_TRANSITION_COMMITTED", "EXECUTE_WORKFLOW_TRANSITION")
+
+def expectedEdge : Action → Edge
+  | .submit key => forward key
+  | _ => noEdge
 
 structure Frame where
   action : Action
@@ -148,16 +166,16 @@ def frames (l : Lane) : List Frame :=
   let s := l.evidence.original.scope
   let owner := l.evidence.authority.owner
   let r := l.evidence.database
-  let submit := fun (a : Submission) (target actor : String) =>
-    Frame.mk .submit actor (some a.visit) target (some a.id) none none
+  let submit := fun (key : String) (a : Submission) (target actor : String) =>
+    Frame.mk (.submit key) actor (some a.visit) target (some a.id) none none
   [ ⟨.create, l.creator, none, s.visit, none, none, none⟩,
     ⟨.request, owner, some s.visit, s.visit, none, some l.requestEvent, some l.requestCommand⟩,
     ⟨.escalate, owner, some s.visit, s.visit, none, some s.question, none⟩,
     ⟨.resolve, r.owner, some s.visit, s.visit, none, some r.event, some r.command⟩,
-    submit l.outline l.candidate.visit owner,
-    submit l.candidate l.approval.visit owner,
-    submit l.approval l.delivery.visit l.creator,
-    submit l.delivery l.finalVisit owner ]
+    submit "outline_ready" l.outline l.candidate.visit owner,
+    submit "candidate_ready" l.candidate l.approval.visit owner,
+    submit "approved_for_publish" l.approval l.delivery.visit l.creator,
+    submit "content_completed" l.delivery l.finalVisit owner ]
 
 def Anchored (id : Option String) (actual : String) : Prop := id = none ∨ id = some actual
 
@@ -172,7 +190,8 @@ def Corresponds (s : Scope) (n : Nat) (f : Frame) (r : Row) : Prop :=
   (r.eventType, r.commandType) = kinds f.action ∧
   r.actor = f.actor ∧ r.principal = r.actor ∧
   r.source = f.source ∧ r.target = f.target ∧ r.submission = f.submission ∧
-  Anchored f.event r.event ∧ Anchored f.command r.command
+  Anchored f.event r.event ∧ Anchored f.command r.command ∧
+  r.edge = expectedEdge f.action
 
 instance (s : Scope) (n : Nat) (f : Frame) (r : Row) : Decidable (Corresponds s n f r) := by
   unfold Corresponds
@@ -312,6 +331,22 @@ structure Complete (l : Lane) : Prop where
   events : (l.rows.map Row.event).Nodup
   commands : (l.rows.map Row.command).Nodup
 
+theorem Trace.edges {s n fs rs} (h : Trace s n fs rs) :
+    rs.map Row.edge = fs.map (fun f => expectedEdge f.action) := by
+  induction h with
+  | nil => rfl
+  | cons hit _ ih =>
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,edge⟩ := hit
+    simp only [List.map_cons,edge,ih]
+
+/-- This is the exact committed path, including the author's approval.
+No event name or fresh visit can stand in for the executed direction. -/
+theorem forwardOnly {l : Lane} (ok : Complete l) :
+    l.rows.map Row.edge = [noEdge,noEdge,noEdge,noEdge,
+      forward "outline_ready",forward "candidate_ready",
+      forward "approved_for_publish",forward "content_completed"] :=
+  ok.path.edges
+
 theorem accepts_sound {l : Lane} (ok : accepts l = true) : Complete l := by
   unfold accepts at ok
   cases eq : replay l.evidence.original.scope ⟨frames l,0,[],[]⟩ l.rows with
@@ -349,7 +384,7 @@ theorem resolutionAnchor {l : Lane} (ok : Complete l) {r : Row}
   obtain ⟨f,whereAt,matchAt⟩ := ok.path.rowAt 3 hit
   simp [frames] at whereAt
   subst f
-  obtain ⟨_,_,_,v,seq,_,_,_,_,actor,principal,_,_,_,event,command⟩ := matchAt
+  obtain ⟨_,_,_,v,seq,_,_,_,_,actor,principal,_,_,_,event,command,_⟩ := matchAt
   obtain ⟨_,_,_,_,_,_,join,atFour,_⟩ := ok.eligible
   simp [Anchored] at event command
   have actorEq : r.actor = l.evidence.database.owner := actor
@@ -394,6 +429,13 @@ def array (x : Json) (k : String) : Option (List Json) := do
 def objectText (x : Json) (k : String) : Option Json := do
   (Json.parse (← text x k)).toOption
 
+def optionalText (x : Json) (k : String) : Option (Option String) := do
+  if (← field x k) == Json.null then pure none else some <$> text x k
+
+def edge (x : Json) : Option Edge :=
+  Edge.mk <$> optionalText x "transition_effect"
+    <*> optionalText x "transition_key" <*> optionalText x "reported_effect"
+
 def row (x : Json) : Option Row :=
   Row.mk <$> uuid x "domain_id"
     <*> uuid x "workflow_instance_id"
@@ -411,6 +453,7 @@ def row (x : Json) : Option Row :=
     <*> number x "event_sequence"
     <*> text x "receipt_status"
     <*> number x "response_status"
+    <*> edge x
 
 /-- Convert a producer's UTC timestamp to a lexicographically ordered
     nanosecond key. Calendar validity is a precondition of the source data. -/

@@ -23,7 +23,7 @@ from owner_followup.verify import audit_source, hashes, parse_audit, without_com
 
 MODEL = "SvcRefinement"
 NAMES = """binding sameEpoch replayAppend failedPrefix noDuplicateStep freshCons simulate
-Trace.size Trace.rowAt Trace.contiguous Trace.ordered accepts_sound wrongSize escalationAnchor
+Trace.size Trace.rowAt Trace.contiguous Trace.ordered Trace.edges forwardOnly accepts_sound wrongSize escalationAnchor
 resolutionAnchor check_sound freshTail realize check_complete""".split()
 INPUTS = [
     "formal/chain_refinement/SvcRefinement.lean",
@@ -33,7 +33,9 @@ INPUTS = [
     "docs/specs/SVC_WORKFLOW_ASSISTANCE_DECISION_HANDOFF_V1.md",
     "docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V3.md",
     "docs/specs/SVC_WORKFLOW_ASSISTANCE_CHAIN_CONFORMANCE_V1.md",
+    "migrations/0001_identity_domain.sql",
     "migrations/0004_workflow_events.sql",
+    "src/domain/workflow_instance/events.rs",
     "migrations/0005_command_audit.sql",
     "src/store/postgres/workflow_instance_repository/create_transaction/facts.rs",
     "src/store/postgres/workflow_instance_repository/assistance_transaction.rs",

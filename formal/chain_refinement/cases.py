@@ -33,6 +33,9 @@ def example(offset=0):
         submission = key(50 + n) if n > 4 else None
         events.append(dict(event_id=key(20+n), event_sequence=n, version=n, old_workflow_state_version=n-1,
                            command_id=key(30+n), event_type=kind, command_type=action, domain_id=domain,
+                           transition_effect="ADVANCE" if n > 4 else None,
+                           reported_effect="ADVANCE" if n > 4 else None,
+                           transition_key=steps[n-5] if n > 4 else None,
                            principal_id=actor, actor_principal_id=actor, response_status=200,
                            receipt_status="COMPLETED", workflow_instance_id=workflow,
                            source_node_visit_id=node if n > 1 else None, target_node_visit_id=target,
@@ -108,10 +111,24 @@ def trials():
             alt = deepcopy(first)
             alt["events"][index][field] = change
             yield f"changed-{index}-{field}", alt, False
+        for column in ("transition_effect", "reported_effect"):
+            for effect in ("RETURN", "TERMINATE", None if index >= 4 else "ADVANCE"):
+                alt = deepcopy(first)
+                alt["events"][index][column] = effect
+                yield f"wrong-{index}-{column}-{effect}", alt, False
+        for key in ("review_rework", rows[4 + (index + 1) % 4]["transition_key"]):
+            alt = deepcopy(first)
+            alt["events"][index]["transition_key"] = key
+            yield f"wrong-{index}-transition-key-{key}", alt, False
         for other in range(index):
             alt = deepcopy(first)
             alt["events"][index], alt["events"][other] = rows[other], row
             yield f"swapped-{index}-{other}", alt, False
+    for position, effect, key in ((5, "TERMINATE", "produce_escalate"),
+                                  (6, "RETURN", "review_rework"), (7, "TERMINATE", "dist_escalate")):
+        alt = deepcopy(first)
+        alt["events"][position].update(transition_effect=effect, reported_effect=effect, transition_key=key)
+        yield f"alternative-edge-{key}", alt, False
     for key in first:
         alt = deepcopy(first)
         alt[key] = sibling[key]

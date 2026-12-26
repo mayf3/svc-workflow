@@ -43,6 +43,23 @@ HTTP status. Preserve SQL nulls. Missing fields and invalid identifier types
 fail the decoder. The verification receipt records the content hashes of the
 model, verifier, synthetic controls, relevant migration and writer sources.
 
+Capture three independent columns from each event `e` with this SQL projection.
+
+```sql
+e.transition_effect::text AS transition_effect,
+e.event_data->>'transition_key' AS transition_key,
+e.event_data->>'transition_effect' AS reported_effect
+```
+
+The creation, request, escalation and resolution have SQL NULL in all three
+positions. Every submission must have `ADVANCE` in both effect positions
+and the exact committed key of that step. The last edge into the success
+terminal is also an advance under the
+[current architecture](../../docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md).
+Returning for edits and terminating on escalation are distinct paths.
+Original exports lacking these columns can only be replayed with their
+original checker. Do not reconstruct missing values from submission labels.
+
 ## What is proved
 
 The abstract trace starts at version zero. Each frame specifies the transition,
@@ -63,6 +80,11 @@ sets of used IDs.
   and `resolutionAnchor` recover the original winning answer and linked
   coordinates. `sameEpoch` requires monotone reads from one authoritative
   database, with revocations reflected in its epoch.
+- `Trace.edges` proves equality of the observed edge sequence and the
+  edge projection of all reference frames. `forwardOnly` specializes this
+  to the exact sequence of four absent edges followed by `outline_ready`,
+  `candidate_ready`, `approved_for_publish` and `content_completed`, each
+  advancing in both the SQL column and the event body.
 - `check_sound` gives `Certified lane` for each accepted input. The converse
   `check_complete` uses `realize` to replay any decoded complete witness.
   This equivalence is relative to the declared input projection.
@@ -89,10 +111,11 @@ python3 -IB formal/chain_refinement/verify.py --lean lean
 Use `--out <private-directory>` to retain a JSON receipt. The script imports
 the existing compiled-environment audit helpers in
 [owner_followup/verify.py](../owner_followup/verify.py), builds a fresh module,
-checks the exact 19 named theorems and transitive axiom dependencies, then
-executes the same compiled entry point on two generated positives and 361
+checks the exact 21 named theorems and transitive axiom dependencies, then
+executes the same compiled entry point on two generated positives and 452
 negative controls. These include omitted and reordered events, foreign lanes,
 reused IDs, incompatible commands, mismatched actors, early receipts,
-inconsistent resolution links and eligibility changes. The Lean module also
+inconsistent resolution links, eligibility changes, disagreeing effects,
+and internally consistent return or termination edges. The Lean module also
 supports 4.36.0 for the combined experiment. CI retains its pinned 4.19.0
 toolchain and original proof steps.
