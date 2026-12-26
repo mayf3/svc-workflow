@@ -359,6 +359,8 @@ pub struct AdmissionClient {
     config: AdmissionConfig,
     http_client: reqwest::Client,
     semaphore: Arc<Semaphore>,
+    #[cfg(feature = "wti-isolated")]
+    isolated: Option<(String, reqwest::Client)>,
 }
 
 impl AdmissionClient {
@@ -395,7 +397,20 @@ impl AdmissionClient {
             },
             http_client,
             semaphore,
+            #[cfg(feature = "wti-isolated")]
+            isolated: None,
         })
+    }
+
+    #[cfg(feature = "wti-isolated")]
+    pub(crate) fn isolated(
+        config: AdmissionConfig, directory_origin: String,
+        auth_tls: reqwest::Client, core_tls: reqwest::Client,
+    ) -> Result<Self, AdmissionError> {
+        let mut client = Self::new(config)?;
+        client.http_client = auth_tls;
+        client.isolated = Some((directory_origin, core_tls));
+        Ok(client)
     }
 
     pub(crate) fn command_deadline(&self, start: Instant) -> Instant {
@@ -580,10 +595,10 @@ impl AdmissionClient {
         principal: Uuid,
         token: &str,
     ) -> Result<AuthDirectoryAgentResponse, AdmissionError> {
-        let url = format!(
-            "{}/api/v1/directory/principals/{principal}/agent",
-            self.config.auth_base_url
-        );
+        let origin = &self.config.auth_base_url;
+        #[cfg(feature = "wti-isolated")]
+        let origin = self.isolated.as_ref().map(|(url, _)| url).unwrap_or(origin);
+        let url = format!("{origin}/api/v1/directory/principals/{principal}/agent");
         let builder = self.http_client.get(&url).bearer_auth(token);
         let (status, body) = self.execute(start, Endpoint::AuthRead, builder).await?;
         if status != 200 {
@@ -616,7 +631,10 @@ impl AdmissionClient {
             "{}/v1/directory/agents/{agent_id}",
             self.config.core_base_url
         );
-        let builder = self.http_client.get(&url).bearer_auth(token);
+        let client = &self.http_client;
+        #[cfg(feature = "wti-isolated")]
+        let client = self.isolated.as_ref().map(|(_, c)| c).unwrap_or(client);
+        let builder = client.get(&url).bearer_auth(token);
         let (status, body) = self.execute(start, Endpoint::CoreRead, builder).await?;
         if status != 200 {
             return Err(denied(Endpoint::CoreRead, status, &body));

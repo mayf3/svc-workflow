@@ -664,6 +664,8 @@ struct CachedToken {
 }
 
 pub struct ForumClient {
+    #[cfg(feature = "wti-isolated")]
+    trace: Option<crate::wti::Delivery>,
     http: reqwest::Client,
     kick_http: reqwest::Client,
     owner_wake_http: reqwest::Client,
@@ -754,8 +756,31 @@ impl std::fmt::Display for ForumError {
 }
 
 impl ForumClient {
+    #[cfg(feature = "wti-isolated")]
+    pub(crate) fn isolated(config: OutboxReconcilerConfig, auth: reqwest::Client, trace: crate::wti::Delivery) -> Self {
+        let mut client = Self::new(config);
+        client.http = auth.clone();
+        client.kick_http = auth;
+        client.trace = Some(trace);
+        client
+    }
+
+    // Credential requests never enter the protected source path.
+    async fn send_application(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<Result<reqwest::Response, reqwest::Error>, &'static str> {
+        #[cfg(feature = "wti-isolated")]
+        if let Some(trace) = &self.trace {
+            return trace.send(request).await.map_err(|_| "protected channel unavailable");
+        }
+        Ok(request.send().await)
+    }
+
     pub fn new(config: OutboxReconcilerConfig) -> Self {
         Self {
+            #[cfg(feature = "wti-isolated")]
+            trace: None,
             http: reqwest::Client::builder()
                 .timeout(FORUM_HTTP_TIMEOUT)
                 .build()
@@ -1093,12 +1118,13 @@ impl ForumClient {
             "{forum_origin}/api/threads?contextType=workflow_instance&contextId={}&limit=1",
             workflow_instance_id
         );
-        let response = self
+        let response = self.send_application(self
             .http
             .get(&url)
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
-            .send()
+            )
             .await
+            .map_err(|e| ForumError::Transport(e.into()))?
             .map_err(|e| ForumError::Transport(e.to_string()))?;
         let status = response.status();
         if !status.is_success() {
@@ -1137,7 +1163,7 @@ impl ForumClient {
             .map(|forum| forum.forum_origin.clone())
             .unwrap_or_default();
         let url = format!("{forum_origin}/api/threads");
-        let response = self
+        let response = self.send_application(self
             .http
             .post(&url)
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
@@ -1147,8 +1173,9 @@ impl ForumClient {
                 "contextType": "workflow_instance",
                 "contextId": workflow_instance_id,
             }))
-            .send()
+            )
             .await
+            .map_err(|e| ForumError::Transport(e.into()))?
             .map_err(|e| ForumError::Transport(e.to_string()))?;
         let status = response.status();
         if status == reqwest::StatusCode::CONFLICT {
@@ -1186,7 +1213,7 @@ impl ForumClient {
             .map(|forum| forum.forum_origin.clone())
             .unwrap_or_default();
         let url = format!("{forum_origin}/api/threads/{thread_id}/messages");
-        let response = self
+        let response = self.send_application(self
             .http
             .post(&url)
             .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
@@ -1195,8 +1222,9 @@ impl ForumClient {
                 "kind": "comment",
                 "metadata": metadata,
             }))
-            .send()
+            )
             .await
+            .map_err(|e| ForumError::Transport(e.into()))?
             .map_err(|e| ForumError::Transport(e.to_string()))?;
         let status = response.status();
         if !status.is_success() {
@@ -1677,7 +1705,7 @@ async fn deliver_kick(forum: &ForumClient, row: &outbox::OutboxRow) -> Result<()
     })?;
     let bearer = forum.kick_bearer(kick).await?;
     let started = Instant::now();
-    let response = forum
+    let response = forum.send_application(forum
         .kick_http
         .post(&kick.url)
         .header(
@@ -1689,8 +1717,9 @@ async fn deliver_kick(forum: &ForumClient, row: &outbox::OutboxRow) -> Result<()
         .header("idempotency-key", row.event_key.as_str())
         .json(&row.payload)
         .timeout(Duration::from_secs(5))
-        .send()
-        .await;
+        )
+        .await
+        .map_err(|e| ChannelFailure::Retryable(e.into()))?;
     let duration_ms = started.elapsed().as_millis() as u64;
     match response {
         Err(error) if error.is_timeout() => Err(ChannelFailure::Retryable(format!(

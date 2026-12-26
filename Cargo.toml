@@ -85,3 +85,31 @@ proptest = "1"
 
 [profile.dev]
 opt-level = 0
+
+[features]
+wti-isolated = ["dep:anyhow", "dep:httparse", "dep:libc", "dep:ring", "dep:tempfile"]
+
+[[bin]]
+name = "wti-svc-isolated"
+path = "src/wti_isolated.rs"
+required-features = ["wti-isolated"]
+
+[dependencies.anyhow]
+version = "1"
+optional = true
+
+[dependencies.httparse]
+version = "1"
+optional = true
+
+[dependencies.libc]
+version = "0.2"
+optional = true
+
+[dependencies.ring]
+version = "0.17"
+optional = true
+
+[dependencies.tempfile]
+version = "3"
+optional = true

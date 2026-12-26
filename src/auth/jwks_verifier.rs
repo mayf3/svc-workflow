@@ -85,13 +85,21 @@ impl JwksVerifier {
     ///
     /// An initial JWKS fetch is attempted eagerly in the background.
     pub fn new(config: &JwksConfig, canary_config: &AuthV1CanaryConfig) -> Self {
-        let cache: Arc<tokio::sync::RwLock<Option<JwksCacheState>>> =
-            Arc::new(tokio::sync::RwLock::new(None));
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(config.http_timeout_secs))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("reqwest::Client builder with valid config");
+        Self::with_http(config, canary_config, http_client)
+    }
+
+    pub(crate) fn with_http(
+        config: &JwksConfig,
+        canary_config: &AuthV1CanaryConfig,
+        http_client: reqwest::Client,
+    ) -> Self {
+        let cache: Arc<tokio::sync::RwLock<Option<JwksCacheState>>> =
+            Arc::new(tokio::sync::RwLock::new(None));
         let verifier = Self {
             cache,
             http_client,

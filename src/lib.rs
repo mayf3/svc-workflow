@@ -18,3 +18,6 @@ pub mod t7_oracle;
 pub mod timer_reconciler;
 pub mod http;
 pub mod store;
+
+#[cfg(feature = "wti-isolated")]
+pub mod wti;
