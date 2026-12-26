@@ -1,7 +1,12 @@
 ---
 spec_id: SVC_WORKFLOW_ASSISTANCE_CHAIN_CONFORMANCE_V1
 title: Svc 原案责任连续性与联合验收
-status: proposed
+status: accepted
+accepted_by: "Codex as expressly delegated maintainer"
+accepted_at: "2026-12-26T01:21:18.514937+00:00"
+accepted_proposal_head: 07f988b388ff6f2bac4e700549546241b1f362e4
+independent_review_sha256: ce8032c5a99b674f2ea8995514b45ac3468e8cbe1947861c67c9cd0bd42b2132
+acceptance_scope: "Owner-delegated acceptance after independent review. Effective on main only. No deployment or operational authority."
 spec_kind: program
 authority_level: governing_spec
 implementation_authority: none
@@ -43,7 +48,7 @@ owners:
 
 # Svc 原案责任连续性与联合验收
 
-**供跨仓评审，尚未生效。** 本稿只提出如何判定一条链路是否通过验收。任何产品变更均须单独匹配实施授权。本稿没有创建新接口、运行权限、工作流状态或生产写入计划。
+**本规范仅约束验收判定，合入主线生效。**任何产品变更均须单独匹配实施授权。本稿没有创建新接口、运行权限、工作流状态或生产写入计划。
 
 ## 1. 目标
 
@@ -90,9 +95,9 @@ Svc 持有实例、访问、求助、决定、业务命令和事件。Core 持�
 
 `EVD-SVC-001`　OBS-SVC-001、OBS-SVC-002 SUPPORTS CLM-SVC-001。源码足以反驳“所有无节点 SLA 的新案都无时钟”。`EVD-SVC-002`　OBS-SVC-002、OBS-SVC-003 SUPPORTS CLM-SVC-002 的构造条件。证据坐标、方法和出处同第 4–5 节。缺少运行时事务轨迹，后者保留为待复现风险。两项均不验证 CLM-SVC-003。
 
-## 8. 决定提案
+## 8. 决定
 
-`DEC-SVC-001`　请 Svc 所有者审阅一项新增的联合验收规则。按原责任和每个合法后继出具分段结论，每步都保留独立正证与反证。拒绝用超时建卡、待办消失或定时器终态代替原始承诺。这样能定位第一个缺失或越权的动作，又不改变既有业务决策。
+`DEC-SVC-001`　采用以下联合验收规则。按原责任和每个合法后继出具分段结论，每步都保留独立正证与反证。拒绝用超时建卡、待办消失或定时器终态代替原始承诺。这样能定位第一个缺失或越权的动作，又不改变既有业务决策。
 
 ## 9. 契约
 
@@ -173,7 +178,7 @@ MUST 将存量按出生、建案来源、治理路径、有效时钟、处理结
 SPEC_GOVERNANCE_MODE = AUTHOR
 AUTHORITY_ACTION = NEW
 SPEC_ID = SVC_WORKFLOW_ASSISTANCE_CHAIN_CONFORMANCE_V1
-STATUS = proposed
+STATUS = accepted
 PRIMARY_PARENT_AUTHORITY = SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
 IMPLEMENTATION_AUTHORITY = none
 EXTERNAL_AUTHORITIES = see frontmatter
@@ -182,15 +187,15 @@ ASSURANCE_LEVEL = CONTROLLED
 ROUTE_STAGE = AUTHORITY_AUTHORING
 AUTHORITY_ACCEPTED_IN_BASE = NO
 DOCS_FIRST_REQUIRED = YES
-OPEN_OWNER_DECISIONS = NONE_WITHIN_CONFORMANCE_SCOPE
+OPEN_OWNER_DECISIONS = NONE
 NORMATIVE_TBD = NONE
 UNRESOLVED_AUTHORITY_CONFLICT = NONE
 PARTIAL_SUPERSESSION = NONE
 CONTRACT_COUNT = 8
 CONTRACTS_WITH_ACCEPTANCE = 8
 AUTHORING_READY_FOR_REVIEW = YES
-READY_TO_MARK_ACCEPTED = NO
+ACCEPTANCE_RECORDED = YES
 IMPLEMENTATION_ALLOWED = NO
 OPERATION_ALLOWED = NO
-NEXT_ACTION = REVIEW
+NEXT_ACTION = FINAL_HEAD_REVIEW
 ```
