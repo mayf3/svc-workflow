@@ -62,7 +62,7 @@ owners:
 | [前置 V4](SVC_WORKFLOW_PREREQUISITE_ORCHESTRATION_V4.md)、[委派 V1](SVC_WORKFLOW_DELEGATION_AND_ESCALATION_AUTHORITY_V1.md) | 保留原调用者限定、当前可见性复验和 M5 单次探测边界。`admissionObservation`、`prerequisiteReadiness` 等仅限专道的内容不得复制进通用 Trace。若要另授再披露权，先对对应上下层权威整份继任，否则有此需求的包始终受限。 |
 | [治理子流程 V2](SVC_WORKFLOW_GOVERNANCE_CHILD_RETURN_V2.md)、[Owner V3](SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3.md)、[接替 V1](SVC_WORKFLOW_ANCHORED_SUCCESSION_AND_DELIVERY_V1.md)、[连续性 V1](SVC_WORKFLOW_OBLIGATION_CONTINUITY_V1.md) | 保留原生关联、身份、证明及唯一效果。跨域遍历、接替审批和新的执行因果均不由 Trace 推断。 |
 
-跨仓输入为 `mayf3/dsh-agent-core` 的 `docs/specs/AGENT_CORE_WORKFLOW_TRACE_INFRASTRUCTURE_V1.md` 提案 CTR-WTI-002..005、008..015，精确版本见头部。配套 `AGENT_CORE_WORKFLOW_TRACE_IMPLEMENTATION_V1`、`AUTH_WORKFLOW_TRACE_ACCESS_V1`、`DSH_WORKFLOW_TRACE_CAPTURE_V1` 目前仅是拟议互操作方，不具备本仓权威。接受前逐一固定各仓获准的协议版本、修订及一致性向量。相互引用不产生接受行为。共同字段或失败判定变化须重新审查。
+跨仓输入为 `mayf3/dsh-agent-core` 的 `docs/specs/AGENT_CORE_WORKFLOW_TRACE_INFRASTRUCTURE_V1.md` 提案 CTR-WTI-002..005、008..015，精确版本见头部。配套 `AGENT_CORE_WORKFLOW_TRACE_IMPLEMENTATION_V1`、`AUTH_WORKFLOW_TRACE_ACCESS_V1`、`DSH_WORKFLOW_TRACE_CAPTURE_V1` 目前仅是拟议互操作方，不具备本仓权威。先冻结四仓候选修订、协议版本、共同测试向量与互审结论。各仓在满足本仓上位约束后独立接受自己的确切版本，不互相等待对方已接受。只有对应版本均已获准并进入各自主线后才可启动联合实现验证。共同字段或失败判定变化须重新冻结与审查。
 
 ## 4. Current State
 
@@ -183,9 +183,11 @@ Svc MUST 在同一原生一致读内从下列来源列出清单，再与入口�
 
 | 操作 | 必需输入 | 成功结果 |
 |---|---|---|
-| `openInstanceSnapshot` | 根、模式 LIVE 或 FINAL、请求视图 FULL / CAUSAL / SUMMARY、受信协调器的屏障请求及上游切点引用 | 不透明 `sourceSnapshotId`、冻结的策略和清册版本、来源向量、分区目录、到期点、首个页句柄。尚未完成跨源核验，不能称最终快照 |
+| `openInstanceSnapshot` | 可信域、实例、修订选择、模式 LIVE 或 FINAL、请求视图 FULL / CAUSAL / SUMMARY、受信协调器签发的屏障种子及已知上游预留 | 确定的根、不透明 `sourceSnapshotId`、冻结的策略和清册版本、本地前缀、分区目录、到期点、首个页句柄。带签本地候选证明可随本次响应或同一快照的冻结读取取得 |
 | `readPartition` | sourceSnapshotId、服务发出的分区/对象句柄和原封不动的 cursor | 同一快照的 partition、firstOrdinal、itemCount、items 或片、pageDigest、nextCursor。结束为 null。未校验总长与清单前不得视为完整 |
-| `seal` | sourceSnapshotId、屏障向量摘要、请求模式、预期清册和清单摘要、跨源义务核对证明 | 返回经来源认证的版本、分区承诺、未结项、覆盖状态、签发键版本、截止及有效性引用。不能代替最终消费者回执 |
+| `seal` | sourceSnapshotId、barrierVectorDigest、向量及候选核验依据、请求模式、预期清册和清单摘要、跨源义务核对证明 | 返回经来源认证的版本、分区承诺、未结项、覆盖状态、签发键版本、截止及有效性引用。不能代替最终消费者回执 |
+
+**首次解析。** 外部调用者只提供实例 ID 与可选视图。协调器初次向 Svc 打开该实例时可选择 CURRENT。它只是内部解析指令，不是 rootRevision 的值。Svc 在同一一致读中核验域、原始主体的根可见性和当前修订，首次即固定正整数修订。根隐藏或不存在同回 NOT_FOUND_OR_DENIED。后续请求和其他来源只使用已固定的根。显式修订与当前权威冲突、同一屏障请求重读时修订已变，均不得自动改指新修订。已获准者收到 CONFLICT，另起屏障重新核验。首开不等待任何上游封印。
 
 - Svc 按隔离域、原生实例或创建前入口、生产者和事实族分配不可复用的 streamId。多根命令沿用原始来源流，只用受信引用关联各根，名称空间内不因共享而重复计数。清册列出各写者代次与零记录流。一个流任期内通过事务行锁递增 streamHead，回滚不耗序。多流按稳定的域、流顺序锁定，原子事务组全入或全出。sourceSeq 每次追加递增，组内 itemOrdinal 连续。不得以数据库序列最大值、墙钟或 workflowStateVersion 代替提交前缀。写者停机不免除交接。
 - 同一 barrierId 在 Svc 端以单一 PostgreSQL REPEATABLE READ 一致视图固定原生历史、入口、回执、各分区高水位、授权观察版本和封印引用。将原生键、对象版本与不可变段的固定清单持久化后结束该事务。禁止分请求重新选最新行。撤销、到期和强制删除永远优先。多实例扩展必须从同一固定可重读切点补入，不能补则放弃该屏障重新打开。跨源子结果在内而其父预留在外时不能签名。已发未收到需在途证明。不能稳定返回 CUT_UNSTABLE。
@@ -202,7 +204,20 @@ eventDigest = 61b6d801e594919e333efa9a40b9de85189505d6e77207ea83edd8ca1ed05036
 membersDigest = f45673b5b5e039097a99f58f5f6447fcdc26dc67405708eaf4240fe035299d3f
 ```
 
-**断点与独立证据。** 检查点独立于派生索引及读取进程。来源封印的签名输入至少绑定 `wireProfile,sourceId,tenantId,environmentId,domainId,workflowInstanceId,rootRevision,barrierId,sourceSnapshotId,mode,catalogDigest,cutDigest,manifestDigest,policyVersion,signerKeyId,issuedAt,expiresAt`。manifestDigest 覆盖所有有序分区承诺、未结义务及获准对象目录。验签采用已登记的来源公钥与密钥版本，未登记、已撤销或过期一律无效。读侧重启只能从可校验的原清单和原对象继续。只传回清单摘要无法代替验证。
+**本地候选。** 明确区分候选签名与最终封印的用途。来源先签本地候选，至少绑定 `wireProfile,sourceId,barrierId,sourceSnapshotId,mode,view,purpose,catalogDigest,cutDigest,manifestDigest,policyVersion,signerKeyId,issuedAt,expiresAt`、完整根归属与 domainId、接收权限范围及关闭状态。清册、本地各分区前缀、全部义务和获准对象目录须被上述摘要覆盖且可由有权核验方逐项复核。对同一 sourceSnapshotId 固定候选原字节，不随续读重签。候选不能作为跨源证明。
+
+**联合向量。** 以 `localProofDigest=sha256(JCS(signedLocalProof))` 计算已签本地候选整体摘要，含本地签名，不含任何最终跨源签章。协调器在闭包核验后构造下列向量。两份列表分别对完全相同的元组去重，按各元组 JCS 的 UTF-8 字节字典升序排列。
+
+```text
+roots      = [[tenantId,environmentId,workflowInstanceId,rootRevision],...]
+candidates = [[sourceId,sourceSnapshotId,localProofDigest],...]
+vector     = ["WTI/1",barrierId,roots,candidates]
+barrierVectorDigest = sha256(JCS(vector))
+```
+
+**最终封印。** 同源分片按 sourceSnapshotId 区别。相同来源和快照对应不同摘要、同一根混入两个修订均为 CONFLICT。Svc 核验本地候选确在向量中，复算摘要，核对所辖根、切点和义务覆盖，并验证受信协调器出具的全体候选验签与闭包核对证明。无权核验必要范围即停止，不能为签封提权。首次签封前按屏障原子登记唯一向量摘要。最终 seal 的认证输入在本地候选所绑定各字段外还 MUST 包含用途标记、localProofDigest 和 **barrierVectorDigest**。同一 barrierId 换向量一律 CONFLICT，即使本地前缀不变。匹配重取只在授权和有效性复验后返回原封印。验签方须逐来源、逐分片重算相同向量摘要，比对完整签署集合，禁止移用其他向量的签名。
+
+**断点与独立证据。** 检查点独立于派生索引及读取进程。验签采用已登记的来源公钥与密钥版本，未登记、已撤销或过期一律无效。读侧重启只能从可校验的原清单和原对象继续。只传回清单摘要无法代替验证。
 
 **切点算法。** 如果实例内业务事件最后为 7，先发生一次无变化唤醒，再发生一次通知重投，此时可出现 `events=7, entry=11, outbox-send=4` 的高水位向量。再一次重放将入口流推进到 12，而 events 仍为 7。前一个屏障的所有页面必须排除 12。若 12 的处理效果已经进入该屏障，就必须连同入口 12 一起重新固定截点。跨屏障拼页为 CONFLICT。
 
@@ -211,7 +226,11 @@ membersDigest = f45673b5b5e039097a99f58f5f6447fcdc26dc67405708eaf4240fe035299d3f
 1. Svc MUST 使用本仓现有验证链，验证 `aud=svc-workflow`、真实主体、所需 `workflow.read` 及原服务权限，另核对经批准的单域受信通道和逐资源授权。Svc 不接收 `aud=workflow-trace` 票据，不从 Trace scope、Core 的 authEpoch、调用方提供的 agentId 或运行服务账号推导 Svc 权限。反向也不成立。新通道的 Svc 本地许可记录至少绑定 `actorPrincipalId,clientId,recipient,channelId,domainId,workflowInstanceId,definitionVersionId,purpose,fieldClasses,permissions,policyVersion,validFrom,expiresAt,revokedAt`。允许操作分为核验、读投影、读原文，每项单独判断，核验不可读原文。仅在经批准的来源管理流程预置，缺项默认拒绝，本接口不提供授权变更。调用链对原请求者身份、用途、消费端或资源绑定无法举证时拒绝，禁止代用更高权限身份。
 2. 权限为原生可见集合、批准的 Trace 用途与定义版本、对象字段策略、受管接收环境和有效时间的交集。先核实根，再逐实例、边、内容分类、对象版本及片复核。原生历史参与者只有筛选子集。Domain Owner、当前 assignee 或实现中的 full 分支均不能自动读取原始命令、审计、外部会话或相邻实例。专属 readback、故障探针、原始决策证明仍仅能由原契约使用。旧 M5 头不能启用新模式。
 3. 仅经单独授权且隔离的 Svc 域内验证器可针对该根在域内检查必要完整性。其核验上下文绑定 `domainId,root,barrierId,verifier,ruleVersion,expiresAt`，不提供通用查询、身份替换、跨根复用或审计读出。Core 最多取得经批准的逐项证据与本次最小核验判定。不能证明全集或某项不获披露时使用 RESTRICTED 或 UNKNOWN。不得向受限接收方输出隐匿项的标识、计数、摘要、位置、关系、错误差异或可比较游标。获准部分以本次独立编号、投影摘要和签名交付，缺失的原始封印不得改为验证成功。
-4. 每次打开、重读、续租、签封、消费与缓存命中均须使用当前授权。比照 [现有发布屏障](../../src/http/m5_channel.rs#L187) 的跨副本串行原则，在权威主存获取共享屏障后新鲜检查，必要脱敏审计提交后复验，持有到真实受管通道不可撤回的单次交付点。撤销、角色/域/Owner 变动、对象失效和通道变更在同一边界排他推进来源授权代。跨进程缓存再披露需要来源参与的当次授权屏障，不能离线复用上页结果。失效先发生则旧页面、对象、旧凭据和旧签封失去消费资格。外部失效无法同步约束就停止发放。
+4. 每次打开、重读、续租、签封、消费与缓存命中均须使用当前授权。比照 [现有发布屏障](../../src/http/m5_channel.rs#L187) 的跨副本串行原则，在权威主存获取共享屏障后新鲜检查，必要脱敏审计提交后复验。授权检查及保护数据交付还须满足以下联锁。
+
+   - Svc 到 Core 和 Core 到受管最终接收端是两次独立放行。每次实际发出前通过双向认证的控制通道申请当次来源发布屏障。绑定原始主体、客户、真实使用者、用途、运行、资源与分类、接收端、最早到期、来源策略代、屏障、视图和已确定的快照、清单、对象与字节范围。Core 同时绑定其 authEpoch、整包 deliveryId 和单次 releaseId。Svc 校验这些关联的连续性，不能据此替代本源鉴权。临界区只覆盖一次交付，禁止持锁跨页。
+   - 跨源按域、来源和资源键的稳定顺序取得各来源屏障，再进入 Core 出口。全部持有至对应受管接收端首次不可撤回的交付点，记录结果再释放。预取完成不代表可以继续展示。缓存命中、重取、签收和旧回执再消费同样须新 releaseId 和新屏障。提交放行前失联、屏障丢失或过期时废弃未交付缓冲。结果不明不得出具成功凭据。
+   - 撤销、角色/域/Owner 变更、对象失效和通道变更先持久停发，隔离旧出口与授权代，取消未交付缓冲，不持排他锁反向等待其他来源。证明全部相关出口停止且在途交付排清后，权威方才在同一屏障排他推进来源权限。仅有超时、断线或异步通知不能证明撤权完成。紧急停用需同步隔离，不得被 Trace 延误。无法约束全部变更路径则禁用该域受保护披露。重新开放必须重验来源，以新票、新授权代、新快照和新交付开始。
 5. 每次保护读成功与已认证拒绝的审计 MUST 先行持久化。保护写所需审计随写原子提交。只记录原契约允许的主体、目标、动作、目的、时间、决定、版本及服务生成的关联号。必要审计精确保留 365 日。审计不可用不发布。禁止复制原文、凭据、令牌、审计行、读取句柄、原始错误或对象路径至公开诊断、遥测和普通记忆。Trace 读取只进入自身访问审计，不被算成目标业务执行。
 
 ### CTR-STS-009 · 执行封口、修订与失效
@@ -221,7 +240,7 @@ Svc MUST 以根修订为单位验证下列条件。受信协调器请求取证�
 1. **LIVE** 保留截点内的未结预留、所有已产生后继、最后已持久位置和对端在途证据。活跃租约不替代具体证据。跨源前驱缺失、不明去向或未纳入的写者不能签发已核验前缀。
 2. **Close** 仅由所属执行权威在合法业务终态后建立本修订的新任务准入关闭坐标。入口准入和关闭在同一行锁边界串行，覆盖已接受但未绑定实例的预留。跨实例命令须原子覆盖涉及的全部根。关闭后独立查询、后续重放读取及新拒绝另留出处，不得改写旧执行。已准入链的迟到响应仍属原修订。
 3. **Drain** 仅允许有既存义务支持的后继，必须保留其父边。反复核对每次入口、每项已派生工作、后台任务、outbox、死信、人工交接和受托子执行，至义务为空或有明确合法终止证据。每次新增义务与父项结算原子衔接，禁止出现先清零后派生的间隙。仅等候的外部依赖核验本次消费结果。未证实的远端影响不能靠超时冲销。
-4. **Fence / seal** 各写者确认无未决输入和在途消息，阻止该修订内继续追加，再冻结终值并签封。跨源关闭须见协调器核验的所有成员结束证明。先发本地候选证明，再以一致屏障和完整候选集合确证终值，避免互等最终签名。任一步失联保留未结状态，取消或失败也须完成以上步骤。签封后依法重开产生更大 rootRevision 和 supersedesSnapshot。原证据被推翻时追加失效记录，通知依赖方并阻止继续使用。新证据不能覆盖旧包。
+4. **Fence / seal** 各写者确认无未决输入和在途消息，阻止该修订内继续追加，再冻结终值并签封。本地隔离证明独立签出。跨源关闭须见协调器核验的所有成员候选结束证明。按 CTR-STS-007 对同一 barrierVectorDigest 分别签发最终 seal，不等待其他来源的最终签名。全部签名集齐、向量匹配且当前有效才可作跨源终值证明。任一步失联保留未结状态，取消或失败也须完成以上步骤。签封后依法重开产生更大 rootRevision 和 supersedesSnapshot。原证据被推翻时追加失效记录，通知依赖方并阻止继续使用。新证据不能覆盖旧包。
 5. 在已授权的根内，来源操作返回一致的失败类型。未知协议或非法参数 INVALID_ARGUMENT，根不存在或无权 NOT_FOUND_OR_DENIED，授权失效或策略不可用立即停止披露。超期 SNAPSHOT_EXPIRED，来源不可证明 UNKNOWN，权限不足 RESTRICTED，屏障不稳定 CUT_UNSTABLE，同键异值或被篡改 CONFLICT，资源不足 RESOURCE_LIMIT。跨仓出口可将冲突映射为 EVIDENCE_CONFLICT。只读中断仅在原许可、原快照和原游标仍有效时重读，任何失败都不重放业务写。
 
 ### CTR-STS-010 · 内容、留存与恢复
@@ -248,6 +267,8 @@ Svc MUST 为每个允许对象保留 `objectId,sourceVersion,stage,mediaType,enc
 | ACC-STS-008 | CTR-STS-008 | 切换 Owner，读取途中撤销，混入错误 audience、过宽服务身份和 M5 专属字段 | 配对身份、发布并发 | 双方授权序列、可见字节、审计先后和阻断结果 | 失效后零交付，不可见与不存在同形，审计不可用即阻断 | 由计数、摘要或服务身份获知隐藏对象 |
 | ACC-STS-009 | CTR-STS-009 | 关闭与入口竞争，父结算同时派生子项，迟到效果、处理失败、重开 | 配对屏障 | 每代预留、消费、关闭水位和失效回执 | 无漏项才签 FINAL，新修订不改旧包 | 业务终态直接签发、旧签封仍可作当前证明 |
 | ACC-STS-010 | CTR-STS-010 | 过期、主动删除、合法保管、备份恢复、跨代归档、审计第 365 日边界 | 加密对象库和时钟 | 逐对象原始摘要、可读截止、恢复顺序和销毁证明 | 原生记录保持原期限，过期内容不复活 | 禁存内容进入 Trace，或用脱敏摘要替代原文 |
+| ACC-STS-011 | CTR-STS-007、CTR-STS-009 | 只给实例号打开，按冻结结果取候选。枚举同源双分片，乱序去重。替换另一来源候选、删除一根、跨向量移用原签名、修订重开 | 四仓配对 | 候选原字节、规范向量、重算摘要、拒签结果与提交次序 | 首开无需上游封印，列表顺序无关。各自独立签封，旧签名在新向量无效，重开不得沿用旧屏障 | 签名循环等待、同屏障接受两个向量或仅凭本地前缀不变而跨向量通过 |
+| ACC-STS-012 | CTR-STS-008 | Svc 已放行至 Core 缓存，最终读者收到下一片前撤权。分别注入屏障断线、失联副本、旧 releaseId 重放及正常重取 | 配对出口与两副本 | 两跳交付点、停发和排空次序、按片授权与可见范围 | 撤权先发生则剩余片不释放，未证实隔离不可重开，正常重取须新授权 | 将缓存命中视为已发、断线即假定排空、旧回执复用或未授权签收 |
 
 覆盖映射为本表第二列。CTR-STS-001 至 010 全部有对应验收。独立复核者须按原生清册逆向验证，整条分支从索引移除后仍可发现。另以完整授权、无禁存对象、一次重访和一次成功重放的实例作为正对照，要求全部源分区和对象逐项一致，来源封印有效，业务效果没有重复。只验证负例或只通过模拟器均不足以放行。
 
@@ -270,7 +291,7 @@ Svc MUST 为每个允许对象保留 `objectId,sourceVersion,stage,mediaType,enc
 
 ```text
 OPEN_OWNER_DECISIONS = §3 上位继任、受保护入口阻断、单域验证及授权矩阵、对象期限
-NORMATIVE_TBD = 接受前固定上位继任及各仓已接受配对版本
+NORMATIVE_TBD = 本仓接受前固定上位继任和跨仓互审候选版本，联调前固定各仓已接受的配对版本
 UNRESOLVED_AUTHORITY_CONFLICT = 现行产品及架构未授权新增受保护读出与写前阻断
 PARTIAL_SUPERSESSION = NONE
 READY_TO_MARK_ACCEPTED = NO
