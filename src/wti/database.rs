@@ -292,6 +292,7 @@ pub(super) fn fixture() -> Boot {
     c.agent_id = Some("agt_reader".into());
     Boot {
         op: "boot".into(),
+        transport_case: retry::TransportCase::default(),
         parent_pid: 0,
         clients,
         core_keys: BTreeMap::new(),

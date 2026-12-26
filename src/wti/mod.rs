@@ -21,6 +21,7 @@ mod facts;
 mod ingress;
 mod ipc;
 mod outbox;
+mod retry;
 mod snapshot;
 mod wire;
 pub use ipc::run;
@@ -37,6 +38,8 @@ struct Client {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Boot {
     op: String,
+    #[serde(default)]
+    transport_case: retry::TransportCase,
     parent_pid: i32,
     tenant_id: String,
     environment_id: String,
@@ -74,6 +77,9 @@ impl Boot {
             ensure!(!s.is_empty() && s.len() <= 256);
         }
         ensure!(self.purpose == "workflow-debug" && self.recipient == "managed-reader");
+        if self.transport_case == retry::TransportCase::FirstTransition {
+            ensure!(self.clients.contains_key("assignee2"));
+        }
         uuid(&self.run_id)?;
         uuid(&self.channel_id)?;
         uuid(&self.auth_epoch)?;

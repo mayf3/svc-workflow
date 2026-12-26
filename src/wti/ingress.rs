@@ -205,20 +205,31 @@ impl Service {
         if let Some(value) = call.headers.get("idempotency-key") {
             req = req.header("idempotency-key", value);
         }
-        let response = self
-            .app
-            .clone()
-            .oneshot(req.body(Body::from(call.body.clone()))?)
-            .await?;
-        let code = response.status().as_u16();
-        let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
-            .await?
-            .to_vec();
+        let injected = transition
+            && role == "assignee"
+            && self.cfg.transport_case == retry::TransportCase::FirstTransition
+            && self.reject_initial(call, b, launch).await?;
+        let (code, body) = if injected {
+            (401, retry::RESPONSE.to_vec())
+        } else {
+            let response = self
+                .app
+                .clone()
+                .oneshot(req.body(Body::from(call.body.clone()))?)
+                .await?;
+            let code = response.status().as_u16();
+            let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+                .await?
+                .to_vec();
+            (code, body)
+        };
         let Ok(payload) = classify::response(&body, code, create, transition, dispatch, detail)
         else {
             return self.gap(launch, actor, "UNCLASSIFIED").await;
         };
-        if code >= 400 {
+        if injected {
+            eprintln!("wti isolated test response {code}");
+        } else if code >= 400 {
             eprintln!("wti native status {code}");
         }
 
