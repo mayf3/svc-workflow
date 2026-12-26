@@ -133,9 +133,20 @@ pub async fn history(pool: &PgPool, url: &str, m: &common::MockJwksServer) {
         .execute(pool)
         .await
         .unwrap();
+    // Match the ADH predecessor harness. The current writer registers
+    // timers. Supply only that unrelated table in a second schema so the
+    // original v38 schema and the 0039 upgrade remain byte-for-byte intact.
+    let timers = format!("{schema}_timers");
+    sqlx::raw_sql(&format!(
+        "CREATE SCHEMA {timers};
+         CREATE TABLE {timers}.workflow_timers (LIKE workflow_timers INCLUDING ALL)"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
     let p = sqlx::postgres::PgPoolOptions::new()
         .after_connect(move |conn, _| {
-            let set = format!("SET search_path TO {schema}");
+            let set = format!("SET search_path TO {schema}, {timers}");
             Box::pin(async move {
                 sqlx::query(&set).execute(conn).await?;
                 Ok(())
@@ -190,10 +201,12 @@ pub async fn history(pool: &PgPool, url: &str, m: &common::MockJwksServer) {
         system_receipt["command_type"],
         "SYSTEM_EXECUTION_ESCALATION"
     );
-    sqlx::raw_sql(include_str!("../../migrations/0039_m5_assistance.sql"))
-        .execute(&p)
-        .await
-        .unwrap();
+    // Exercise the original 0039 upgrade, then the real successive
+    // migrations. Today's Owner detail/resolve reads additional native
+    // relations. Never fabricate a historical birth or skip its trigger.
+    for migration in migrations.iter().filter(|x| x.version >= 39) {
+        sqlx::raw_sql(&migration.sql).execute(&p).await.unwrap();
+    }
     let ordinary = Case {
         owner,
         domain,
