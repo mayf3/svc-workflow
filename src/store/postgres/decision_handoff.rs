@@ -1055,9 +1055,12 @@ pub async fn submit_decision_answer(
         ));
     }
     let desig: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT designation_epoch, active
-         FROM workflow_decision_human_designations
-         WHERE domain_id = $1 AND human_principal_id = $2",
+        "SELECT d.designation_epoch, d.active
+         FROM workflow_decision_human_designations d
+         JOIN domains dm ON dm.domain_id=d.domain_id AND dm.enabled
+         WHERE d.domain_id = $1 AND d.human_principal_id = $2
+           AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                           AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))",
     )
     .bind(q.domain_id)
     .bind(human_principal_id)
@@ -1348,6 +1351,8 @@ async fn original_request(
              WHERE q.assistance_case_id = $1 AND q.question_id = $2
                AND q.designated_human_principal_id = $3
                AND d.active AND d.designation_epoch = q.designation_epoch
+               AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                               AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))
          )",
     )
     .bind(case_id)

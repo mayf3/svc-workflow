@@ -308,3 +308,136 @@ pub(super) async fn human(
     }
     Ok((generation, items))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn notice(rule: Value) -> Notice {
+        Notice {
+            workflow_instance_id: Uuid::from_u128(10),
+            workflow_state_version: 3,
+            node_visit_id: Uuid::from_u128(11),
+            assistance_case_id: Uuid::from_u128(12),
+            status: "OWNER_PENDING".into(),
+            rule,
+            overdue: true,
+            lawful_request: true,
+        }
+    }
+
+    #[test]
+    fn same_domain_is_not_consent_and_an_old_epoch_is_not_a_regrant() {
+        let actor = Uuid::from_u128(1);
+        let domain = Uuid::from_u128(2);
+        let other = Uuid::from_u128(3);
+        let rule = json!({"admission":"signoff", "human_principal_id":actor,
+            "designation_epoch":1, "title":"Release", "prompt":"Confirm the release"});
+        assert!(notice(rule.clone())
+            .project(other, domain, 1)
+            .unwrap()
+            .is_none());
+        assert!(notice(rule.clone())
+            .project(actor, domain, 2)
+            .unwrap()
+            .is_none());
+        let item = notice(rule.clone())
+            .project(actor, domain, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.title, "Release");
+        assert_eq!(item.prompt, "Confirm the release");
+        assert!(item.options.is_empty() && item.question_id.is_none());
+        assert!(item.fault_domain.is_none());
+        let mut illegal = notice(rule);
+        illegal.lawful_request = false;
+        assert!(illegal.project(actor, domain, 1).is_err());
+        let flags =
+            json!({"requiresHumanSignoff":true,"faultDomain":"auth","human_break_glass":true});
+        assert!(notice(flags).project(actor, domain, 1).unwrap().is_none());
+    }
+
+    fn emergency(actor: Uuid, fault: &str) -> Notice {
+        notice(json!({"admission":"emergency", "human_principal_id":actor,
+            "designation_epoch":1,"fault_domain":fault}))
+    }
+
+    #[test]
+    fn emergency_requires_current_obligation_and_only_publishes_safe_copy() {
+        let actor = Uuid::from_u128(1);
+        let domain = Uuid::from_u128(2);
+        let mut early = emergency(actor, "auth");
+        early.overdue = false;
+        assert!(early.project(actor, domain, 1).unwrap().is_none());
+        let mut handled = emergency(actor, "auth");
+        handled.status = "HUMAN_REQUIRED".into();
+        assert!(handled.project(actor, domain, 1).unwrap().is_none());
+        assert!(emergency(actor, "other").project(actor, domain, 1).is_err());
+        let item = emergency(actor, "auth")
+            .project(actor, domain, 1)
+            .unwrap()
+            .unwrap();
+        let public = serde_json::to_value(item).unwrap();
+        assert_eq!(public["fault_domain"], "auth");
+        assert_eq!(public["options"], json!([]));
+        for name in [
+            "human_principal_id",
+            "question_id",
+            "source_revision",
+            "designation_epoch",
+            "rule",
+            "evidence_summary",
+        ] {
+            assert!(public.get(name).is_none());
+        }
+    }
+
+    #[test]
+    fn pagination_preserves_cases_and_rejects_changed_cuts() {
+        let actor = Uuid::from_u128(1);
+        let domain = Uuid::from_u128(2);
+        let reader = Reader::Human { actor, domain };
+        let item = |id| {
+            let mut case = emergency(actor, "auth");
+            case.assistance_case_id = Uuid::from_u128(id);
+            case.project(actor, domain, 1).unwrap().unwrap()
+        };
+        let read = |rows: Vec<ActionableHumanItem>, offset: usize, snapshot: Option<&str>| {
+            page(reader, &json!(1), rows, 1, offset, snapshot)
+        };
+        let first = read(vec![item(6), item(5)], 0, None).unwrap();
+        assert_eq!(first.total_items, 2);
+        assert_eq!(first.next_offset, Some(1));
+        assert_eq!(first.items[0].item_key, item(5).item_key);
+        let cursor = Some(first.snapshot_id.as_str());
+        let last = read(vec![item(5), item(6)], 1, cursor).unwrap();
+        assert_eq!(last.next_offset, None);
+        assert_eq!(last.items[0].item_key, item(6).item_key);
+        assert_eq!(
+            read(vec![item(6), item(7)], 1, cursor).unwrap_err().code(),
+            "inbox_snapshot_changed"
+        );
+        assert_eq!(
+            read(vec![item(6), item(6)], 0, None).unwrap_err().code(),
+            "inbox_incomplete"
+        );
+        assert_eq!(
+            read(vec![item(6)], 1, None).unwrap_err().code(),
+            "inbox_snapshot_changed"
+        );
+        assert!(page(reader, &json!(2), vec![item(5), item(6)], 1, 1, cursor).is_err());
+        assert!(page(
+            Reader::Agent {
+                actor,
+                domain: Some(domain)
+            },
+            &json!(1),
+            vec![item(5), item(6)],
+            1,
+            1,
+            cursor
+        )
+        .is_err());
+    }
+}

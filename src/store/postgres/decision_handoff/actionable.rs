@@ -173,6 +173,9 @@ pub async fn list_decision_questions(
              ORDER BY q.question_id LIMIT $4
          ) page ON TRUE
          WHERE d.domain_id = $1 AND d.human_principal_id = $2 AND d.active
+           AND EXISTS (SELECT FROM domains dm WHERE dm.domain_id=d.domain_id AND dm.enabled)
+           AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                           AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))
          ORDER BY page.question_id"
     ))
     .bind(domain_id)
@@ -289,4 +292,28 @@ pub(super) async fn answer_options(
     .map_err(storage_err)?;
     row.map(|q| q.view(Utc::now()).map(|v| v.options))
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_evidence;
+    use serde_json::json;
+
+    #[test]
+    fn read_evidence_matches_exactly_the_frozen_refs() {
+        let summary = json!([{"sourceType":"case","id":"one"}]);
+        let versions = json!([{"sourceType":"case","id":"one","version":1}]);
+        assert!(valid_evidence(&summary, Some(&versions)));
+        assert!(valid_evidence(&summary, None));
+        assert!(!valid_evidence(&json!([]), None));
+        assert!(!valid_evidence(
+            &json!([{"sourceType":"case","id":"two"}]),
+            Some(&versions)
+        ));
+        assert!(!valid_evidence(&json!([summary[0], summary[0]]), None));
+        assert!(!valid_evidence(
+            &json!({"source":"engine_sla_in_place_escalation"}),
+            None
+        ));
+    }
 }

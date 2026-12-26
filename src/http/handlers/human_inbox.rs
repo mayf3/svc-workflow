@@ -21,6 +21,26 @@ pub(crate) struct ActionableInboxQuery {
     snapshot_id: Option<String>,
 }
 
+fn parse_query(
+    query: Result<Query<ActionableInboxQuery>, QueryRejection>,
+) -> Result<ActionableInboxQuery, ApiError> {
+    let Query(q) = query.map_err(|_| {
+        ApiError::bad_request("invalid_inbox_query", "invalid inbox query parameters")
+    })?;
+    if q.snapshot_id.as_deref().is_some_and(|s| {
+        s.len() != 64
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }) {
+        return Err(ApiError::bad_request(
+            "invalid_snapshot_id",
+            "snapshotId must be 64 lowercase hexadecimal characters",
+        ));
+    }
+    Ok(q)
+}
+
 pub(crate) async fn list_actionable_items(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -36,7 +56,7 @@ pub(crate) async fn list_actionable_items(
     principal
         .auth_context
         .log_audit("GET /internal/v1/human-inbox/actionable-items", "-");
-    let Query(q) = query.map_err(ApiError::from_query_rejection)?;
+    let q = parse_query(query)?;
     let actor = principal.principal_id.into_uuid();
     let reader = match principal.auth_context.token_use.as_str() {
         "workflow_decision_human" if principal.has_scope("workflow.decision.read") => {
@@ -63,4 +83,39 @@ pub(crate) async fn list_actionable_items(
     )
     .await?;
     Ok(([(CACHE_CONTROL, "no-store")], Json(page)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{StatusCode, Uri};
+    #[test]
+    fn malformed_queries_are_not_snapshot_conflicts() {
+        for raw in [
+            "offset=-1",
+            "limit=-1",
+            "offset=18446744073709551616",
+            "offset=0&offset=1",
+            "unknown=1",
+            "snapshotId=short",
+            "domainId=not-a-uuid",
+            &format!("snapshotId={}", "A".repeat(64)),
+            &format!("snapshotId={}", "g".repeat(64)),
+        ] {
+            let uri: Uri = format!("/?{raw}").parse().unwrap();
+            let err = parse_query(Query::try_from_uri(&uri)).unwrap_err();
+            assert_eq!(
+                err.into_response().status(),
+                StatusCode::BAD_REQUEST,
+                "{raw}"
+            );
+        }
+        let uri: Uri = format!("/?offset=1&snapshotId={}", "a7".repeat(32))
+            .parse()
+            .unwrap();
+        assert_eq!(
+            parse_query(Query::try_from_uri(&uri)).unwrap().offset,
+            Some(1)
+        );
+    }
 }

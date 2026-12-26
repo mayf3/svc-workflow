@@ -102,6 +102,8 @@ async fn current_proof(
             AND d.human_principal_id::text=r.question_draft->>'recipientDesignationRef'
          WHERE r.assistance_case_id=$1 AND b.managed AND r.created_by_principal_id=$2
            AND r.decision_revision=(SELECT max(decision_revision) FROM workflow_decision_routings WHERE assistance_case_id=$1)
+           AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                           AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))
            AND r.classification='PERSONAL_DECISION' AND r.disposition->>'kind'='PERSONAL_DECISION'
            AND r.disposition->>'responsiblePrincipalId'=d.human_principal_id::text
            AND w.current_node_visit_id=b.node_visit_id AND NOT w.cancelled AND w.archived_at IS NULL {lock}"
@@ -131,6 +133,8 @@ pub(super) async fn revision_proof(
          JOIN workflow_decision_human_designations d ON d.domain_id=q.domain_id
              AND d.human_principal_id=$6 AND d.active
          WHERE q.assistance_case_id=$1 AND q.question_id=$2 AND b.managed
+           AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                           AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))
            AND q.source_decision_revision IS NOT NULL AND w.current_node_visit_id=q.node_visit_id
            AND NOT w.cancelled AND w.archived_at IS NULL
          FOR SHARE OF d",
@@ -152,13 +156,11 @@ pub(super) async fn revision_proof(
 // the ADH convention: DECLINE is a reserved action only if explicitly
 // listed. Do not invent it, or retroactively revalidate historical options.
 fn publishable_options(options: &[DecisionOption]) -> bool {
-    let mut ids = std::collections::HashSet::new();
     let mut labels = std::collections::HashSet::new();
     validate_options(options).is_ok()
         && options.iter().any(|o| o.option_id != "DECLINE")
         && options.iter().all(|o| {
             o.option_id.trim() == o.option_id
-                && ids.insert(o.option_id.trim())
                 && labels.insert(o.label.trim())
         })
 }
@@ -349,4 +351,27 @@ pub(crate) async fn verify_escalation_guard_on_tx(
         return Err(denied());
     }
     Ok(Some(proof))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_explicit_choice_is_valid_but_indistinguishable_choices_are_not() {
+        let choose = DecisionOption {
+            option_id: "approve".into(),
+            label: "Publish".into(),
+            consequence: "Start publication".into(),
+        };
+        assert!(publishable_options(std::slice::from_ref(&choose)));
+        let mut other = choose.clone();
+        other.option_id = "another".into();
+        other.label = " Publish ".into();
+        assert!(!publishable_options(&[choose.clone(), other.clone()]));
+        other.label = "Do not publish".into();
+        other.option_id = "DECLINE".into();
+        other.consequence = "Keep draft".into();
+        assert!(publishable_options(&[choose, other]));
+    }
 }
