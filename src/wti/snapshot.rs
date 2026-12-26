@@ -313,17 +313,6 @@ impl Service {
     .fetch_one(&self.db.reader).await?;
         Ok(ok)
     }
-    pub async fn revoke(&self) -> Result<Value> {
-        sqlx::query("UPDATE wti.policy SET stopped=true,revoked_at=coalesce(revoked_at,(extract(epoch FROM clock_timestamp())*1000)::bigint)").execute(&self.db.custody).await?;
-        let mut tx = self.db.custody.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(471149)")
-            .execute(&mut *tx)
-            .await?;
-        let pending:i64=sqlx::query_scalar("SELECT count(*) FROM wti.hold h LEFT JOIN wti.release r USING(id) WHERE r.id IS NULL OR r.outcome='UNKNOWN'").fetch_one(&mut *tx).await?;
-        ensure!(pending == 0, "CUT_UNSTABLE");
-        tx.commit().await?;
-        Ok(json!({"isolated":true,"inFlight":0}))
-    }
     async fn open(&self, b: &Value, barrier: Uuid, scope: &str) -> Result<Value> {
         let a = &b["args"];
         fields(a, "workflowInstanceId rootRevision mode upstream")?;

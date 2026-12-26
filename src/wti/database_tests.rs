@@ -70,6 +70,12 @@ async fn field_acl_current_time_and_unsettled_receipts() -> Result<()> {
         .execute(&db.reader)
         .await?;
     assert!(!grant(&db.reader, now(), None).await?);
+    assert!(db.revoke().await.is_err());
+    let stopped_only: bool =
+        sqlx::query_scalar("SELECT stopped AND revoked_at IS NULL FROM wti.policy")
+            .fetch_one(&db.custody)
+            .await?;
+    assert!(stopped_only);
     Ok(())
 }
 
@@ -144,11 +150,47 @@ async fn unclassified_and_conflicting_inputs_stop_the_domain() -> Result<()> {
         .execute(&mut *tx)
         .await?;
         let closed: bool =
-            sqlx::query_scalar("SELECT stopped AND revoked_at IS NOT NULL FROM wti.policy")
+            sqlx::query_scalar("SELECT stopped AND revoked_at IS NULL FROM wti.policy")
                 .fetch_one(&mut *tx)
                 .await?;
         assert!(closed);
         tx.rollback().await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn successful_revocation_occurs_after_publication_guard_is_clear() -> Result<()> {
+    let db = Db::new(&fixture(), now() + 120_000).await?;
+    let mut guard = db.reader.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(471149)")
+        .execute(&mut *guard)
+        .await?;
+    let inspect = async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let (stopped, revoked): (bool, bool) =
+                    sqlx::query_as("SELECT stopped,revoked_at IS NOT NULL FROM wti.policy")
+                        .fetch_one(&db.verify)
+                        .await?;
+                assert!(!revoked);
+                if stopped {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        guard.commit().await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let (answer, _) = tokio::try_join!(db.revoke(), inspect)?;
+    assert_eq!(answer["inFlight"], 0);
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT stopped AND revoked_at IS NOT NULL FROM wti.policy")
+            .fetch_one(&db.verify)
+            .await?
+    );
     Ok(())
 }

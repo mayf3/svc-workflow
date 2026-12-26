@@ -124,12 +124,15 @@ async fn send(s: &mut UnixStream, r: Reply, deadline: i64) -> Result<()> {
     let h=format!("HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",r.code,reason,r.body.len());
     let mut packet = h.into_bytes();
     packet.extend(r.body);
+    write_before(s, &packet, deadline).await
+}
+async fn write_before(s: &mut UnixStream, packet: &[u8], deadline: i64) -> Result<()> {
     // Socket writes are nonblocking. Recheck wall time at each actual
     // hand-off, even after the readiness future or a partial kernel write.
     let remaining = (deadline - now()).clamp(0, 3000);
     ensure!(remaining > 0);
     timeout(Duration::from_millis(remaining as u64), async {
-        let mut data = packet.as_slice();
+        let mut data = packet;
         while !data.is_empty() {
             s.writable().await?;
             ensure!(now() < deadline);
@@ -211,11 +214,38 @@ pub async fn run() -> Result<()> {
                 control(ctrl.get_mut(), &json!({"ok":true,"op":"stop"})).await?;
                 return Ok(());
             }
-            let result = match op {
-                "drain" => svc.drain().await,
-                "verify" => svc.verify().await,
-                "revoke" => svc.revoke().await,
-                _ => Err(anyhow!("control")),
+            // The observer is also a disclosure surface. Neither a control
+            // summary nor an ordinary page may escape an unresolved hold.
+            let mut guard = None;
+            let result = if matches!(op, "verify" | "drain") {
+                let mut tx = svc.db.reader.begin().await?;
+                sqlx::query("SELECT pg_advisory_xact_lock_shared(471149)")
+                    .execute(&mut *tx)
+                    .await?;
+                guard = Some(tx);
+                async {
+                    ensure!(svc.permitted(None).await?, "CUT_UNSTABLE");
+                    let result = if op == "verify" {
+                        svc.verify().await?
+                    } else {
+                        svc.drain().await?
+                    };
+                    sqlx::query(
+                        "INSERT INTO wti.access(id,principal,action,decision)
+                       VALUES(gen_random_uuid(),$1,$2,'CONTROL_VERIFY')",
+                    )
+                    .bind(svc.cfg.clients["source"].principal_id)
+                    .bind(op)
+                    .execute(&svc.db.reader)
+                    .await?;
+                    ensure!(svc.permitted(None).await?, "CUT_UNSTABLE");
+                    Ok::<_, anyhow::Error>(result)
+                }
+                .await
+            } else if op == "revoke" {
+                svc.db.revoke().await
+            } else {
+                Err(anyhow!("control"))
             };
             let mut v = result.unwrap_or_else(|e| {
                 diagnostic("control", &e);
@@ -225,7 +255,12 @@ pub async fn run() -> Result<()> {
                 v["ok"] = json!(true);
             }
             v["op"] = json!(op);
-            control(ctrl.get_mut(), &v).await?;
+            let mut bytes = serde_json::to_vec(&v)?;
+            bytes.push(b'\n');
+            write_before(ctrl.get_mut(), &bytes, svc.expiry).await?;
+            if let Some(tx) = guard {
+                tx.commit().await?;
+            }
         } else {
             let msg = timeout(Duration::from_secs(5), call(&mut data)).await??;
             if msg.target.starts_with("/internal/wti/v1/") {

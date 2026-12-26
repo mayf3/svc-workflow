@@ -24,6 +24,6 @@
 - 前置绑定固定 workflow-debug、managed-reader、单域单版本、有效期、分类 CONTROLLED。专用来源阅读客户须同时满足当前 Domain Owner 和本域 projection 与 raw 许可。独立核验器仅凭 verify 资格校验原生事实，核验记录绑定当前域、根、屏障、规则和期限。两者都不能由请求自行选择。临时域退出即销毁，不允许旧实例重入或重开。
 - 创建仅接受本次合成定义的 BUSINESS、空 metadata 和 contextPayload.title 的 wti、demo、wti-alt。流转仅接受本次 transitionDefinitionId、正整数 expectedWorkflowStateVersion 和 submissionPayload.result 的 ok 或 ok-alt。GET 仅限本实例详情、非托管 obligation 探测及 limit=100 的两种调度查询，必须空体。独立预留前不解析原生正文。身份、受信交接和应用字节同值重到返回 202 RECEIVED，不再次进入业务。交接冲突 409 隔离。分类未知只留摘要、缺口和停发位。新交接上的业务幂等冲突由原生 409 和实际审计核对。
 - 来源组在原生事务末段延迟触发。验签前在同一个数据库一致读中反查独立列举的原生表、更新前后散列、事务、权威水位、图、修订、原生审计、母项、外部处置与 ACK。审计行和幂等键不向接收者输出。首次只支持外部非 WTI Forum 和 KICK 接收方，独立 HTTPS、各自凭据和独立收件角色，宿主仍为同一隔离进程。若 KICK 改由受控 Core 接收，必须增加同次 HANDOFF 配对并另验。
-- 丢失 hold 结果或 UNKNOWN 阻断后续读和签封。仅原 hold 处置可指明自己的编号，不能清除其他未结。普通入口所有请求都走新的许可判断。交付前完成审计并再次判断，实际非阻塞写逐次检查原始截止点。超时、父进程或通道丢失时停止服务，禁止宣称成功或靠超时重开。
+- 丢失 hold 结果或 UNKNOWN 阻断后续读和签封。仅原 hold 处置可指明自己的编号，不能清除其他未结。普通入口、控制态 verify 和 drain 的资料交付都走新的许可判断。撤销先持久停发，获得排他屏障并证明无未决后才记录完成时间。未结或 UNKNOWN 时保持停发，拒绝恢复或宣称撤权已完成。交付前完成审计并再次判断，实际非阻塞写逐次检查原始截止点。超时、父进程或通道丢失时停止服务，禁止宣称成功或靠超时重开。
 
 本仓可用 `cargo test --locked --offline --features wti-isolated --lib -- wti:: auth::admission::tests auth::jwks_verifier::tests`。PG16 隔离测试按实际 DDL 校验延迟提交、未配对写入回滚、同数异值、缺失见证、错角色、缺分类、缺授权、过期和停发。另以 `cargo build --locked --offline --bin svc-workflow` 检查原默认二进制。本轮没有执行共享库测试。业务原件的独立读回、双任务和撤权的四仓联验在专用协调者侧另记。省略非首发入口、两副本、故障恢复、全域切换与旧案迁移的验证不得解释为通过，不得将本次隔离进程作为生产安装物。

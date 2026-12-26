@@ -36,17 +36,17 @@ CREATE TABLE wti.policy(
 -- expand a set of permissions from an OAuth scope or an inbound parameter.
 CREATE TABLE wti.policy_audit(
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), actor name NOT NULL, domain_id uuid NOT NULL,
- root uuid,policy_version bigint NOT NULL,revoked_at bigint, at_time timestamptz NOT NULL DEFAULT clock_timestamp()
+ root uuid,policy_version bigint NOT NULL,revoked_at bigint, stopped boolean NOT NULL, at_time timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE FUNCTION wti.note_change() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=pg_catalog,wti AS $$
 BEGIN
- INSERT INTO wti.policy_audit(actor,domain_id,root,policy_version,revoked_at)
- VALUES(session_user,NEW.domain_id,NEW.instance,NEW.policy_version,NEW.revoked_at);
+ INSERT INTO wti.policy_audit(actor,domain_id,root,policy_version,revoked_at,stopped)
+ VALUES(session_user,NEW.domain_id,NEW.instance,NEW.policy_version,NEW.revoked_at,NEW.stopped);
  RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION wti.note_change() FROM PUBLIC;
-CREATE TRIGGER note_policy AFTER INSERT OR UPDATE OF revoked_at,instance ON wti.policy
+CREATE TRIGGER note_policy AFTER INSERT OR UPDATE OF revoked_at,instance,stopped ON wti.policy
  FOR EACH ROW EXECUTE FUNCTION wti.note_change();
 CREATE TABLE wti.entry(
  launch uuid PRIMARY KEY, invocation uuid UNIQUE NOT NULL, actor uuid NOT NULL,
@@ -124,7 +124,7 @@ GRANT SELECT ON wti.policy,wti.hold,wti.release,wti.checkpoint TO wti_custodian;
 CREATE FUNCTION wti.quarantine() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
  SET search_path=pg_catalog,wti AS $$
 BEGIN
- UPDATE wti.policy SET stopped=true,revoked_at=(extract(epoch FROM clock_timestamp())*1000)::bigint;
+ UPDATE wti.policy SET stopped=true;
  RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION wti.quarantine() FROM PUBLIC;

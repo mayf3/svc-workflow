@@ -123,6 +123,30 @@ pub const PRODUCERS: &[(&str, &[&str])] = &[
     ("recovery", &["SVC_DECISION"]),
 ];
 impl Db {
+    /// A stop is durable even when the hold cannot be reconciled. Record
+    /// completion only after taking the exclusive barrier and proving drain.
+    pub async fn revoke(&self) -> Result<Value> {
+        sqlx::query("UPDATE wti.policy SET stopped=true WHERE NOT stopped")
+            .execute(&self.custody)
+            .await?;
+        let mut tx = self.custody.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(471149)")
+            .execute(&mut *tx)
+            .await?;
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM wti.hold h LEFT JOIN wti.release r USING(id)
+           WHERE r.id IS NULL OR r.outcome='UNKNOWN')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure!(!pending, "CUT_UNSTABLE");
+        let _:i64=sqlx::query_scalar(
+          "UPDATE wti.policy SET revoked_at=coalesce(revoked_at,(extract(epoch FROM clock_timestamp())*1000)::bigint)
+           WHERE stopped RETURNING revoked_at")
+          .fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(json!({"isolated":true,"inFlight":0}))
+    }
     pub async fn new(cfg: &Boot, expiry: i64) -> Result<Self> {
         let cluster = Cluster::start()?;
         let admin = cluster.pool("wti_setup").await?;
