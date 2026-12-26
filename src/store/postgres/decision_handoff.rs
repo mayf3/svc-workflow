@@ -734,6 +734,7 @@ pub(crate) async fn create_question_on_tx(
 mod actionable;
 mod human_gate;
 pub use actionable::{get_decision_question, list_decision_questions};
+pub(crate) use actionable::inbox_questions;
 use human_gate::{incomplete_gate, load_resolution_link, load_verified_answer_by_receipt};
 
 /// CTR-ADH-002 & `QuestionRevision.lean`: Owner supersedes current revision `v -> v + 1`,
@@ -1142,16 +1143,7 @@ pub async fn submit_decision_answer(
         ));
     }
 
-    let rev_row: Option<sqlx::types::Json<Vec<DecisionOption>>> = sqlx::query_scalar(
-        "SELECT options FROM workflow_live_decision_questions
-         WHERE question_id = $1 AND source_revision = $2",
-    )
-    .bind(question_id)
-    .bind(req.source_revision)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage_err)?;
-    let Some(sqlx::types::Json(options)) = rev_row else {
+    let Some(options) = actionable::answer_options(&mut tx, question_id, req.source_revision).await? else {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "question_revision_not_actionable",

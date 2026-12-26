@@ -26,6 +26,32 @@ NEXT_ACTION = RE_PREFLIGHT
 
 独立审查、授权接受和主线合入后，实施分支以纳入该契约的主线重新预检。需将新的基线、审查头、适用修订和执行回执独立记录。任何扩大写权限、重定义 ADH 既有语义、改变数据模型、签发权限或恢复流程的需求，均先重做权威检查。
 
+## 实施预检与边界
+
+主线 #181 已接受同一 CTR-HIA-001..005。实施基线 `f03e2f5a5a0cf793c7cdc78c9c1dcdea90fdc836` 已含该修订，先证提交 `454bb115110cd0ae6cdc43314228a5c1b925f53a` 的 32 条定理已由 Lean 4.19.0 严格检查。对照实施基线和先证提交，没有新的权威差异。原预检只描述提案阶段。
+
+```text
+ROUTE_STAGE = IMPLEMENTATION
+AUTHORITY_ACTION = REUSE
+AUTHORITY_ACCEPTED_IN_BASE = YES
+PRIMARY_AUTHORITY = SVC_WORKFLOW_HUMAN_INBOX_ADMISSION_V1@f03e2f5
+IMPLEMENTATION_AUTHORITY = contracts
+PLAN_LEVEL = EXEC_PLAN
+ASSURANCE_LEVEL = CONTROLLED
+EXECUTION_MANDATE = VALID
+MUTATION_AUTHORIZATION = VALID
+ISOLATED_WRITE_SURFACE = YES
+CONTROLLED_RUNBOOK_REQUIRED = YES
+SPEC_GAP_DEPENDENCY = NONE
+LIVE_AUTHORITY_GAP = NONE
+IMPLEMENTATION_ALLOWED = YES
+OPERATION_ALLOWED = NO
+MERGE_READY = NO
+NEXT_ACTION = CONTINUE
+```
+
+仅在独立分支实现与隔离验收。保留原受理、原键读取、Owner 专用办理、计时结算和 HR 发现。统一入口停止按旗标、宽角色和伪问题投影，定向读取不接纳计时器代写。上线之前仍要核对旧版义务的实际可达性。下述验收步骤为本次单独测试环境的范围和中止条件，不授权真实业务或部署。
+
 ## 按产生与消费路径核对
 
 以 `src/http/mod.rs:84–199,264` 的路由为起点，在 `src` 和 `migrations` 中查找 `workflow_assistance_cases` 的新增、状态迁移、`workflow_decision_questions` 的写入与读取、当前访问产生的门以及所有发现和通知出口。下表路径以 `src/` 为根，`pg/` 代指 `store/postgres/`，`repo/` 代指 `store/postgres/workflow_instance_repository/`。

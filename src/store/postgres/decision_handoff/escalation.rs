@@ -148,6 +148,21 @@ pub(super) async fn revision_proof(
     verify_evidence(tx, actor, case_id, true, routing).await
 }
 
+// New publications need genuinely distinguishable alternatives. Preserve
+// the ADH convention: DECLINE is a reserved action only if explicitly
+// listed. Do not invent it, or retroactively revalidate historical options.
+fn publishable_options(options: &[DecisionOption]) -> bool {
+    let mut ids = std::collections::HashSet::new();
+    let mut labels = std::collections::HashSet::new();
+    validate_options(options).is_ok()
+        && options.iter().any(|o| o.option_id != "DECLINE")
+        && options.iter().all(|o| {
+            o.option_id.trim() == o.option_id
+                && ids.insert(o.option_id.trim())
+                && labels.insert(o.label.trim())
+        })
+}
+
 async fn verify_evidence(
     tx: &mut Transaction<'_, Postgres>,
     actor: Uuid,
@@ -158,7 +173,7 @@ async fn verify_evidence(
     let draft: QuestionDraft =
         serde_json::from_value(routing.question_draft).map_err(|_| denied())?;
     if draft.prompt.trim().is_empty()
-        || validate_options(&draft.options).is_err()
+        || !publishable_options(&draft.options)
         || draft.recipient_designation_ref != routing.recipient
         || compute_question_draft_digest(&draft).map_err(|_| denied())?
             != routing.question_draft_digest

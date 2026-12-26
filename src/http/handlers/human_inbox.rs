@@ -1,67 +1,66 @@
-//! GET /internal/v1/human-inbox/actionable-items
-//!
-//! Unified Phase 0 SSOT projection endpoint merging:
-//!   - Active `WORKFLOW_CREATOR` `human_gate` visits (`surface = personal_workbench`)
-//!   - Active `HUMAN_REQUIRED` assistance cases (including auto-synthesized fallback
-//!     decision options when no explicit `workflow_decision_questions` row was published)
-//!   - SLA-expired `OWNER_PENDING` backstop cases
-//! Carries `fault_domain` for GAP-5 quotient anti-flooding in `personal` (18768).
-
+//! CTR-HIA-003/005. Only this read route accepts both token profiles.
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL};
+use axum::http::HeaderMap;
+use axum::response::IntoResponse;
 use axum::Json;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::auth::AuthenticatedPrincipal;
 use crate::http::error::ApiError;
 use crate::http::AppState;
-use crate::store::postgres::human_inbox::{self, ActionableHumanInboxPage};
+use crate::store::postgres::human_inbox::{self, Reader};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ActionableInboxQuery {
-    pub domain_id: Option<String>,
-    pub limit: Option<i64>,
+    domain_id: Option<Uuid>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    snapshot_id: Option<String>,
 }
 
 pub(crate) async fn list_actionable_items(
     State(state): State<AppState>,
-    principal: AuthenticatedPrincipal,
+    headers: HeaderMap,
     query: Result<Query<ActionableInboxQuery>, QueryRejection>,
-) -> Result<Json<ActionableHumanInboxPage>, ApiError> {
-    if !principal.has_scope("workflow.read") && !principal.has_scope("workflow.decision.read") {
-        return Err(ApiError::forbidden());
-    }
+) -> Result<impl IntoResponse, ApiError> {
+    let token = headers
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::unauthorized("unauthenticated", "bearer token is required"))?;
+    let principal = state.auth_verifier.verify_inbox(token).await?;
+    principal
+        .auth_context
+        .log_audit("GET /internal/v1/human-inbox/actionable-items", "-");
     let Query(q) = query.map_err(ApiError::from_query_rejection)?;
-    let domain_filter = match q.domain_id.as_deref() {
-        None | Some("") => None,
-        Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| {
-            ApiError::bad_request("invalid_domain_id", "domainId must be a valid UUID")
-        })?),
+    let actor = principal.principal_id.into_uuid();
+    let reader = match principal.auth_context.token_use.as_str() {
+        "workflow_decision_human" if principal.has_scope("workflow.decision.read") => {
+            let domain = q.domain_id.ok_or_else(|| {
+                ApiError::bad_request(
+                    "missing_domain_id",
+                    "domainId is required for decision readers",
+                )
+            })?;
+            Reader::Human { actor, domain }
+        }
+        "access" | "workflow_obo" if principal.has_scope("workflow.read") => Reader::Agent {
+            actor,
+            domain: q.domain_id,
+        },
+        _ => return Err(ApiError::forbidden()),
     };
-    let limit = q.limit.unwrap_or(100);
-    if !(1..=200).contains(&limit) {
-        return Err(ApiError::bad_request(
-            "invalid_limit",
-            "limit must be between 1 and 200",
-        ));
-    }
-
     let page = human_inbox::list_actionable_human_items(
         &state.pool,
-        principal.principal_id.into_uuid(),
-        domain_filter,
-        limit,
+        reader,
+        q.limit.unwrap_or(100),
+        q.offset.unwrap_or(0),
+        q.snapshot_id.as_deref(),
     )
-    .await
-    .map_err(|_| {
-        ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "storage_error",
-            "human inbox query failed",
-        )
-    })?;
-
-    Ok(Json(page))
+    .await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(page)))
 }
