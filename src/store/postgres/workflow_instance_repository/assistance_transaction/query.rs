@@ -68,6 +68,7 @@ struct AssistanceViewRow {
     display_name: String,
     requested_by_principal_id: Uuid,
     request_payload: serde_json::Value,
+    historical_slots: Vec<String>,
     escalated_by_principal_id: Option<Uuid>,
     escalation_payload: Option<serde_json::Value>,
     resolved_by_principal_id: Option<Uuid>,
@@ -78,6 +79,25 @@ struct AssistanceViewRow {
     escalated_at: Option<DateTime<Utc>>,
     resolved_at: Option<DateTime<Utc>>,
     voided_at: Option<DateTime<Utc>>,
+}
+
+// CTR-HIA-002. The retired clock writer duplicated message into summary.
+// Only a slot independently witnessed by its original receipt, event and
+// timer may lose that redundant copy. Do not relax the command DTO, trust a
+// payload flag, mutate history, substitute an empty record or skip a case.
+fn read_payload(
+    mut raw: serde_json::Value,
+    historical: bool,
+) -> Result<AssistancePayload, AssistanceError> {
+    if historical && raw.get("message").and_then(serde_json::Value::as_str).is_some()
+        && raw.get("summary") == raw.get("message")
+    {
+        if let Some(object) = raw.as_object_mut() {
+            object.remove("summary");
+        }
+    }
+    serde_json::from_value(raw)
+        .map_err(|error| AssistanceError::InternalConsistency(error.to_string()))
 }
 
 impl TryFrom<AssistanceViewRow> for AssistanceCaseView {
@@ -104,14 +124,18 @@ impl TryFrom<AssistanceViewRow> for AssistanceCaseView {
                 display_name: row.display_name,
             },
             requested_by_principal_id: row.requested_by_principal_id,
-            request: serde_json::from_value(row.request_payload)
-                .map_err(|error| AssistanceError::InternalConsistency(error.to_string()))?,
+            request: read_payload(
+                row.request_payload,
+                row.historical_slots.iter().any(|slot| slot == "request"),
+            )?,
             escalated_by_principal_id: row.escalated_by_principal_id,
             escalation: row
                 .escalation_payload
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|error| AssistanceError::InternalConsistency(error.to_string()))?,
+                .map(|raw| read_payload(
+                    raw,
+                    row.historical_slots.iter().any(|slot| slot == "escalation"),
+                ))
+                .transpose()?,
             resolved_by_principal_id: row.resolved_by_principal_id,
             resolution: row
                 .resolution_payload
@@ -240,6 +264,34 @@ const VIEW_SELECT: &str =
     "SELECT ac.assistance_case_id, ac.workflow_instance_id, ac.node_visit_id, ac.status,
             wi.domain_id, wd.definition_key, nd.node_id, nd.node_key, nd.display_name,
             ac.requested_by_principal_id, ac.request_payload,
+            CASE WHEN ac.request_payload ? 'summary' OR ac.escalation_payload ? 'summary'
+            THEN ARRAY(
+              SELECT x.slot
+              FROM (VALUES
+                ('request', ac.request_command_id, ac.requested_by_principal_id, ac.request_payload,
+                 ac.request_payload_digest, 'engine_sla_timer', 'sla-req:', 'REQUEST_WORKFLOW_ASSISTANCE',
+                 'ASSISTANCE_REQUESTED', 'OWNER_PENDING', jsonb_build_object('source','execution_policy')),
+                ('escalation', ac.escalation_command_id, ac.escalated_by_principal_id, ac.escalation_payload,
+                 ac.escalation_payload_digest, 'engine_sla_in_place_escalation', 'sla-esc:',
+                 'ESCALATE_WORKFLOW_ASSISTANCE_TO_HUMAN', 'ASSISTANCE_ESCALATED_TO_HUMAN', 'HUMAN_REQUIRED',
+                 jsonb_build_object('source','engine_sla_in_place_escalation','assistanceCaseId',ac.assistance_case_id))
+              ) AS x(slot, cmd, actor, body, digest, source, key_prefix, kind, event, new_status, receipt)
+              JOIN workflow_command_receipts r ON r.command_id=x.cmd AND r.principal_id=x.actor
+                AND r.command_type=x.kind AND r.receipt_status='COMPLETED'
+                AND r.response_status=200 AND r.response_body=x.receipt
+              JOIN workflow_events e ON e.command_id=x.cmd AND e.actor_principal_id=x.actor
+                AND e.workflow_instance_id=ac.workflow_instance_id AND e.event_type=x.event
+                AND e.source_node_visit_id=ac.node_visit_id AND e.target_node_visit_id=ac.node_visit_id
+                AND e.event_data->>'assistanceCaseId'=ac.assistance_case_id::text
+                AND e.event_data->>'newStatus'=x.new_status AND e.event_data->>'payloadDigest'=x.digest
+              JOIN workflow_timers t ON t.workflow_instance_id=ac.workflow_instance_id
+                AND t.node_visit_id=ac.node_visit_id AND t.timer_kind IN ('STEP_SLA','HR_ESCALATION_SLA')
+                AND t.id::text=x.body->'supportingPayload'->>'timerId'
+                AND t.timer_kind=x.body->'supportingPayload'->>'timerKind'
+                AND r.idempotency_key=x.key_prefix||t.id::text||':'||t.generation::text
+              WHERE x.body->'supportingPayload'->>'source'=x.source
+                AND x.body->'supportingPayload'->'inPlace'='true'::jsonb
+            ) ELSE ARRAY[]::text[] END AS historical_slots,
             ac.escalated_by_principal_id, ac.escalation_payload,
             ac.resolved_by_principal_id, ac.resolution_payload,
             wi.workflow_state_version, wi.current_node_visit_id,
@@ -610,5 +662,29 @@ mod tests {
         let value = serde_json::to_value(&absent).unwrap();
         assert!(value.get("ownerFollowup").is_none());
         assert!(value.get("ownerFollowupGap").is_none());
+    }
+}
+
+#[cfg(test)]
+mod historical_read_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_witnessed_identical_summary_is_read_compatible() {
+        let witness = json!({"source":"engine_sla_timer","timerKind":"STEP_SLA","inPlace":true});
+        let original = json!({"message":"Follow up","summary":"Follow up","supportingPayload":witness});
+        assert!(serde_json::from_value::<AssistancePayload>(original.clone()).is_err());
+        assert!(read_payload(original.clone(), false).is_err());
+        let view = read_payload(original.clone(), true).unwrap();
+        assert_eq!(view.message, "Follow up");
+        assert_eq!(view.supporting_payload, Some(witness));
+        let mut damaged = original.clone();
+        damaged["summary"] = json!("different");
+        assert!(read_payload(damaged, true).is_err());
+        let mut unknown = original;
+        unknown["extra"] = json!(true);
+        assert!(read_payload(unknown, true).is_err());
+        assert!(read_payload(json!({"message":"Current"}), false).is_ok());
     }
 }
