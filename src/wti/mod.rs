@@ -14,6 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 use wire::*;
+mod census;
 mod classify;
 mod database;
 mod facts;

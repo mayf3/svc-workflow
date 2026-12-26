@@ -399,7 +399,8 @@ impl Service {
             expected += 1
         }
         ensure!(events.len() == expected, "UNKNOWN");
-        let summary = json!({"workflowInstanceId":root_id,"eventIds":event_ids,"commandIds":commands,"nodeVisitIds":visit_ids,"activationIds":activation_ids,
+        let census = census::from_verified(&catalog, &members)?;
+        let summary = json!({"census":census,"workflowInstanceId":root_id,"eventIds":event_ids,"commandIds":commands,"nodeVisitIds":visit_ids,"activationIds":activation_ids,
     "submissionIds":submission_ids,"outbox":outbox,"deliveries":transfers,"calls":receipts,"fenced":fenced});
         let digests: Vec<_> = members
             .values()

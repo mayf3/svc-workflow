@@ -9,6 +9,18 @@ const LIMIT: usize = 1_048_576;
 pub(super) async fn previous(tx: &mut Tx<'_>) -> Result<Option<String>> {
     Ok(sqlx::query_scalar("SELECT digest FROM wti.seal a WHERE NOT EXISTS(SELECT FROM wti.seal b WHERE b.prior=a.digest)").fetch_optional(&mut **tx).await?)
 }
+// One domain and root per cluster. Each full cut advances all producers,
+// including empty producers. A stale cut may never fork the seal chain.
+fn same_predecessor(partitions: &[Value], previous: &Option<String>) -> Result<()> {
+    ensure!(
+        !partitions.is_empty()
+            && partitions
+                .iter()
+                .all(|p| p.get("previousSealDigest") == Some(&json!(previous))),
+        "CONFLICT"
+    );
+    Ok(())
+}
 fn page(
     sid: Uuid,
     partition: &Value,
@@ -31,7 +43,7 @@ fn pages(
     // Preserve wire-value metadata in the event. Large objects are paged
     // independently, with the first cursor exactly the committed object ID.
     for event in events.iter_mut() {
-        if encode(event)?.len() < LIMIT / 2 {
+        if encode(event)?.len() < census::DETACH_AT {
             continue;
         }
         for object in event["objects"].as_array_mut().context("objects")? {
@@ -213,10 +225,11 @@ impl Bound {
             "UNKNOWN"
         );
         let prev = previous(tx).await?;
-        ensure!(
-            self.result["manifest"]["partitions"][0]["previousSealDigest"] == json!(prev),
-            "CONFLICT"
-        );
+        let partitions = self.result["manifest"]["partitions"]
+            .as_array()
+            .context("UNKNOWN")?;
+        ensure!(partitions.len() == database::PRODUCERS.len(), "UNKNOWN");
+        same_predecessor(partitions, &prev)?;
         let result = json!({"seal":svc.seal.issue(&json!({"candidate":candidate,"localProofDigest":hash(candidate)?,"barrierVectorDigest":v,"closureDigest":d}))?});
         sqlx::query("INSERT INTO wti.seal(barrier,vector,digest,closure,data,prior) VALUES($1,$2,$3,$4,$5,$6)")
    .bind(self.barrier).bind(&v).bind(hash(&result["seal"])?).bind(d).bind(svc.vault.lock(&label,&encode(&result)?)?).bind(prev)
@@ -371,6 +384,8 @@ impl Service {
                 &mut all,
             )?);
         }
+        census::compare(&cut.summary["census"], &parts)?;
+        same_predecessor(&parts, &prev)?;
         let closed = cut.closed;
         let closure = json!({"protectedFromStart":true,"admissionClosed":closed,"drained":closed,"fenced":closed,"checkpointDigest":cut.checkpoint});
         let manifest = json!({"catalog":self.db.catalog,"partitions":parts,"obligations":cut.obligations,"closure":closure,"gaps":cut.gaps});
@@ -508,3 +523,7 @@ impl Service {
         outcome
     }
 }
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod tests;
