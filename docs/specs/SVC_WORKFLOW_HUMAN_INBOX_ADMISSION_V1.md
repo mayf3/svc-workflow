@@ -1,7 +1,15 @@
 ---
 spec_id: SVC_WORKFLOW_HUMAN_INBOX_ADMISSION_V1
 title: 本人收件箱准入、原案责任与完整读取
-status: proposed
+status: accepted
+accepted_by: "Codex Root under explicit owner delegation for inbox P0"
+accepted_date: "2026-12-26"
+accepted_at: "2026-12-26T10:14:15+00:00"
+accepted_proposal_head: 4d8d47233b11935544c21e50d6557a9fda94c317
+accepted_proposal_spec_sha256: 3cccea95bdddb0aa166ecab8369fdc9c06a06aec6706b7474d69c1062325e57a
+independent_proposal_review: "ACCEPT by independent-personal-history after revision"
+integration_base: aee0f428deba44e58dbd50f390b0ca944f3ff16a
+acceptance_scope: "Effective only on main after independent final-head review. No deployment."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -153,4 +161,4 @@ DOCS_FIRST_REQUIRED = YES
 ATOMIC_SPEC_IMPLEMENTATION_PERMITTED = NO
 ```
 
-候选为 proposed，须由独立审查者复核提案、由授权人接受，并在最终提交复核后合入主线才可据此实施。
+独立复审已通过提案，受托接受仅限本规范。最终头独立复核并合入主线后生效。业务实现另行验证，未授予部署权限。
