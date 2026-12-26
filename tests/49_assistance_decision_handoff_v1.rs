@@ -5,7 +5,7 @@
 //! Covers:
 //! 1. Non-personal TECHNICAL routing blocks `escalate-to-human` (422, 0 HUMAN_REQUIRED, 0 Q).
 //! 2. Verified PERSONAL_DECISION routing atomically creates Q (questionId == escalationEventId,
-//!    resolutionDueAt == escalatedAt + 24h) and surfaces ONLY to designated human H.
+//!    resolutionDueAt == escalationAt + 24h) and surfaces ONLY to designated human H.
 //! 3. Role isolation: agent/owner token rejected on `/decision-questions`; undesignated human
 //!    rejected (403/404); human token rejected on `/resolve` (401).
 //! 4. Signed confirmation proof verification: tampered digest/coords rejected (403); valid RS256
@@ -526,7 +526,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // 5c. Designated human H receives exact 1 actionable card with resolutionDueAt == escalatedAt + 24h!
+    // 5c. Bind the closed HG-005 escalation to the real case clock and command.
     let (st, q_page) = send_json(
         &app,
         Method::GET,
@@ -542,22 +542,34 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     let q_item = &items[0];
     let question_id = Uuid::parse_str(q_item["questionId"].as_str().unwrap()).unwrap();
     assert_eq!(q_item["sourceRevision"], 1);
-    let esc_at: DateTime<Utc> =
-        DateTime::parse_from_rfc3339(q_item["humanGateEscalation"]["escalatedAt"].as_str().unwrap())
-            .unwrap()
-            .into();
+    let esc_at: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT escalated_at FROM workflow_assistance_cases WHERE assistance_case_id=$1",
+    )
+    .bind(case_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let due_at: DateTime<Utc> = DateTime::parse_from_rfc3339(
         q_item["humanGateEscalation"]["resolutionDueAt"].as_str().unwrap(),
     )
     .unwrap()
     .into();
     assert_eq!(due_at, esc_at + Duration::hours(24));
+    let expected_gate = json!({
+        "version": 1, "escalationEventId": question_id, "assistanceCaseId": case_id,
+        "domainId": domain_id, "workflowInstanceId": instance_id, "nodeVisitId": visit_id,
+        "domainOwnerPrincipalId": owner_id, "recipientHumanPrincipalId": human_id,
+        "caseStatus": "HUMAN_REQUIRED", "escalationEventSequence": esc_ok["eventSequence"],
+        "workflowStateVersion": esc_ok["workflowStateVersion"],
+        "escalationAt": esc_at, "resolutionDueAt": due_at,
+    });
 
     let inbox = Inbox { app: &app, human: &human_tok, domain: domain_id, case: case_id, question: question_id };
     let open = inbox.read("open").await;
 
     // 6. ACC-ADH-003/004: Submit answer (tampered proof rejected, valid proof VERIFIED, replay idempotent, conflict 409).
     let req_id_1 = Uuid::new_v4();
+    let message_id = format!("msg-wb-1-{req_id_1}");
     let answer_text = "同意发布 🚀 质检报告";
     let digest_1 = compute_answer_digest(
         domain_id,
@@ -585,7 +597,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         1,
         req_id_1,
         &"f".repeat(64),
-        "msg-wb-1",
+        &message_id,
         "personal_workbench",
     );
     let (st, _) = send_json(
@@ -603,7 +615,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
             "action": "CHOOSE",
             "optionId": "approve_release",
             "answerText": answer_text,
-            "sourceMessageId": "msg-wb-1",
+            "sourceMessageId": message_id,
             "channel": "personal_workbench",
             "verifierAuthorityRef": bad_proof
         })),
@@ -623,7 +635,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         1,
         req_id_1,
         &digest_1,
-        "msg-wb-1",
+        &message_id,
         "personal_workbench",
     );
     let ans_payload = json!({
@@ -635,7 +647,7 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         "action": "CHOOSE",
         "optionId": "approve_release",
         "answerText": answer_text,
-        "sourceMessageId": "msg-wb-1",
+        "sourceMessageId": message_id,
         "channel": "personal_workbench",
         "verifierAuthorityRef": good_proof
     });
@@ -653,6 +665,26 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     let receipt_id =
         Uuid::parse_str(ans_ok["verifiedHumanAnswer"]["verificationReceiptId"].as_str().unwrap())
             .unwrap();
+    let (received, verified, jti): (DateTime<Utc>, DateTime<Utc>, String) = sqlx::query_as(
+        "SELECT r.created_at, a.verified_at, a.verifier_authority_jti
+         FROM workflow_decision_answers a JOIN workflow_decision_answer_requests r
+           ON r.question_id=a.question_id AND r.request_id=a.winning_request_id
+         WHERE a.verification_receipt_id=$1 AND r.request_id=$2",
+    )
+    .bind(receipt_id)
+    .bind(req_id_1)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    use sha2::{Digest, Sha256};
+    let expected_answer = json!({
+        "version": 1, "verificationReceiptId": receipt_id, "escalationEventId": question_id,
+        "assistanceCaseId": case_id, "domainId": domain_id, "workflowInstanceId": instance_id,
+        "nodeVisitId": visit_id, "humanPrincipalId": human_id, "sourceMessageId": message_id,
+        "channel": "personal_workbench", "receivedAt": received, "verifiedAt": verified,
+        "verifierAuthorityRef": format!("sha256:{:x}", Sha256::digest(jti.as_bytes())),
+        "verificationResult": "VERIFIED",
+    });
 
     let answered = inbox.read("verified_pending_resolution").await;
 
@@ -736,6 +768,8 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(rb_ok["status"], "VERIFIED");
+    assert_eq!(ans_ok, replay_ok);
+    assert_eq!(ans_ok, rb_ok);
 
     let unseen = Uuid::new_v4();
     let (st, rb_unk) = send_json(
@@ -778,10 +812,13 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(res_before["status"], "AWAITING_RESOLUTION");
 
-    let (st, res_owner) = send_json(
+    let resolve_url = format!(
+        "/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}/answers/{req_id_1}/resolve"
+    );
+    let resolve = || send_json(
         &app,
         Method::POST,
-        &format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}/answers/{req_id_1}/resolve"),
+        &resolve_url,
         &owner_tok,
         Some("owner-resolve-linked-1"),
         Some(json!({
@@ -789,8 +826,9 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
             "verificationReceiptId": receipt_id,
             "resolution": { "message": "已依本人授权解案并继续发布" }
         })),
-    )
-    .await;
+    );
+    let (st, res_owner) = resolve().await;
+    assert_eq!(resolve().await, (StatusCode::OK, res_owner.clone()));
     assert_eq!(st, StatusCode::OK, "owner resolve failed: {res_owner}");
     assert_eq!(res_owner["status"], "RESOLVED");
     assert_eq!(
@@ -814,8 +852,60 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
         receipt_id.to_string()
     );
 
+    let (event_id, command_id, sequence, version): (Uuid, Uuid, i32, i32) = sqlx::query_as(
+        "SELECT e.event_id, e.command_id, e.event_sequence, e.new_workflow_state_version
+         FROM workflow_events e JOIN workflow_assistance_cases c
+           ON c.resolution_command_id=e.command_id
+         WHERE c.assistance_case_id=$1 AND e.event_type='ASSISTANCE_RESOLVED'",
+    )
+    .bind(case_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let expected_link = json!({
+        "version": 1, "verificationReceiptId": receipt_id, "escalationEventId": question_id,
+        "assistanceCaseId": case_id, "domainId": domain_id, "workflowInstanceId": instance_id,
+        "nodeVisitId": visit_id, "resolutionEventId": event_id, "resolutionCommandId": command_id,
+        "resolverPrincipalId": owner_id, "resolutionEventSequence": sequence,
+        "workflowStateVersion": version,
+    });
+    // Only report which projections drifted, never print the verifier proof on failure.
+    let matches = [
+        q_item["humanGateEscalation"] == expected_gate,
+        ans_ok["verifiedHumanAnswer"] == expected_answer,
+        res_owner["humanGateResolutionLink"] == expected_link,
+        res_after == json!({"status":"RESOLVED","humanGateResolutionLink":expected_link}),
+    ];
+    assert_eq!(
+        matches, [true; 4],
+        "HG-005 escalation, winner, resolve, readback"
+    );
     let resolved = inbox.read("resolved").await;
     assert_eq!([open, answered, resolved], [(Some(1), Some(1)), (None, None), (None, None)]);
+
+    // Fault injection after the genuine commit. A link pointing at the
+    // escalation Event must fail both read paths, including receipt replay.
+    sqlx::query(
+        "UPDATE workflow_decision_resolution_links SET resolve_event_id = question_id
+         WHERE question_id = $1 AND verification_receipt_id = $2",
+    )
+    .bind(question_id)
+    .bind(receipt_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (st, broken) = send_json(
+        &app,
+        Method::GET,
+        &format!("/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}/answers/{req_id_1}/resolution"),
+        &human_tok,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(broken.get("humanGateResolutionLink").is_none());
+    assert_eq!(resolve().await.0, StatusCode::SERVICE_UNAVAILABLE);
 
     // 8. Revoking human designation immediately invalidates reads (403/404).
     let (st, _) = send_json(
@@ -981,13 +1071,14 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
 
     // Human answers rev 1 with opt_a.
     let req_v1 = Uuid::new_v4();
+    let message_v1 = format!("msg-rev-1-{req_v1}");
     let ans_digest_v1 = compute_answer_digest(
         domain_id, instance_id, visit_id, case_id, question_id, 1, human_id,
         "CHOOSE", Some("opt_a"), "先选 A",
     ).unwrap();
     let proof_v1 = sign_confirmation_proof(
         &jwks.key_pair, human_id, domain_id, instance_id, visit_id, case_id,
-        question_id, 1, req_v1, &ans_digest_v1, "msg-rev-1", "personal_workbench",
+        question_id, 1, req_v1, &ans_digest_v1, &message_v1, "personal_workbench",
     );
     let (st, a1) = send_json(
         &app,
@@ -1004,7 +1095,7 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
             "action": "CHOOSE",
             "optionId": "opt_a",
             "answerText": "先选 A",
-            "sourceMessageId": "msg-rev-1",
+            "sourceMessageId": message_v1,
             "channel": "personal_workbench",
             "verifierAuthorityRef": proof_v1
         })),
@@ -1041,6 +1132,7 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
     ).await;
     assert_eq!(st, StatusCode::OK, "supersede failed: {q2}");
     assert_eq!(q2["sourceRevision"], 2);
+    assert_eq!(q2["humanGateEscalation"], q1["humanGateEscalation"]);
     assert_eq!(q2["humanGateEscalation"]["resolutionDueAt"].as_str().unwrap(), due_v1);
 
     let renewed = inbox.read("renewed_v2").await;
@@ -1107,13 +1199,14 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
 
     // Submitting a fresh answer on rev 2 with opt_c succeeds!
     let req_v2 = Uuid::new_v4();
+    let message_v2 = format!("msg-rev-2-{req_v2}");
     let ans_digest_v2 = compute_answer_digest(
         domain_id, instance_id, visit_id, case_id, question_id, 2, human_id,
         "CHOOSE", Some("opt_c"), "改选方案 C",
     ).unwrap();
     let proof_v2 = sign_confirmation_proof(
         &jwks.key_pair, human_id, domain_id, instance_id, visit_id, case_id,
-        question_id, 2, req_v2, &ans_digest_v2, "msg-rev-2", "personal_workbench",
+        question_id, 2, req_v2, &ans_digest_v2, &message_v2, "personal_workbench",
     );
     let (st, a2) = send_json(
         &app,
@@ -1130,7 +1223,7 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
             "action": "CHOOSE",
             "optionId": "opt_c",
             "answerText": "改选方案 C",
-            "sourceMessageId": "msg-rev-2",
+            "sourceMessageId": message_v2,
             "channel": "personal_workbench",
             "verifierAuthorityRef": proof_v2
         })),

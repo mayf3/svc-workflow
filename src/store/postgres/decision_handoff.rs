@@ -123,12 +123,18 @@ pub struct SupersedeQuestionRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HumanGateEscalationSummary {
+    pub version: u8,
     pub domain_id: Uuid,
     pub workflow_instance_id: Uuid,
     pub node_visit_id: Uuid,
     pub assistance_case_id: Uuid,
     pub escalation_event_id: Uuid,
-    pub escalated_at: DateTime<Utc>,
+    pub domain_owner_principal_id: Uuid,
+    pub recipient_human_principal_id: Uuid,
+    pub case_status: String,
+    pub escalation_event_sequence: i32,
+    pub workflow_state_version: i32,
+    pub escalation_at: DateTime<Utc>,
     pub resolution_due_at: DateTime<Utc>,
 }
 
@@ -168,18 +174,23 @@ pub struct SubmitDecisionAnswerRequest {
     pub verifier_authority_ref: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct VerifiedHumanAnswerEnvelope {
+    pub version: i16,
     pub verification_receipt_id: Uuid,
+    pub escalation_event_id: Uuid,
+    pub assistance_case_id: Uuid,
+    pub domain_id: Uuid,
+    pub workflow_instance_id: Uuid,
+    pub node_visit_id: Uuid,
     pub human_principal_id: Uuid,
-    pub action: String,
-    pub option_id: Option<String>,
-    pub answer_text: String,
     pub source_message_id: String,
     pub channel: String,
-    pub verifier_authority_jti: String,
+    pub received_at: DateTime<Utc>,
     pub verified_at: DateTime<Utc>,
+    pub verifier_authority_ref: String,
+    pub verification_result: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -201,16 +212,21 @@ pub struct ResolveWithAnswerRequest {
     pub resolution: AssistancePayload,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct HumanGateResolutionLinkView {
-    pub question_id: Uuid,
+    pub version: i16,
     pub verification_receipt_id: Uuid,
+    pub escalation_event_id: Uuid,
     pub assistance_case_id: Uuid,
-    pub resolve_command_id: Uuid,
-    pub resolve_event_id: Uuid,
-    pub resolved_by_principal_id: Uuid,
-    pub resolved_at: DateTime<Utc>,
+    pub domain_id: Uuid,
+    pub workflow_instance_id: Uuid,
+    pub node_visit_id: Uuid,
+    pub resolution_command_id: Uuid,
+    pub resolution_event_id: Uuid,
+    pub resolver_principal_id: Uuid,
+    pub resolution_event_sequence: i32,
+    pub workflow_state_version: i32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -716,7 +732,9 @@ pub(crate) async fn create_question_on_tx(
 }
 
 mod actionable;
+mod human_gate;
 pub use actionable::{get_decision_question, list_decision_questions};
+use human_gate::{incomplete_gate, load_resolution_link, load_verified_answer_by_receipt};
 
 /// CTR-ADH-002 & `QuestionRevision.lean`: Owner supersedes current revision `v -> v + 1`,
 /// retiring `v` while preserving any committed answer on `v` and keeping `resolution_due_at` unchanged.
@@ -750,10 +768,9 @@ pub async fn supersede_decision_question(
 
     let mut tx = pool.begin().await.map_err(storage_err)?;
     super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
-    let row: Option<(Uuid, Uuid, Uuid, i32, i32, String, DateTime<Utc>, DateTime<Utc>)> =
+    let row: Option<(Uuid, i32, i32, String)> =
         sqlx::query_as(
-            "SELECT q.domain_id, q.workflow_instance_id, q.node_visit_id, q.current_revision,
-                    wi.workflow_state_version, c.status, q.escalation_at, q.resolution_due_at
+            "SELECT q.domain_id, q.current_revision, wi.workflow_state_version, c.status
              FROM workflow_decision_questions q
              JOIN workflow_assistance_cases c ON c.assistance_case_id = q.assistance_case_id
              JOIN workflow_instances wi ON wi.workflow_instance_id = q.workflow_instance_id
@@ -768,8 +785,7 @@ pub async fn supersede_decision_question(
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage_err)?;
-    let Some((domain_id, instance_id, visit_id, current_rev, version, status, esc_at, due_at)) = row
-    else {
+    let Some((domain_id, current_rev, version, status)) = row else {
         return Err(ApiError::new(
             axum::http::StatusCode::NOT_FOUND,
             "decision_question_not_found",
@@ -894,25 +910,9 @@ pub async fn supersede_decision_question(
         ));
     }
 
+    let view = actionable::published_revision(&mut tx, question_id, next_rev, published_at).await?;
     tx.commit().await.map_err(storage_err)?;
-    Ok(DecisionQuestionView {
-        question_id,
-        source_revision: next_rev,
-        human_gate_escalation: HumanGateEscalationSummary {
-            domain_id,
-            workflow_instance_id: instance_id,
-            node_visit_id: visit_id,
-            assistance_case_id: case_id,
-            escalation_event_id: question_id,
-            escalated_at: esc_at,
-            resolution_due_at: due_at,
-        },
-        classification: "PERSONAL_DECISION",
-        prompt: req.prompt,
-        options: req.options,
-        evidence_summary: req.evidence_summary,
-        verified_at: published_at,
-    })
+    Ok(view)
 }
 
 /// CTR-ADH-003 & CTR-ADH-004: Atomic single-slot verified answer reception (`|W(Q,v)| <= 1`).
@@ -1107,7 +1107,9 @@ pub async fn submit_decision_answer(
             && prev.verifier_authority_jti == proof.jti;
         if same_semantic && prev.outcome == "VERIFIED" {
             if let Some(rid) = prev.verification_receipt_id {
-                let ans = load_verified_answer_by_receipt(&mut tx, rid).await?;
+                let ans =
+                    load_verified_answer_by_receipt(&mut tx, question_id, req.request_id, rid)
+                        .await?;
                 tx.commit().await.map_err(storage_err)?;
                 return Ok(SubmitDecisionAnswerResponse {
                     status: "VERIFIED",
@@ -1176,18 +1178,10 @@ pub async fn submit_decision_answer(
     struct WinningAnswer {
         verification_receipt_id: Uuid,
         human_principal_id: Uuid,
-        action: String,
-        option_id: Option<String>,
-        answer_text: String,
         answer_digest: String,
-        source_message_id: String,
-        channel: String,
-        verifier_authority_jti: String,
-        verified_at: DateTime<Utc>,
     }
     let existing_slot: Option<WinningAnswer> = sqlx::query_as(
-        "SELECT verification_receipt_id, human_principal_id, action, option_id, answer_text,
-                answer_digest, source_message_id, channel, verifier_authority_jti, verified_at
+        "SELECT verification_receipt_id, human_principal_id, answer_digest
          FROM workflow_decision_answers
          WHERE question_id = $1 AND source_revision = $2",
     )
@@ -1222,6 +1216,13 @@ pub async fn submit_decision_answer(
             .execute(&mut *tx)
             .await
             .map_err(storage_err)?;
+            let ans = load_verified_answer_by_receipt(
+                &mut tx,
+                question_id,
+                req.request_id,
+                winner.verification_receipt_id,
+            )
+            .await?;
             tx.commit().await.map_err(storage_err)?;
             return Ok(SubmitDecisionAnswerResponse {
                 status: "VERIFIED",
@@ -1229,17 +1230,7 @@ pub async fn submit_decision_answer(
                 source_revision: req.source_revision,
                 request_id: req.request_id,
                 answer_digest,
-                verified_human_answer: VerifiedHumanAnswerEnvelope {
-                    verification_receipt_id: winner.verification_receipt_id,
-                    human_principal_id: winner.human_principal_id,
-                    action: winner.action,
-                    option_id: winner.option_id,
-                    answer_text: winner.answer_text,
-                    source_message_id: winner.source_message_id,
-                    channel: winner.channel,
-                    verifier_authority_jti: winner.verifier_authority_jti,
-                    verified_at: winner.verified_at,
-                },
+                verified_human_answer: ans,
             });
         }
         // Conflicting answer on the same revision: record durable CONFLICT and preserve first winner!
@@ -1274,13 +1265,12 @@ pub async fn submit_decision_answer(
 
     // 4. First valid answer on (Q, v): insert winning slot + VERIFIED request row atomically.
     let receipt_id = Uuid::new_v4();
-    let verified_at: DateTime<Utc> = sqlx::query_scalar(
+    sqlx::query(
         "INSERT INTO workflow_decision_answers
             (question_id, source_revision, verification_receipt_id, human_principal_id,
              action, option_id, answer_text, answer_digest, winning_request_id,
              source_message_id, channel, verifier_authority_jti)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         RETURNING verified_at",
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
     .bind(question_id)
     .bind(req.source_revision)
@@ -1294,7 +1284,7 @@ pub async fn submit_decision_answer(
     .bind(&req.source_message_id)
     .bind(&req.channel)
     .bind(&proof.jti)
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await
     .map_err(storage_err)?;
 
@@ -1321,6 +1311,8 @@ pub async fn submit_decision_answer(
     .await
     .map_err(storage_err)?;
 
+    let ans =
+        load_verified_answer_by_receipt(&mut tx, question_id, req.request_id, receipt_id).await?;
     tx.commit().await.map_err(storage_err)?;
 
     Ok(SubmitDecisionAnswerResponse {
@@ -1329,55 +1321,7 @@ pub async fn submit_decision_answer(
         source_revision: req.source_revision,
         request_id: req.request_id,
         answer_digest,
-        verified_human_answer: VerifiedHumanAnswerEnvelope {
-            verification_receipt_id: receipt_id,
-            human_principal_id,
-            action: req.action,
-            option_id: req.option_id,
-            answer_text: req.answer_text,
-            source_message_id: req.source_message_id,
-            channel: req.channel,
-            verifier_authority_jti: proof.jti,
-            verified_at,
-        },
-    })
-}
-
-async fn load_verified_answer_by_receipt(
-    tx: &mut Transaction<'_, Postgres>,
-    receipt_id: Uuid,
-) -> Result<VerifiedHumanAnswerEnvelope, ApiError> {
-    #[derive(FromRow)]
-    struct Row {
-        verification_receipt_id: Uuid,
-        human_principal_id: Uuid,
-        action: String,
-        option_id: Option<String>,
-        answer_text: String,
-        source_message_id: String,
-        channel: String,
-        verifier_authority_jti: String,
-        verified_at: DateTime<Utc>,
-    }
-    let row: Row = sqlx::query_as(
-        "SELECT verification_receipt_id, human_principal_id, action, option_id, answer_text,
-                source_message_id, channel, verifier_authority_jti, verified_at
-         FROM workflow_decision_answers WHERE verification_receipt_id = $1",
-    )
-    .bind(receipt_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(storage_err)?;
-    Ok(VerifiedHumanAnswerEnvelope {
-        verification_receipt_id: row.verification_receipt_id,
-        human_principal_id: row.human_principal_id,
-        action: row.action,
-        option_id: row.option_id,
-        answer_text: row.answer_text,
-        source_message_id: row.source_message_id,
-        channel: row.channel,
-        verifier_authority_jti: row.verifier_authority_jti,
-        verified_at: row.verified_at,
+        verified_human_answer: ans,
     })
 }
 
@@ -1464,7 +1408,8 @@ pub async fn readback_decision_answer(
     };
     if r.outcome == "VERIFIED" {
         if let Some(rid) = r.verification_receipt_id {
-            let ans = load_verified_answer_by_receipt(&mut tx, rid).await?;
+            let ans =
+                load_verified_answer_by_receipt(&mut tx, question_id, request_id, rid).await?;
             let resp = SubmitDecisionAnswerResponse {
                 status: "VERIFIED",
                 question_id,
@@ -1475,7 +1420,7 @@ pub async fn readback_decision_answer(
             };
             return Ok((
                 axum::http::StatusCode::OK,
-                serde_json::to_value(resp).unwrap_or_default(),
+                serde_json::to_value(resp).map_err(|_| incomplete_gate())?,
             ));
         }
     }
@@ -1505,6 +1450,8 @@ pub async fn resolve_with_decision_answer(
            ON r.question_id = q.question_id AND r.request_id = $3
          JOIN workflow_decision_answers a
            ON a.verification_receipt_id = r.verification_receipt_id
+          AND a.question_id = r.question_id AND a.source_revision = r.source_revision
+          AND a.human_principal_id = r.human_principal_id AND a.answer_digest = r.answer_digest
          WHERE q.assistance_case_id = $1
            AND q.question_id = $2
            AND r.outcome = 'VERIFIED'
@@ -1554,18 +1501,40 @@ pub async fn resolve_with_decision_answer(
 
     if inserted_receipt.is_none() {
         // Idempotent replay check
-        let prev: Option<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
-            "SELECT request_hash, receipt_status::text, response_body
+        let prev: Option<(Uuid, String, Option<serde_json::Value>)> = sqlx::query_as(
+            "SELECT command_id, request_hash, response_body
              FROM workflow_command_receipts
-             WHERE principal_id = $1 AND idempotency_key = $2",
+             WHERE principal_id = $1 AND idempotency_key = $2
+               AND command_type = 'RESOLVE_WORKFLOW_ASSISTANCE'
+               AND receipt_status = 'COMPLETED' AND response_status = 200",
         )
         .bind(owner_principal_id)
         .bind(&idempotency_key)
         .fetch_optional(&mut *tx)
         .await
         .map_err(storage_err)?;
-        if let Some((prev_hash, status, Some(body))) = prev {
-            if prev_hash == request_hash && status == "COMPLETED" {
+        if let Some((previous, prev_hash, Some(mut body))) = prev {
+            if prev_hash == request_hash {
+                // A retained receipt may predate HG-005. Preserve the original
+                // command response and re-read its link without rewriting history.
+                let link = load_resolution_link(
+                    &mut tx,
+                    case_id,
+                    question_id,
+                    req.verification_receipt_id,
+                    None,
+                )
+                .await?
+                .ok_or_else(incomplete_gate)?;
+                if link.resolution_command_id != previous
+                    || link.resolver_principal_id != owner_principal_id
+                {
+                    return Err(incomplete_gate());
+                }
+                let stored = body
+                    .get_mut("humanGateResolutionLink")
+                    .ok_or_else(incomplete_gate)?;
+                *stored = serde_json::to_value(link).map_err(|_| incomplete_gate())?;
                 return Ok(body);
             }
         }
@@ -1588,12 +1557,11 @@ pub async fn resolve_with_decision_answer(
         .await
         .map_err(ApiError::from_assistance)?;
 
-    let resolved_at: DateTime<Utc> = sqlx::query_scalar(
+    sqlx::query(
         "INSERT INTO workflow_decision_resolution_links
             (question_id, verification_receipt_id, assistance_case_id,
              resolve_command_id, resolve_event_id, resolved_by_principal_id)
-         VALUES ($1,$2,$3,$4,$5,$6)
-         RETURNING resolved_at",
+         VALUES ($1,$2,$3,$4,$5,$6)",
     )
     .bind(question_id)
     .bind(req.verification_receipt_id)
@@ -1601,27 +1569,28 @@ pub async fn resolve_with_decision_answer(
     .bind(command_id)
     .bind(resolve_event_id)
     .bind(owner_principal_id)
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await
     .map_err(storage_err)?;
 
+    let link = load_resolution_link(
+        &mut tx,
+        case_id,
+        question_id,
+        req.verification_receipt_id,
+        Some(command_id),
+    )
+    .await?
+    .ok_or_else(incomplete_gate)?;
     let body = serde_json::json!({
         "status": "RESOLVED",
         "assistance": result,
-        "humanGateResolutionLink": HumanGateResolutionLinkView {
-            question_id,
-            verification_receipt_id: req.verification_receipt_id,
-            assistance_case_id: case_id,
-            resolve_command_id: command_id,
-            resolve_event_id,
-            resolved_by_principal_id: owner_principal_id,
-            resolved_at,
-        }
+        "humanGateResolutionLink": link,
     });
 
     let response_digest = compute_json_digest(&body)
         .map_err(|_| ApiError::bad_request("digest_error", "failed to hash resolve response"))?;
-    sqlx::query(
+    let completed = sqlx::query(
         "UPDATE workflow_command_receipts
          SET receipt_status = 'COMPLETED', response_status = 200,
              response_body = $2, response_digest = $3, completed_at = now()
@@ -1633,6 +1602,9 @@ pub async fn resolve_with_decision_answer(
     .execute(&mut *tx)
     .await
     .map_err(storage_err)?;
+    if completed.rows_affected() != 1 {
+        return Err(incomplete_gate());
+    }
 
     tx.commit().await.map_err(storage_err)?;
     Ok(body)
@@ -1652,47 +1624,18 @@ pub async fn get_decision_resolution(
         .filter(|r| r.outcome == "VERIFIED")
         .and_then(|r| r.verification_receipt_id);
 
-    #[derive(FromRow)]
-    struct LinkRow {
-        question_id: Uuid,
-        verification_receipt_id: Uuid,
-        assistance_case_id: Uuid,
-        resolve_command_id: Uuid,
-        resolve_event_id: Uuid,
-        resolved_by_principal_id: Uuid,
-        resolved_at: DateTime<Utc>,
-    }
-    let link: Option<LinkRow> = sqlx::query_as(
-        "SELECT l.question_id, l.verification_receipt_id, l.assistance_case_id,
-                l.resolve_command_id, l.resolve_event_id, l.resolved_by_principal_id, l.resolved_at
-         FROM workflow_decision_resolution_links l
-         WHERE l.question_id = $1 AND l.verification_receipt_id = $2 AND l.assistance_case_id = $3",
-    )
-    .bind(question_id)
-    .bind(receipt)
-    .bind(case_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage_err)?;
-
-    match link {
-        Some(l) => Ok(DecisionResolutionResponse {
-            status: "RESOLVED",
-            human_gate_resolution_link: Some(HumanGateResolutionLinkView {
-                question_id: l.question_id,
-                verification_receipt_id: l.verification_receipt_id,
-                assistance_case_id: l.assistance_case_id,
-                resolve_command_id: l.resolve_command_id,
-                resolve_event_id: l.resolve_event_id,
-                resolved_by_principal_id: l.resolved_by_principal_id,
-                resolved_at: l.resolved_at,
-            }),
-        }),
-        None => Ok(DecisionResolutionResponse {
-            status: "AWAITING_RESOLUTION",
-            human_gate_resolution_link: None,
-        }),
-    }
+    let link = match receipt {
+        Some(id) => load_resolution_link(&mut tx, case_id, question_id, id, None).await?,
+        None => None,
+    };
+    Ok(DecisionResolutionResponse {
+        status: if link.is_some() {
+            "RESOLVED"
+        } else {
+            "AWAITING_RESOLUTION"
+        },
+        human_gate_resolution_link: link,
+    })
 }
 
 #[cfg(test)]

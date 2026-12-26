@@ -91,17 +91,9 @@ impl Publication {
             None => Ok(None),
             Some((rev, hash, at)) if rev == current && hash == self.request => {
                 // A stale/answered question cannot become actionable on ACK loss.
-                let row = sqlx::query_as::<_, actionable::Question>(
-                    "SELECT * FROM workflow_live_decision_questions
-                     WHERE question_id = $1 AND source_revision = $2 AND NOT answered",
-                )
-                .bind(question)
-                .bind(rev)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(storage_err)?
-                .ok_or_else(conflict)?;
-                Ok(Some(row.view(at)))
+                actionable::published_revision(tx, question, rev, at)
+                    .await
+                    .map(Some)
             }
             _ => Err(conflict()),
         }
