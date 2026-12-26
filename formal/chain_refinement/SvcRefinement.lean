@@ -357,3 +357,285 @@ theorem resolutionAnchor {l : Lane} (ok : Complete l) {r : Row}
     command.symm.trans (congrArg Resolution.command join.symm),
     (principal.trans actorEq).trans (congrArg Resolution.owner join.symm),
     (seq.trans v).trans atFour.symm⟩
+
+/-! Decoding is total and fallible. A missing key never stands for JSON null.
+    Parsing belongs to the trusted observation boundary. The typed proof above
+    starts at the resulting rows and independently projected claims. -/
+namespace Read
+
+def field (x : Json) (k : String) : Option Json := (x.getObjVal? k).toOption
+
+def text (x : Json) (k : String) : Option String := do
+  let s ← (← field x k).getStr?.toOption
+  guard (s.toList.any (fun c => c > ' '))
+  pure s
+
+def number (x : Json) (k : String) : Option Nat := do
+  let n ← (← field x k).getNat?.toOption
+  guard (n ≤ 9007199254740991)
+  pure n
+
+def hex (s : String) (n : Nat) : Bool :=
+  s.length == n && s.toList.all (fun c => c.isDigit || (c >= 'a' && c <= 'f'))
+
+def uuid (x : Json) (k : String) : Option String := do
+  let s ← text x k
+  let [a,b,c,d,e] := s.splitOn "-" | none
+  guard (hex a 8 && hex b 4 && hex c 4 && hex d 4 && hex e 12)
+  guard (s != "00000000-0000-0000-0000-000000000000")
+  pure s
+
+def nullable (x : Json) (k : String) : Option (Option String) := do
+  if (← field x k) == Json.null then pure none else some <$> uuid x k
+
+def array (x : Json) (k : String) : Option (List Json) := do
+  pure (← (← field x k).getArr?.toOption).toList
+
+def objectText (x : Json) (k : String) : Option Json := do
+  (Json.parse (← text x k)).toOption
+
+def row (x : Json) : Option Row :=
+  Row.mk <$> uuid x "domain_id"
+    <*> uuid x "workflow_instance_id"
+    <*> nullable x "source_node_visit_id"
+    <*> uuid x "target_node_visit_id"
+    <*> nullable x "submission_id"
+    <*> uuid x "event_id"
+    <*> uuid x "command_id"
+    <*> text x "event_type"
+    <*> text x "command_type"
+    <*> uuid x "actor_principal_id"
+    <*> uuid x "principal_id"
+    <*> number x "old_workflow_state_version"
+    <*> number x "version"
+    <*> number x "event_sequence"
+    <*> text x "receipt_status"
+    <*> number x "response_status"
+
+/-- Convert a producer's UTC timestamp to a lexicographically ordered
+    nanosecond key. Calendar validity is a precondition of the source data. -/
+def timeKey (x : Json) (k : String) : Option String := do
+  let raw ← text x k
+  let [body,""] := raw.splitOn "Z" | none
+  let (stamp,frac) ← match body.splitOn "." with
+    | [base] => some (base,"")
+    | [base,ns] => if ns.isEmpty then none else some (base,ns)
+    | _ => none
+  let [day,clock] := stamp.splitOn "T" | none
+  let [y,m,d] := day.splitOn "-" | none
+  let [h,i,s] := clock.splitOn ":" | none
+  guard (y.length == 4 && [m,d,h,i,s].all (fun a => a.length == 2))
+  guard (frac.length ≤ 9)
+  let digits := y ++ m ++ d ++ h ++ i ++ s ++ frac
+  guard (digits.toList.all Char.isDigit)
+  pure (digits ++ String.intercalate "" (List.replicate (9 - frac.length) "0"))
+
+
+def eqText (x : Json) (k expected : String) : Bool := text x k == some expected
+
+def eqNum (x : Json) (k : String) (n : Nat) : Bool := number x k == some n
+
+/-- A pair of missing values is never an identity match. -/
+def both (x y : Option String) : Bool :=
+  match x, y with
+  | some a, some b => a == b
+  | _, _ => false
+
+def scope (x : Json) : Option Scope :=
+  Scope.mk <$> uuid x "domainId" <*> uuid x "workflowInstanceId" <*> uuid x "nodeVisitId"
+    <*> uuid x "assistanceCaseId" <*> uuid x "escalationEventId"
+
+def answer (x : Json) (subject : String) : Option Answer :=
+  let q := Scope.mk <$> uuid x "domain_id" <*> uuid x "workflow_instance_id" <*> uuid x "node_visit_id"
+    <*> uuid x "assistance_case_id" <*> uuid x "question_id"
+  Answer.mk <$> q <*> number x "source_revision" <*> uuid x subject <*> uuid x "request_id"
+    <*> text x "answer_digest" <*> text x "source_message_id" <*> text x "channel"
+
+def verified (outer inner : Json) : Option Answer := do
+  let q ← scope inner
+  guard (eqNum inner "version" 1 && eqText outer "status" "VERIFIED" &&
+    eqText inner "verificationResult" "VERIFIED" && eqText outer "questionId" q.question)
+  Answer.mk q <$> number outer "sourceRevision" <*> uuid inner "humanPrincipalId"
+    <*> uuid outer "requestId" <*> text outer "answerDigest"
+    <*> text inner "sourceMessageId" <*> text inner "channel"
+
+def fence (x : Json) : Option Authority :=
+  Authority.mk <$> uuid x "domain_id" <*> uuid x "owner" <*> number x "epoch"
+
+def resolution (x : Json) : Option Resolution := do
+  guard (eqNum x "version" 1 && eqNum x "workflowStateVersion" 4)
+  Resolution.mk <$> uuid x "resolutionCommandId" <*> uuid x "resolutionEventId"
+    <*> uuid x "resolverPrincipalId" <*> number x "resolutionEventSequence"
+
+def persisted (x : Json) : Option Resolution := do
+  guard (eqNum x "new_workflow_state_version" 4)
+  Resolution.mk <$> uuid x "resolve_command_id" <*> uuid x "resolve_event_id"
+    <*> uuid x "resolved_by_principal_id" <*> number x "event_sequence"
+
+def chronology (esc questionRow ack : Json) : Option Unit := do
+  let issued ← timeKey esc "escalationAt"
+  let seen ← timeKey questionRow "verifiedAt"
+  let received ← timeKey ack "receivedAt"
+  let checked ← timeKey ack "verifiedAt"
+  guard (issued ≤ seen ∧ seen ≤ received ∧ received ≤ checked)
+
+def chosen (original questionRow : Json) : Option Unit := do
+  let choice ← text original "option_id"
+  guard (choice != "DECLINE" && eqText original "action" "CHOOSE")
+  let options ← (← array questionRow "options").mapM (fun a => text a "optionId")
+  guard (choice ∈ options ∧ options.Nodup)
+
+def question (lane original questionRow ack : Json) (a : Answer) : Option Authority := do
+  let esc ← field questionRow "humanGateEscalation"
+  guard (eqNum esc "version" 1 && eqText esc "caseStatus" "HUMAN_REQUIRED" &&
+    eqNum esc "escalationEventSequence" 3 && eqNum esc "workflowStateVersion" 3 &&
+    eqText questionRow "classification" "PERSONAL_DECISION" &&
+    eqText questionRow "questionId" a.scope.question &&
+    eqText esc "recipientHumanPrincipalId" a.human &&
+    eqNum questionRow "sourceRevision" a.revision && a.revision == 1)
+  guard (scope esc = some a.scope)
+  let frozen ← objectText original "escalation_json"
+  guard (eqNum frozen "escalationEventSequence" 3 &&
+    both (text frozen "escalationAt") (text esc "escalationAt"))
+  chronology esc questionRow ack
+  chosen original questionRow
+  let birth ← field lane "m5"
+  guard ((← number birth "designationEpoch") > 0)
+  Authority.mk a.scope.domain <$> uuid esc "domainOwnerPrincipalId" <*> number birth "eligibilityEpoch"
+
+def identity (token : Json) (human use : String) (maxLife : Nat) : Bool :=
+  eqText token "iss" "auth-service" && eqText token "aud" "svc-workflow" &&
+  eqText token "principal_type" "human" && eqText token "token_use" use &&
+  eqText token "sub" human && (number token "lifetime").any (fun n => 0 < n && n ≤ maxLife)
+
+def claimant (lane outbox : Json) : Option Answer := do
+  let a ← answer outbox "human_principal_id"
+  guard (eqText lane "instance" a.scope.instanceId && a.channel == "personal_workbench" &&
+    hex a.digest 64 && eqText outbox "receipt_protocol" "hg005-v1" &&
+    eqText outbox "status" "verified" && eqNum outbox "outbound_sends" 1)
+  let reader ← field lane "humanReader"
+  guard (identity reader a.human "workflow_decision_human" 300 &&
+    eqText lane "sessionHuman" a.human &&
+    eqText reader "scope" "workflow.decision.answer workflow.decision.read")
+  pure a
+
+def proof (lane winner ack : Json) (a : Answer) : Option Answer := do
+  let token ← field lane "auth"
+  let ref ← text token "reference"
+  guard (identity token a.human "decision_confirmation" 120 &&
+    eqText winner "reference" ref && eqText ack "verifierAuthorityRef" ref)
+  answer token "sub"
+
+def evidence (lane : Json) : Option Evidence := do
+  let outbox ← field lane "local"
+  let a ← claimant lane outbox
+  let winner ← field lane "winner"
+  let outer ← field lane "verified"
+  let ack ← field outer "verifiedHumanAnswer"
+  let link ← field lane "link"
+  let [lo,hi] ← array lane "fences" | none
+  Evidence.mk a <$> proof lane winner ack a <*> answer winner "sub" <*> verified outer ack
+    <*> uuid outbox "verification_receipt_id" <*> uuid ack "verificationReceiptId"
+    <*> uuid link "verificationReceiptId" <*> scope link <*> resolution link
+    <*> (field lane "resolutionRow" >>= persisted)
+    <*> (field lane "question" >>= fun q => question lane outbox q ack a)
+    <*> fence lo <*> fence hi
+
+def submission (x : Json) (version : Nat) (tag role : String) : Option Submission := do
+  guard (eqNum x "version" version && eqText x "step" tag && eqText x "role" role &&
+    eqText x "judgment" "business_commitment_observed")
+  Submission.mk <$> uuid x "visit" <*> uuid x "submission"
+
+def resume (x : Json) (a : Answer) (owner : String) : Bool :=
+  eqText x "activationState" "ACTIVE" && eqText x "ingress" "assignee" &&
+  field x "lastAttemptId" == some Json.null && field x "reason" == some Json.null &&
+  eqText x "workflowInstanceId" a.scope.instanceId && eqText x "nodeVisitId" a.scope.visit &&
+  eqText x "assistanceCaseId" a.scope.caseId &&
+  ["ownerPrincipalId","requesterPrincipalId","resolverPrincipalId"].all (fun k => eqText x k owner) &&
+  eqNum x "requestEventSequence" 2 && eqNum x "resolutionEventSequence" 4 &&
+  eqNum x "workflowStateVersion" 4 && (uuid x "dispatchIntentId").isSome
+
+end Read
+
+/-- This particular acceptance fixture has four forward submissions, no
+    revisit and one original owner. No inference to other templates. -/
+def shape (l : Lane) : Prop :=
+  l.outline.visit = l.evidence.original.scope.visit ∧
+  [l.outline.visit, l.candidate.visit, l.approval.visit, l.delivery.visit, l.finalVisit].Nodup ∧
+  [l.outline.id, l.candidate.id, l.approval.id, l.delivery.id].Nodup ∧
+  l.creator ≠ l.evidence.authority.owner
+
+instance (l : Lane) : Decidable (shape l) := by unfold shape; infer_instance
+
+open Read in
+def extract (lane : Json) (e : Evidence) (rows : List Row) (creator : String) : Option Lane := do
+  let birth ← field lane "m5"
+  let db ← field lane "resolutionRow"
+  guard (both (uuid db "request_command_id") (uuid birth "requestCommandId"))
+  let last ← rows.getLast?
+  let [a,b,c,d] ← array lane "submissions" | none
+  Lane.mk e creator <$> uuid birth "requestEventId" <*> uuid birth "requestCommandId"
+    <*> submission a 5 "outline_ready" "owner"
+    <*> submission b 6 "candidate_ready" "owner"
+    <*> submission c 7 "approved_for_publish" "author"
+    <*> submission d 8 "content_completed" "owner"
+    <*> pure last.target <*> pure rows
+
+open Read in
+def decode (lane : Json) : Option Lane := do
+  let e ← evidence lane
+  let items ← array lane "events"
+  guard (items.length == 8)
+  let creator ← uuid (← items.head?) "created_by_principal_id"
+  guard (items.all (fun r => eqText r "created_by_principal_id" creator))
+  guard (resume (← field lane "wec") e.original e.authority.owner)
+  extract lane e (← items.mapM row) creator
+
+def check (lane : Json) : Bool :=
+  match decode lane with
+  | none => false
+  | some l => decide (shape l) && accepts l
+
+def Certified (lane : Json) : Prop :=
+  ∃ l, decode lane = some l ∧ Complete l ∧ shape l
+
+theorem check_sound {lane : Json} (ok : check lane = true) : Certified lane := by
+  unfold check at ok
+  cases h : decode lane with
+  | none => simp [h] at ok
+  | some l =>
+    simp [h] at ok
+    exact ⟨l,h,accepts_sound ok.2,ok.1⟩
+
+
+theorem freshTail {seen ids : List String} {x : String}
+    (h : Fresh seen (x :: ids)) : x ∉ seen ∧ Fresh (x :: seen) ids := by
+  refine ⟨fun mem => h.2 x mem (by simp), (List.nodup_cons.mp h.1).2, ?_⟩
+  intro y hy mem
+  rcases List.mem_cons.mp hy with eq|old
+  · subst y
+    exact (List.nodup_cons.mp h.1).1 mem
+  · exact h.2 y old (List.mem_cons_of_mem _ mem)
+
+/-- Converse for decoded complete traces. It excludes a vacuous implementation
+    that simply fails every observation. -/
+theorem realize {s n fs rs} (spec : Trace s n fs rs) {events commands : List String}
+    (newE : Fresh events (rs.map Row.event)) (newC : Fresh commands (rs.map Row.command)) :
+    ∃ d, replay s ⟨fs,n,events,commands⟩ rs = some d ∧ d.todo = [] := by
+  induction spec generalizing events commands with
+  | nil => exact ⟨_,rfl,rfl⟩
+  | @cons n f r fs rs hit _ ih =>
+    obtain ⟨e,es⟩ := freshTail newE
+    obtain ⟨c,cs⟩ := freshTail newC
+    obtain ⟨d,eq,empty⟩ := ih es cs
+    refine ⟨d, ?_, empty⟩
+    have v : r.version = n + 1 := hit.2.2.2.1
+    simpa [replay,step,hit,e,c,v] using eq
+
+theorem check_complete {lane : Json} (h : Certified lane) : check lane = true := by
+  obtain ⟨l,raw,ok,shapeOk⟩ := h
+  obtain ⟨d,run,empty⟩ := realize ok.path (events := []) (commands := [])
+    ⟨ok.events,by simp⟩ ⟨ok.commands,by simp⟩
+  simp [check,raw,shapeOk,accepts,run,empty,ok.eligible]
+
+end Chain.Svc
