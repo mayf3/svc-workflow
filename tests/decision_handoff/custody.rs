@@ -280,9 +280,20 @@ async fn legacy_pool() -> sqlx::PgPool {
         .execute(&base)
         .await
         .unwrap();
+    // Today's case writer also registers a timer. Keep that unrelated
+    // fixture outside the exact v43 schema and migration ledger. The real
+    // 0047 table in the first schema takes precedence after the upgrade.
+    let timers = format!("{schema}_timers");
+    sqlx::raw_sql(&format!(
+        "CREATE SCHEMA {timers};
+         CREATE TABLE {timers}.workflow_timers (LIKE workflow_timers INCLUDING ALL)"
+    ))
+    .execute(&base)
+    .await
+    .unwrap();
     let legacy = sqlx::postgres::PgPoolOptions::new()
         .after_connect(move |conn, _| {
-            let set = format!("SET search_path TO {schema}");
+            let set = format!("SET search_path TO {schema}, {timers}");
             Box::pin(async move {
                 sqlx::query(&set).execute(conn).await?;
                 Ok(())
