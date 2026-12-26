@@ -20,21 +20,29 @@ The repository uses the following precedence for the domain each authority actua
 ```text
 # === Active Top-Level Product Direction & Architecture ===
 
-SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
-  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V17.md
+SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
+  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
   kind: product_direction
-  status: accepted (merged via PR #164, Root under limited development mandate)
-  acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
-  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V16
+  status: accepted (effective on main only)
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
 
-SVC_WORKFLOW_ARCHITECTURE_V0_4_11
-  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_11.md
+SVC_WORKFLOW_ARCHITECTURE_V0_4_12
+  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
   kind: architecture
-  status: accepted (merged via PR #164, Root under limited development mandate)
-  acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
-  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_10
+  status: accepted (effective on main only)
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_11
 
 # === Active Governing Implementation & Refinement Authorities ===
+
+SVC_WORKFLOW_TRACE_SOURCE_V1
+  path: docs/specs/SVC_WORKFLOW_TRACE_SOURCE_V1.md
+  kind: implementation_spec
+  status: accepted (effective on main only)
+  implementation_authority: contracts
+  production_apply_authority: none
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
 
 SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1
   path: docs/specs/SVC_WORKFLOW_AUTONOMOUS_DEVELOPMENT_V1.md
@@ -60,11 +68,12 @@ SVC_WORKFLOW_DELEGATION_AND_ESCALATION_AUTHORITY_V1
   status: accepted (merged via PR #153, Root under delegated M5 authority)
   acceptance_record: https://github.com/mayf3/svc-workflow/pull/153
 
-POSTGRES_STORAGE_CONTRACT_V0_3
-  path: docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md
+POSTGRES_STORAGE_CONTRACT_V0_4
+  path: docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_4.md
   kind: storage_contract
-  status: accepted under ROOT_OWNER_ACCEPTANCE.json
-  supersedes: POSTGRES_STORAGE_CONTRACT_V0_2
+  status: accepted (effective on main only)
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+  supersedes: POSTGRES_STORAGE_CONTRACT_V0_3
 
 SVC_WORKFLOW_EXECUTION_CONTROL_V3
   path: docs/specs/SVC_WORKFLOW_EXECUTION_CONTROL_V3.md
@@ -114,6 +123,14 @@ SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V2
   supersedes: SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V1
 
 # === Superseded History (Descending Order) ===
+
+SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
+  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V17.md
+  kind: product_direction
+  status: superseded
+  acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
+  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V16
+  superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
 
 SVC_WORKFLOW_PRODUCT_BOUNDARY_V16
   path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V16.md
@@ -222,6 +239,14 @@ SVC_WORKFLOW_PRODUCT_BOUNDARY_V1
   status: superseded
   superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V2
 
+SVC_WORKFLOW_ARCHITECTURE_V0_4_11
+  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_11.md
+  kind: architecture
+  status: superseded
+  acceptance_record: https://github.com/mayf3/svc-workflow/pull/164
+  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_10
+  superseded_by: SVC_WORKFLOW_ARCHITECTURE_V0_4_12
+
 SVC_WORKFLOW_ARCHITECTURE_V0_4_10
   path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_10.md
   kind: architecture
@@ -301,6 +326,13 @@ SVC_WORKFLOW_ARCHITECTURE_V0_4_0
 > SVC_WORKFLOW_CANCEL_ARCHIVE_GOVERNANCE_V0_3_2
   path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_3_2.md
   kind: architecture refinement for Cancel / Archive only
+
+POSTGRES_STORAGE_CONTRACT_V0_3
+  path: docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_3.md
+  kind: storage_contract
+  status: superseded
+  supersedes: POSTGRES_STORAGE_CONTRACT_V0_2
+  superseded_by: POSTGRES_STORAGE_CONTRACT_V0_4
 
 POSTGRES_STORAGE_CONTRACT_V0_2
   path: docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_2.md
@@ -427,10 +459,10 @@ Authoring, independent semantic review, and acceptance are distinct acts. A revi
 ## Governing and persistence locations
 
 ```text
-PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V17.md
-PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_11.md
-ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V17.md
-ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_11.md
+PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
+PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
+ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
+ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
 ARCHITECTURE_REFINEMENTS = docs/architecture/
 LEGACY_IMPLEMENTATION_CONTRACTS = docs/contracts/
 EXTERNAL_HTTP_CONTRACT_BUNDLE = contracts/workflow-http/
