@@ -1,13 +1,13 @@
 ---
 authority_id: POSTGRES_STORAGE_CONTRACT_V0_3
-status: accepted
+status: superseded
 authority_kind: storage_contract
 owning_repository: mayf3/svc-workflow
 implementation_authority: none
 production_apply_authority: none
 supersedes:
   - POSTGRES_STORAGE_CONTRACT_V0_2
-superseded_by: null
+superseded_by: POSTGRES_STORAGE_CONTRACT_V0_4
 owners:
   - mayf3
 date: 2026-10-29

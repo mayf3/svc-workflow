@@ -1,6 +1,14 @@
 ---
 authority_id: POSTGRES_STORAGE_CONTRACT_V0_4
-status: proposed
+status: accepted
+accepted_by: "Codex Root under explicit owner delegation"
+accepted_date: "2026-12-26"
+accepted_at: "2026-12-26T01:54:32+00:00"
+accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+accepted_proposal_spec_sha256: a0f457e50a0dcc726e69ad45dbae515d937be1624910e73380e003aa2b9ade5e
+independent_proposal_review: "ACCEPT by /root/consumer"
+integration_base: c4a49c543d73cb9284bfcfa99cb6ef825fe86f27
+acceptance_scope: "Effective on main after the independent final-head check. No production apply authority."
 authority_kind: storage_contract
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

@@ -1,6 +1,14 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
-status: proposed
+status: accepted
+accepted_by: "Codex Root under explicit owner delegation"
+accepted_date: "2026-12-26"
+accepted_at: "2026-12-26T01:54:32+00:00"
+accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+accepted_proposal_spec_sha256: c76ddefdf7e7bba7edc47a877b8f8936621d256d799a51cc94b24dcd24df4f73
+independent_proposal_review: "ACCEPT by /root/consumer"
+integration_base: c4a49c543d73cb9284bfcfa99cb6ef825fe86f27
+acceptance_scope: "Effective on main after the independent final-head check. No production apply authority."
 authority_kind: product_direction
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

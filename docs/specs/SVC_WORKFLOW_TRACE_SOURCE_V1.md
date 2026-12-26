@@ -1,7 +1,27 @@
 ---
 spec_id: SVC_WORKFLOW_TRACE_SOURCE_V1
 title: 工作流执行事实、请求来源和可验证历史快照
-status: proposed
+status: accepted
+accepted_by: "Codex Root under explicit owner delegation"
+accepted_date: "2026-12-26"
+accepted_at: "2026-12-26T01:54:32+00:00"
+accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+accepted_proposal_spec_sha256: 998aebf019ca6d114613688cc73596ef5cb440d6c1a4a07a96b367a9e7683c17
+independent_proposal_review: "ACCEPT by /root/consumer"
+integration_base: c4a49c543d73cb9284bfcfa99cb6ef825fe86f27
+acceptance_scope: "Effective on main after the independent final-head check. No production apply authority."
+interoperability_baseline:
+  core: 1da66f18db371108d4cf145f70c5123b6057e4bf
+  auth: a0a1b5e6f8cd4b6de10e157d572852325d359efc
+  harness: b0922880abf735d4586036919b12c1cb12ddc423
+  scope: "Review coordinates only. No acceptance or activation of dependencies is implied."
+integration_review_note: >-
+  对 integration_base 的 #176 静态复核显示 src/forum_sync.rs:378 使用既定独立
+  /workflow-execution/owner-assistance-followups，src/store/postgres/decision_handoff/human_gate.rs
+  按原案核对本人证明和解案关联。两者不改变 CTR-STS-006、008 及原有专属读取边界。
+  联调注意 Auth CTR-AWTA-009 的网络凭据 TLS 要求。现有 src/forum_sync.rs:405 的普通 KICK 配置只接受 HTTP。
+  隔离测试应另行核验仅绑定回环与测试 CA 的 HTTPS 接收环境，并保留真实发送及结算链路。
+  此处记录对接依赖，不改变生产配置或授权运行。
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -50,7 +70,7 @@ owners:
 
 # SVC_WORKFLOW_TRACE_SOURCE_V1
 
-> **待评审实施提案。** 只规定 svc-workflow 如何证明自己接收了什么请求、发生了哪些业务事实、哪些尝试没有改变状态，以及允许谁看到哪些证据。本稿与 §3 的三份整文继任配套。候选本身不授权实施、授予权限或部署。
+> **已接受，合入 main 后生效。** 只规定 svc-workflow 如何证明自己接收了什么请求、发生了哪些业务事实、哪些尝试没有改变状态，以及允许谁看到哪些证据。与 §3 的三份整文继任配套。接受只覆盖本仓实施契约，不授予实际权限或部署许可。
 
 ## 1. Goal
 
@@ -111,7 +131,7 @@ owners:
 
 ## 8. Decisions
 
-均由仓库 Owner 或其明确授权的维护者决定，现均待定。
+下列决定已由明确获授权的 Codex Root 接受，评审和接受坐标见文首。
 
 - **DEC-STS-001**　采用来源旁证、事务配对和独立入口计数，保留原业务权威。否则无状态变化的尝试会被漏掉。放弃 ALT-STS-001。
 - **DEC-STS-002**　采用 Svc 域内验证和按资源投影。禁止将服务账户变成通读者。放弃 ALT-STS-002。
@@ -362,11 +382,12 @@ Svc MUST 为每个允许对象保留 `objectId,sourceVersion,stage,mediaType,enc
 ## 13. Open questions
 
 ```text
-OPEN_OWNER_DECISIONS = 对三份上位继任和本实施提案的确切版本作出接受或拒绝决定
+OPEN_OWNER_DECISIONS = NONE
 NORMATIVE_TBD = NONE
-UNRESOLVED_AUTHORITY_CONFLICT = 同步切换前沿用 V17、v0.4.11 和 v0.3，禁止提前启用新增能力
+UNRESOLVED_AUTHORITY_CONFLICT = NONE
 PARTIAL_SUPERSESSION = NONE
-READY_TO_MARK_ACCEPTED = NO
+ACCEPTANCE_RECORDED = YES
+AUTHORITY_ACCEPTED_IN_BASE = NO
 IMPLEMENTATION_ALLOWED = NO
 PRODUCTION_APPLY_AUTHORITY = NONE
 ```
