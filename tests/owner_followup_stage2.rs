@@ -263,6 +263,8 @@ async fn owner_detail_fields_require_enabled_domain_and_owner_binding(pool: PgPo
 
     assert_redacted(&detail_json(&pool, fixture.agent, case_id).await);
 
+    // Exercise a handover under the single enabled DOMAIN_OWNER invariant.
+    set_owner_binding(&pool, &fixture, false).await;
     let binding_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO domain_role_bindings
@@ -694,15 +696,33 @@ async fn http_detail_exposes_fields_only_for_current_owner_and_lists_omit(pool: 
     .unwrap();
     assert_redacted(&wake);
 
+    let escalation_uri = format!("/internal/v1/assistance-cases/{case_id}/escalate-to-human");
+    let escalation = json!({
+        "expectedWorkflowStateVersion": 2,
+        "escalation": {"message": "External Human review is required"}
+    });
+    let (denied, _) = post_json(
+        &app,
+        &escalation_uri,
+        &owner_token,
+        "read-scope-cannot-escalate",
+        escalation.clone(),
+    )
+    .await;
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    let executor = common::v1_token(
+        fixture.owner,
+        "workflow.execute workflow.read",
+        "owner-followup-http",
+        300,
+        &mock.key_pair,
+    );
     let (status, escalated) = post_json(
         &app,
-        &format!("/internal/v1/assistance-cases/{case_id}/escalate-to-human"),
-        &owner_token,
+        &escalation_uri,
+        &executor,
         "owner-followup-http-escalate",
-        json!({
-            "expectedWorkflowStateVersion": 2,
-            "escalation": {"message": "External Human review is required"}
-        }),
+        escalation,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
