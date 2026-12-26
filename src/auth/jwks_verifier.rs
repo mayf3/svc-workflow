@@ -516,6 +516,25 @@ impl JwksVerifier {
     /// Strictly rejects agent/service/owner/coordinator tokens.
     pub async fn verify_decision_human(&self, token: &str) -> Result<AuthenticatedPrincipal, ApiError> {
         let claims_value = self.verify_rs256_value(token).await?;
+        self.decision_human_claims(claims_value)
+    }
+
+    /// The inbox alone has two independent read views. Select exactly one
+    /// existing strict profile after verifying the signature and audience.
+    pub(crate) async fn verify_inbox(&self, token: &str) -> Result<AuthenticatedPrincipal, ApiError> {
+        let value = self.verify_rs256_value(token).await?;
+        match value.get("token_use").and_then(|v| v.as_str()) {
+            Some("access") => self.verify_direct(value),
+            Some("workflow_obo") => self.verify_obo(value),
+            Some("workflow_decision_human") => self.decision_human_claims(value),
+            _ => Err(ApiError::unauthorized("invalid_token_use", "invalid inbox token profile")),
+        }
+    }
+
+    fn decision_human_claims(
+        &self,
+        claims_value: serde_json::Value,
+    ) -> Result<AuthenticatedPrincipal, ApiError> {
         let token_use = claims_value
             .get("token_use")
             .and_then(|v| v.as_str())

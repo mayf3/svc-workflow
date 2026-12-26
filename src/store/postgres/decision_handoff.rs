@@ -734,6 +734,7 @@ pub(crate) async fn create_question_on_tx(
 mod actionable;
 mod human_gate;
 pub use actionable::{get_decision_question, list_decision_questions};
+pub(crate) use actionable::inbox_questions;
 use human_gate::{incomplete_gate, load_resolution_link, load_verified_answer_by_receipt};
 
 /// CTR-ADH-002 & `QuestionRevision.lean`: Owner supersedes current revision `v -> v + 1`,
@@ -1054,9 +1055,12 @@ pub async fn submit_decision_answer(
         ));
     }
     let desig: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT designation_epoch, active
-         FROM workflow_decision_human_designations
-         WHERE domain_id = $1 AND human_principal_id = $2",
+        "SELECT d.designation_epoch, d.active
+         FROM workflow_decision_human_designations d
+         JOIN domains dm ON dm.domain_id=d.domain_id AND dm.enabled
+         WHERE d.domain_id = $1 AND d.human_principal_id = $2
+           AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                           AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))",
     )
     .bind(q.domain_id)
     .bind(human_principal_id)
@@ -1142,16 +1146,7 @@ pub async fn submit_decision_answer(
         ));
     }
 
-    let rev_row: Option<sqlx::types::Json<Vec<DecisionOption>>> = sqlx::query_scalar(
-        "SELECT options FROM workflow_live_decision_questions
-         WHERE question_id = $1 AND source_revision = $2",
-    )
-    .bind(question_id)
-    .bind(req.source_revision)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage_err)?;
-    let Some(sqlx::types::Json(options)) = rev_row else {
+    let Some(options) = actionable::answer_options(&mut tx, question_id, req.source_revision).await? else {
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "question_revision_not_actionable",
@@ -1356,6 +1351,8 @@ async fn original_request(
              WHERE q.assistance_case_id = $1 AND q.question_id = $2
                AND q.designated_human_principal_id = $3
                AND d.active AND d.designation_epoch = q.designation_epoch
+               AND NOT EXISTS (SELECT FROM principals hp WHERE hp.principal_id=d.human_principal_id
+                               AND (NOT hp.enabled OR hp.principal_type<>'HUMAN'))
          )",
     )
     .bind(case_id)
