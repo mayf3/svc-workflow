@@ -204,11 +204,34 @@ async fn a_new_recipient_does_not_inherit_original_receipts() {
     assert_eq!(get(&t2, &url(&c, q)).await.0, StatusCode::OK);
     assert_eq!(get(&t1, &original).await.0, StatusCode::NOT_FOUND);
     let other = get(&t2, &original).await;
-    // The real Owner resolution is deliberately linked to the first answer.
+    // A change of recipient leaves the old answer in history only.
     let (st,done)=send_json(&c.app,Method::POST,&format!("{original}/resolve"),&c.owner_token,
         Some("resolve-first"),Some(json!({"expectedWorkflowStateVersion":3,
             "verificationReceiptId":receipt,"resolution":{"message":"Owner disposed of the original answer"}}))).await;
-    assert_eq!(st, StatusCode::OK, "{done}");
+    assert_eq!(st, StatusCode::CONFLICT, "{done}");
+    assert_eq!(done["error"]["code"], "decision_answer_not_current");
+
+    // Exercise the positive control on the new revision. A real link now
+    // exists on the same question, but not on the historical request.
+    let second = Uuid::new_v4();
+    let (st, current) = answer(&c, q, h2, &t2, 2, second).await;
+    assert_eq!(st, StatusCode::OK, "{current}");
+    let current_receipt = &current["verifiedHumanAnswer"]["verificationReceiptId"];
+    let (st, resolved) = send_json(
+        &c.app,
+        Method::POST,
+        &format!("{}/answers/{second}/resolve", url(&c, q)),
+        &c.owner_token,
+        Some("resolve-second"),
+        Some(json!({
+            "expectedWorkflowStateVersion":3,
+            "verificationReceiptId":current_receipt,
+            "resolution":{"message":"Owner used the current decision"}
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{resolved}");
+    assert_eq!(&resolved["humanGateResolutionLink"]["verificationReceiptId"], current_receipt);
     let resolution = get(&t2, &format!("{original}/resolution")).await;
     assert_eq!(resolution.0, StatusCode::OK);
     assert_eq!(
@@ -224,7 +247,7 @@ async fn a_new_recipient_does_not_inherit_original_receipts() {
     let stored:i64=sqlx::query_scalar("SELECT count(*) FROM workflow_decision_resolution_links l JOIN workflow_decision_answers a
         USING(question_id,verification_receipt_id) WHERE a.question_id=$1 AND a.human_principal_id=$2")
         .bind(q).bind(h1).fetch_one(&c.pool).await.unwrap();
-    assert_eq!(stored, 1);
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]
