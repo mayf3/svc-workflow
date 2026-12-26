@@ -1164,6 +1164,42 @@ async fn question_revision_supersede_preserves_prior_answer_and_24h_deadline() {
     assert_eq!(rb_v1["status"], "VERIFIED");
     assert_eq!(rb_v1["sourceRevision"], 1);
 
+    // A revision can change without moving the workflow CAS. A retained v1
+    // receipt must remain readable without becoming a basis for resolving v2.
+    let stale_resolve = format!(
+        "/internal/v1/assistance-cases/{case_id}/decision-questions/{question_id}/answers/{req_v1}/resolve"
+    );
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &stale_resolve,
+        &owner_tok,
+        Some("historical-receipt-on-new-question"),
+        Some(json!({
+            "expectedWorkflowStateVersion": 3,
+            "verificationReceiptId": rb_v1["verifiedHumanAnswer"]["verificationReceiptId"],
+            "resolution": { "message": "Historical response" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let unchanged: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM workflow_assistance_cases c
+           JOIN workflow_instances w USING (workflow_instance_id)
+           WHERE c.assistance_case_id=$1 AND c.status='HUMAN_REQUIRED'
+             AND w.workflow_state_version=3)
+         AND NOT EXISTS (SELECT FROM workflow_decision_resolution_links WHERE question_id=$2)
+         AND NOT EXISTS (SELECT FROM workflow_command_receipts
+                         WHERE principal_id=$3 AND idempotency_key='historical-receipt-on-new-question')",
+    )
+    .bind(case_id)
+    .bind(question_id)
+    .bind(owner_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(unchanged);
+
     // Submitting a NEW answer against stale rev 1 MUST fail (409)!
     let stale_req = Uuid::new_v4();
     let stale_digest = compute_answer_digest(

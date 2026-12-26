@@ -1545,6 +1545,34 @@ pub async fn resolve_with_decision_answer(
         ));
     }
 
+    // Publishing a successor does not advance the workflow CAS. Serialize
+    // with both revision and designation writers, then read a fresh snapshot.
+    // Completed commands above retain their original, immutable link.
+    super::publication::case(&mut tx, case_id).await.map_err(storage_err)?;
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM workflow_live_decision_questions q
+             JOIN workflow_decision_answers a
+               ON a.question_id = q.question_id AND a.source_revision = q.source_revision
+              AND a.human_principal_id = q.designated_human_principal_id
+             WHERE q.assistance_case_id = $1 AND q.question_id = $2
+               AND a.verification_receipt_id = $3
+         )",
+    )
+    .bind(case_id)
+    .bind(question_id)
+    .bind(req.verification_receipt_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage_err)?;
+    if !current {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "decision_answer_not_current",
+            "verified answer no longer belongs to the current decision",
+        ));
+    }
+
     let (result, resolve_event_id) =
         crate::store::postgres::workflow_instance_repository::assistance_transaction::owner_action_on_tx_with_event(
             &mut tx,
