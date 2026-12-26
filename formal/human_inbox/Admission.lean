@@ -409,4 +409,92 @@ theorem round_covers_every_row (rows : List Row) (limit : Nat) (pos : 0 < limit)
 #print axioms unique_group
 #print axioms no_mixed_cut
 #print axioms round_covers_every_row
+
+/- CTR-HIA-002 historical read compatibility. A previous writer emitted
+   summary = message beside the canonical body. The read adapter runs only
+   after audience selection. It cannot authorize a command. The receipt
+   witness represents an exact timer/case/command/event join, not a flag.
+   The supporting value represents the complete retained supporting JSON. -/
+namespace History
+
+inductive Slot where
+  | request | escalation
+  deriving DecidableEq
+
+structure Body where
+  text : String
+  support : Nat
+  deriving DecidableEq
+
+structure Witness where
+  reference : CaseRef
+  slot : Slot
+  timer : Nat
+  generation : Nat
+  deriving DecidableEq
+
+structure Stored where
+  body : Body
+  extraSummary : Option String
+  verifiedOrigin : Option Witness
+  deriving DecidableEq
+
+def readOnly (expected : Witness) (stored : Stored) : Option Body :=
+  match stored.extraSummary with
+  | none => some stored.body
+  | some copy =>
+    if stored.verifiedOrigin = some expected ∧ copy = stored.body.text then some stored.body
+    else none
+
+theorem read_conditions (expected : Witness) (stored : Stored) :
+    readOnly expected stored = some stored.body ↔
+      stored.extraSummary = none ∨
+      (stored.verifiedOrigin = some expected ∧ stored.extraSummary = some stored.body.text) := by
+  cases h : stored.extraSummary <;> simp [readOnly, h]
+
+theorem misbound_legacy_refused (expected actual : Witness) (b : Body)
+    (unrelated : actual ≠ expected) :
+    readOnly expected ⟨b,some b.text,some actual⟩ = none := by
+  simp [readOnly, unrelated]
+
+def legacy (w : Witness) (b : Body) : Stored := ⟨b,some b.text,some w⟩
+
+def ownerRecord (actor : Nat) (owner : Option Nat) (w : Witness) (s : Stored) :
+    Option (CaseRef × Body) := do
+  let r ← ownerView actor (.pending w.reference owner)
+  let b ← readOnly w s
+  return (r,b)
+
+theorem responsible_reader_unchanged (actor : Nat) (owner : Option Nat) (w : Witness) (b : Body) :
+    ownerRecord actor owner w (legacy w b) = some (w.reference,b) ↔ owner = some actor := by
+  cases owner with
+  | none => simp [ownerRecord, ownerView]
+  | some o =>
+    by_cases h : actor = o
+    · subst o
+      simp [ownerRecord, ownerView, readOnly, legacy]
+    · simp [ownerRecord, ownerView, h, Ne.symm h]
+
+/- Both genuine current bodies and attested legacy bodies can occupy either
+   slot. A single legacy row must not poison a mixed Owner page. -/
+def encode (w : Witness) (b : Body) (old : Bool) : Stored :=
+  if old then legacy w b else ⟨b,none,none⟩
+
+theorem mixed_page_exact (rows : List (Witness × Body × Bool)) (owner : Nat) :
+    rows.map (fun (w,b,old) => ownerRecord owner (some owner) w (encode w b old)) =
+      rows.map (fun (w,b,_) => some (w.reference,b)) := by
+  apply List.map_congr_left
+  rintro ⟨w,b,old⟩ _
+  cases old <;> simp [ownerRecord, ownerView, readOnly, encode, legacy]
+
+theorem still_no_question (w : Witness) (b : Body) (a : Audience) (event rev : Nat) :
+    readOnly w (legacy w b) = some b ∧
+    eligible (.human a) ⟨.question w.reference a event rev false true true,true⟩ = false := by
+  simp [readOnly, legacy, eligible]
+
+#print axioms read_conditions
+#print axioms responsible_reader_unchanged
+#print axioms mixed_page_exact
+#print axioms still_no_question
+end History
 end HumanInbox
