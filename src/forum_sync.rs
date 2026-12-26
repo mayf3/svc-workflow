@@ -757,7 +757,11 @@ impl std::fmt::Display for ForumError {
 
 impl ForumClient {
     #[cfg(feature = "wti-isolated")]
-    pub(crate) fn isolated(config: OutboxReconcilerConfig, auth: reqwest::Client, trace: crate::wti::Delivery) -> Self {
+    pub(crate) fn isolated(
+        config: OutboxReconcilerConfig,
+        auth: reqwest::Client,
+        trace: crate::wti::Delivery,
+    ) -> Self {
         let mut client = Self::new(config);
         client.http = auth.clone();
         client.kick_http = auth;
@@ -772,7 +776,10 @@ impl ForumClient {
     ) -> Result<Result<reqwest::Response, reqwest::Error>, &'static str> {
         #[cfg(feature = "wti-isolated")]
         if let Some(trace) = &self.trace {
-            return trace.send(request).await.map_err(|_| "protected channel unavailable");
+            return trace
+                .send(request)
+                .await
+                .map_err(|_| "protected channel unavailable");
         }
         Ok(request.send().await)
     }

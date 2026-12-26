@@ -1,5 +1,6 @@
 [package]
 name = "svc-workflow"
+default-run = "svc-workflow"
 version = "0.1.0"
 edition = "2021"
 description = "Serial governed workflow kernel (Rust + PostgreSQL)."

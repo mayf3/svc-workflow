@@ -404,8 +404,10 @@ impl AdmissionClient {
 
     #[cfg(feature = "wti-isolated")]
     pub(crate) fn isolated(
-        config: AdmissionConfig, directory_origin: String,
-        auth_tls: reqwest::Client, core_tls: reqwest::Client,
+        config: AdmissionConfig,
+        directory_origin: String,
+        auth_tls: reqwest::Client,
+        core_tls: reqwest::Client,
     ) -> Result<Self, AdmissionError> {
         let mut client = Self::new(config)?;
         client.http_client = auth_tls;
