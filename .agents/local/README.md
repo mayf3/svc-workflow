@@ -398,6 +398,19 @@ Rules:
 - conflicting accepted authorities block implementation until reconciled explicitly;
 - external repositories may be referenced at exact revisions but cannot be governed or superseded here.
 
+## Pending WTI/1 authority package
+
+Proposal discovery only. These documents grant no present authority. Keep all three active predecessors and the governing paths above and below unchanged through review.
+
+| Proposed document | Accepted predecessor | Reciprocal action at acceptance only |
+|---|---|---|
+| [SVC_WORKFLOW_PRODUCT_BOUNDARY_V18](../../docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md) | SVC_WORKFLOW_PRODUCT_BOUNDARY_V17 | Mark V17 superseded by V18. Move Product Direction and accepted Product successor paths to V18. |
+| [SVC_WORKFLOW_ARCHITECTURE_V0_4_12](../../docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md) | SVC_WORKFLOW_ARCHITECTURE_V0_4_11 | Mark v0.4.11 superseded by v0.4.12. Move both Architecture paths to v0.4.12. |
+| [POSTGRES_STORAGE_CONTRACT_V0_4](../../docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_4.md) | POSTGRES_STORAGE_CONTRACT_V0_3 | Mark v0.3 superseded by v0.4. Include both in the authority index. |
+| [SVC_WORKFLOW_TRACE_SOURCE_V1](../../docs/specs/SVC_WORKFLOW_TRACE_SOURCE_V1.md) | None | Register the implementation authority only after the three required decisions. |
+
+At acceptance, replace this pending section with the exact active entries and historical backlinks in one lifecycle transaction. Keep the existing Owner follow-up authority and the accepted assistance-chain conformance program in their original scopes.
+
 ## Existing-authority bridge
 
 This adoption is forward-only.
