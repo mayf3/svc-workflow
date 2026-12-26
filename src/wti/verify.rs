@@ -226,6 +226,9 @@ impl Service {
             receipts.push(json!({"launchId":l,"requestDigest":input["handoff"]["body"]["inputDigest"],"responseDigest":out,"statusCode":code.to_string()}));
             expected += 3;
         }
+        if self.cfg.transport_case == retry::TransportCase::FirstTransition {
+            self.verify_retry(tx, root_id, fenced || closed).await?;
+        }
         let instance: Value = sqlx::query_scalar(
             "SELECT to_jsonb(i) FROM workflow_instances i WHERE workflow_instance_id=$1",
         )
