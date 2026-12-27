@@ -550,18 +550,30 @@ pub(super) async fn rewind_locked(
             Rewind::Denied
         });
     }
+    // ACC-FRC-006 records one command fact even for an already-due intent.
+    // CTR-DKC-004 keeps its feed key unchanged. Only a later deadline can
+    // move earlier. Sample the event time once, separately from that key.
     sqlx::query(
-        "WITH stamp AS (SELECT clock_timestamp() AS at)
+        "WITH effective AS (
+           SELECT a.activation_id, clock_timestamp() AS recorded_at,
+                  COALESCE((SELECT e.new_next_eligible_at
+                              FROM workflow_dispatch_eligibility_events e
+                             WHERE e.activation_id=a.activation_id
+                             ORDER BY e.created_at DESC,e.eligibility_event_id DESC LIMIT 1),
+                           a.initial_next_eligible_at) AS previous_due
+             FROM workflow_activations a WHERE a.activation_id=$1
+         )
          INSERT INTO workflow_dispatch_eligibility_events
            (eligibility_event_id,activation_id,previous_next_eligible_at,
             new_next_eligible_at,cause_class,command_id,created_at)
-         SELECT gen_random_uuid(),a.activation_id,
-                COALESCE((SELECT e.new_next_eligible_at FROM workflow_dispatch_eligibility_events e
-                           WHERE e.activation_id=a.activation_id
-                           ORDER BY created_at DESC,eligibility_event_id DESC LIMIT 1),a.initial_next_eligible_at),
-                stamp.at,'WPB_B2_ELIGIBILITY_REWIND',$2,stamp.at
-           FROM workflow_activations a CROSS JOIN stamp WHERE a.activation_id=$1")
-        .bind(activation).bind(cmd).execute(&mut **tx).await?;
+         SELECT gen_random_uuid(),activation_id,previous_due,
+                LEAST(previous_due,recorded_at),'WPB_B2_ELIGIBILITY_REWIND',$2,recorded_at
+           FROM effective",
+    )
+    .bind(activation)
+    .bind(cmd)
+    .execute(&mut **tx)
+    .await?;
     audit(
         tx,
         id,

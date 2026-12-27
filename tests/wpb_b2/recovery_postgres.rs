@@ -897,3 +897,6 @@ async fn svc_recovery_all_routes_audit_known_denials_and_surface_audit_outage() 
     }
     assert_eq!(state(&pool, id).await, ("open".into(), 0, None, 0));
 }
+
+#[path = "cursor_postgres.rs"]
+mod cursor_postgres;
