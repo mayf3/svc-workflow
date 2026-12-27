@@ -410,8 +410,6 @@ pub(super) async fn validate_transition_hard_gates(
         .and_then(serde_json::Value::as_str);
     let sod_node_key_resolution = std::env::var("WORKFLOW_SOD_NODE_KEY_RESOLUTION").ok().as_deref() == Some("1");
     let sod_required = sod_raw == Some("submitter_principal_id");
-        .map(|v| v == "submitter_principal_id")
-        .unwrap_or(false);
 
     validate_sod(sod_required, submitter_principal_id, target_assignee_id)?;
     // P1-08: 节点 key 模式 — 按节点 key 查本实例该节点的历史提交者，校验
