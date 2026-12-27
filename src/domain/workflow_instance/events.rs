@@ -79,10 +79,25 @@ pub struct InstanceCreatedEventData {
     pub definition_version_id: String,
     /// The SHA-256 digest of the definition version at creation time.
     pub definition_digest: String,
-    /// The node ID of the initial DRAFT node.
+    /// The node ID of the initial visit.
     pub initial_node_id: String,
     /// How the initial assignee was resolved (WORKFLOW_CREATOR, DOMAIN_OWNER, FIXED_PRINCIPAL).
     pub assignee_resolution_type: String,
+    /// Absent on historical events and semantic models 1 and 2. Keep their
+    /// four original fields and original spelling unchanged.
+    #[serde(flatten)]
+    pub activation: Option<CreatedActivation>,
+}
+
+/// The three model-3 fields form one fact. A human activation has a present
+/// null eligibility, whereas older events have no activation fields at all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedActivation {
+    pub activation_id: uuid::Uuid,
+    pub activation_kind: crate::domain::enums::ActivationKind,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub initial_next_eligible_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Non-sensitive event data embedded in the CONTEXT_REVISED event.
@@ -181,4 +196,28 @@ pub struct WakeDispatchIntentEventData {
     pub previous_next_eligible_at: String,
     pub new_next_eligible_at: String,
     pub cause_class: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InstanceCreatedEventData;
+    use serde_json::json;
+
+    #[test]
+    fn omitted_eligibility_never_decodes_as_a_human_activation() {
+        let mut value = json!({
+            "definition_version_id": "version",
+            "definition_digest": "digest",
+            "initial_node_id": "entry",
+            "assignee_resolution_type": "WORKFLOW_CREATOR",
+            "activationId": uuid::Uuid::new_v4(),
+            "activationKind":"HUMAN_WORK_ITEM",
+            "initialNextEligibleAt": null
+        });
+        let decoded: InstanceCreatedEventData = serde_json::from_value(value.clone()).unwrap();
+        assert!(decoded.activation.is_some());
+        value.as_object_mut().unwrap().remove("initialNextEligibleAt");
+        let incomplete = serde_json::from_value::<InstanceCreatedEventData>(value);
+        assert!(incomplete.ok().and_then(|e| e.activation).is_none());
+    }
 }

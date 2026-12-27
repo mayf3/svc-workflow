@@ -73,14 +73,18 @@ pub enum ClaimOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AckOutcome {
-    Applied { claim_epoch: i64 },
+    Applied {
+        claim_epoch: i64,
+    },
     /// 契约：旧 epoch 迟到 ACK 硬拒绝 + `late_ack_rejected` 审计已落盘
-    LateRejected { ack_epoch: i64, current_epoch: i64 },
+    LateRejected {
+        ack_epoch: i64,
+        current_epoch: i64,
+    },
 }
 
 /// CP1 失败登记：持久记录原任务身份、执行身份、效果知识、下一责任与唤醒条件。
-/// 严格复用契约列（DDL CHECK 兜底）；insert-only（重复登记由调用方以
-/// (node_visit_id, original_op_key) 幂等键查重——本函数不做去重猜测）。
+/// 同一实例的登记串行化，锁后以新快照重新检查开放键。
 /// 登记结果（WPBC-LEAK-V1，2026-12-03）：
 /// - `Inserted`：常规新登记；
 /// - `Existing`：同 (instance, visit, original_op_key, effect_evidence) 的
@@ -94,37 +98,92 @@ pub enum RegisterOutcome {
     TerminalNoop,
 }
 
+type Tx<'a> = Transaction<'a, Postgres>;
+
+// READ COMMITTED matters here. A waiter must not reuse the statement snapshot
+// from before the prior registrant (or command producer) committed.
+pub(super) async fn begin_work(pool: &PgPool) -> Result<Tx<'_>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+// Publication scope -> instance -> responsibility -> side effect. The second
+// read sees the visit that actually won a concurrent workflow transition.
+pub(super) async fn lock_live_instance(
+    tx: &mut Tx<'_>,
+    instance: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    super::publication::instance(tx, instance).await?;
+    let (visit, inactive): (Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT current_node_visit_id, cancelled OR archived_at IS NOT NULL
+         FROM workflow_instances WHERE workflow_instance_id=$1 FOR UPDATE",
+    )
+    .bind(instance)
+    .fetch_one(&mut **tx)
+    .await?;
+    if inactive {
+        return Ok(None);
+    }
+    let visit = visit.ok_or(sqlx::Error::RowNotFound)?;
+    let terminal: bool = sqlx::query_scalar(
+        "SELECT n.node_type='TERMINAL' FROM workflow_node_visits v
+         JOIN workflow_node_definitions n ON n.node_id=v.node_id
+         WHERE v.workflow_instance_id=$1 AND v.node_visit_id=$2",
+    )
+    .bind(instance)
+    .bind(visit)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok((!terminal).then_some(visit))
+}
+
 pub async fn register_failure(
     pool: &PgPool,
     reg: &ResponsibilityRegistration,
 ) -> Result<RegisterOutcome, sqlx::Error> {
+    if reg.generation.is_some_and(|g| g <= 0) {
+        return Err(sqlx::Error::Protocol("generation must be positive".into()));
+    }
     if reg.effect_evidence == EffectEvidence::MissingPreconditionOrAuth
-        && reg.wake_condition.as_deref().unwrap_or_default().is_empty()
+        && reg
+            .wake_condition
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
     {
         return Err(sqlx::Error::Protocol(
             "missing_precondition_or_auth requires wake_condition".into(),
         ));
     }
-    // ① 终态守卫：cancelled / archived / 当前节点 TERMINAL 的实例不登记。
-    //    （与 responsibility_worker 的归档/取消硬围栏消除不对称。）
-    let terminal: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS (
-             SELECT 1 FROM workflow_instances i
-             LEFT JOIN workflow_node_visits v ON v.node_visit_id = i.current_node_visit_id
-             LEFT JOIN workflow_node_definitions n ON n.node_id = v.node_id
-             WHERE i.workflow_instance_id = $1
-               AND (i.cancelled OR i.archived_at IS NOT NULL OR n.node_type = 'TERMINAL'))"#,
-    )
-    .bind(reg.workflow_instance_id)
-    .fetch_one(pool)
-    .await?;
-    if terminal {
+    if reg.effect_evidence == EffectEvidence::EffectUnknown && reg.wait_reason.trim().is_empty() {
+        return Err(sqlx::Error::Protocol(
+            "effect_unknown requires wait_reason".into(),
+        ));
+    }
+    let mut tx = begin_work(pool).await?;
+    if lock_live_instance(&mut tx, reg.workflow_instance_id)
+        .await?
+        .is_none()
+    {
+        tx.rollback().await?;
         return Ok(RegisterOutcome::TerminalNoop);
     }
     // ② 幂等去重：同 (instance, visit, original_op_key, effect_evidence) 且
     //    仍 `open` 的既有记录 —— 幂等返回原记录（同一 attempt 的周期性重登记
     //    不再重复插行）。
-    let existing: Option<(Uuid, String, i64, Option<String>, String, String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+    let existing: Option<(
+        Uuid,
+        String,
+        i64,
+        Option<String>,
+        String,
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+    )> = sqlx::query_as(
         r#"SELECT responsibility_id, status, claim_epoch, claimed_by, effect_evidence,
                   original_op_key, lease_expires_at
              FROM workflow_responsibility_records
@@ -133,19 +192,28 @@ pub async fn register_failure(
               AND original_op_key = $3
               AND effect_evidence = $4
               AND status = 'open'
-            ORDER BY created_at DESC
-            LIMIT 1"#,
+            ORDER BY created_at DESC, responsibility_id
+            LIMIT 1 FOR UPDATE"#,
     )
     .bind(reg.workflow_instance_id)
     .bind(reg.node_visit_id)
     .bind(&reg.original_op_key)
     .bind(reg.effect_evidence.as_db())
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = existing {
+        tx.commit().await?;
         return Ok(RegisterOutcome::Existing(map_record(row)));
     }
-    let row: (Uuid, String, i64, Option<String>, String, String, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+    let row: (
+        Uuid,
+        String,
+        i64,
+        Option<String>,
+        String,
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) = sqlx::query_as(
         r#"
         INSERT INTO workflow_responsibility_records
            (workflow_instance_id, node_visit_id, dispatch_intent_id, attempt_id, generation,
@@ -169,13 +237,22 @@ pub async fn register_failure(
     .bind(&reg.wake_condition)
     .bind(&reg.original_op_key)
     .bind(reg.next_eligible_at)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(RegisterOutcome::Inserted(map_record(row)))
 }
 
 fn map_record(
-    row: (Uuid, String, i64, Option<String>, String, String, Option<chrono::DateTime<chrono::Utc>>),
+    row: (
+        Uuid,
+        String,
+        i64,
+        Option<String>,
+        String,
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ),
 ) -> ResponsibilityRecord {
     ResponsibilityRecord {
         responsibility_id: row.0,
@@ -188,8 +265,86 @@ fn map_record(
     }
 }
 
-/// CP2 版本化认领：`claim_epoch` CAS（expected → expected+1）。
-/// 双连接并发从同一 expected 认领时恰一胜（行级原子 UPDATE）。
+// A registration deadline is not a grant to a holder. The first CAS may
+// claim epoch zero immediately. A takeover always requires a dated expiry.
+#[derive(Clone, Copy)]
+enum Grant {
+    Claim(i64),
+    Timeout,
+}
+
+// Preserve exact whole seconds through SQLx. A grant must have a positive
+// finite interval and its deadline must still fit the record's DateTime.
+pub(crate) fn lease_interval(seconds: i64) -> Option<sqlx::postgres::types::PgInterval> {
+    if seconds <= 0 {
+        return None;
+    }
+    let microseconds = seconds.checked_mul(1_000_000)?;
+    chrono::Utc::now().checked_add_signed(chrono::Duration::microseconds(microseconds))?;
+    Some(sqlx::postgres::types::PgInterval {
+        months: 0,
+        days: 0,
+        microseconds,
+    })
+}
+
+async fn grant(
+    tx: &mut Tx<'_>,
+    id: Uuid,
+    actor: &str,
+    seconds: i64,
+    request: Grant,
+    locked_scope: Option<(Uuid, Uuid)>,
+) -> Result<Option<i64>, sqlx::Error> {
+    let ttl = lease_interval(seconds)
+        .ok_or_else(|| sqlx::Error::Protocol("invalid lease_secs".into()))?;
+    // Workers already hold the instance and responsibility in that order.
+    // Direct grants discover the instance without a row lock, acquire the
+    // same fence and recheck the entire binding in the CAS below.
+    let (instance, visit) = if let Some(scope) = locked_scope {
+        scope
+    } else {
+        let Some(instance) = sqlx::query_scalar::<_, Uuid>(
+            "SELECT workflow_instance_id FROM workflow_responsibility_records WHERE responsibility_id=$1"
+        ).bind(id).fetch_optional(&mut **tx).await? else {
+            return Ok(None);
+        };
+        let Some(visit) = lock_live_instance(tx, instance).await? else {
+            return Ok(None);
+        };
+        (instance, visit)
+    };
+    let (expected, event) = match request {
+        Grant::Claim(e) => (Some(e), "claim"),
+        Grant::Timeout => (None, "takeover_timeout"),
+    };
+    let epoch: Option<i64> = sqlx::query_scalar(
+        "UPDATE workflow_responsibility_records
+            SET claim_epoch = claim_epoch + 1, claimed_by = $3,
+                lease_expires_at = clock_timestamp() + $4::interval,
+                updated_at = clock_timestamp()
+          WHERE responsibility_id = $1 AND status='open'
+            AND workflow_instance_id = $5 AND (node_visit_id IS NULL OR node_visit_id = $6)
+            AND ($2::bigint IS NULL OR claim_epoch = $2)
+            AND (($2::bigint IS NOT NULL AND
+                  ((claim_epoch=0 AND claimed_by IS NULL) OR lease_expires_at IS NULL))
+                 OR lease_expires_at < now())
+        RETURNING claim_epoch",
+    )
+    .bind(id)
+    .bind(expected)
+    .bind(actor)
+    .bind(ttl)
+    .bind(instance)
+    .bind(visit)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(e) = epoch {
+        audit(tx, id, event, actor, Some(e - 1), e, None).await?;
+    }
+    Ok(epoch)
+}
+
 pub async fn claim(
     pool: &PgPool,
     responsibility_id: Uuid,
@@ -197,227 +352,239 @@ pub async fn claim(
     actor: &str,
     lease_secs: i64,
 ) -> Result<ClaimOutcome, sqlx::Error> {
-    let won: Option<(i64,)> = sqlx::query_as(
-        "UPDATE workflow_responsibility_records
-            SET claim_epoch = claim_epoch + 1,
-                claimed_by = $3,
-                lease_expires_at = now() + make_interval(secs => $4),
-                updated_at = now()
-          WHERE responsibility_id = $1
-            AND claim_epoch = $2
-            AND status = 'open'
-            AND (lease_expires_at IS NULL OR lease_expires_at < now())
-        RETURNING claim_epoch",
+    let mut tx = begin_work(pool).await?;
+    let result = match grant(
+        &mut tx,
+        responsibility_id,
+        actor,
+        lease_secs,
+        Grant::Claim(expected_epoch),
+        None,
     )
-    .bind(responsibility_id)
-    .bind(expected_epoch)
-    .bind(actor)
-    .bind(lease_secs)
-    .fetch_optional(pool)
-    .await?;
-    if let Some((epoch,)) = won {
-        audit(pool, responsibility_id, "claim", Some(actor), Some(epoch - 1), Some(epoch), None).await?;
-        return Ok(ClaimOutcome::Won { claim_epoch: epoch });
-    }
-    let current: Option<(i64,)> = sqlx::query_as(
-        "SELECT claim_epoch FROM workflow_responsibility_records WHERE responsibility_id = $1",
-    )
-    .bind(responsibility_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(ClaimOutcome::Lost { current_epoch: current.map(|r| r.0).unwrap_or(-1) })
-}
-
-/// CP2 ACK：仅当前 epoch 生效；旧 epoch 迟到 ACK 硬拒绝并落 `late_ack_rejected` 审计。
-pub async fn acknowledge(
-    pool: &PgPool,
-    responsibility_id: Uuid,
-    ack_epoch: i64,
-    actor: &str,
-) -> Result<AckOutcome, sqlx::Error> {
-    let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
-    let row: Option<(i64, String)> = sqlx::query_as(
-        "SELECT claim_epoch, status FROM workflow_responsibility_records
-          WHERE responsibility_id = $1 FOR UPDATE",
-    )
-    .bind(responsibility_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((current_epoch, status)) = row else {
-        return Err(sqlx::Error::RowNotFound);
+    .await?
+    {
+        Some(claim_epoch) => ClaimOutcome::Won { claim_epoch },
+        None => {
+            let current_epoch=sqlx::query_scalar("SELECT claim_epoch FROM workflow_responsibility_records WHERE responsibility_id=$1")
+                .bind(responsibility_id).fetch_optional(&mut *tx).await?.unwrap_or(-1);
+            ClaimOutcome::Lost { current_epoch }
+        }
     };
-    let claimed_by: Option<String> = sqlx::query_scalar(
-        "SELECT claimed_by FROM workflow_responsibility_records WHERE responsibility_id = $1")
-        .bind(responsibility_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .flatten();
-    if claimed_by.as_deref() != Some(actor) {
-        sqlx::query(
-            "INSERT INTO workflow_responsibility_claim_audit (responsibility_id, event, actor, ack_epoch, current_epoch, detail) VALUES ($1,'ack_identity_mismatch',$2,$3,$4,'claimed_by != actor')")
-            .bind(responsibility_id).bind(actor).bind(ack_epoch).bind(current_epoch).execute(&mut *tx).await?;
-        tx.commit().await?;
-        return Ok(AckOutcome::LateRejected { ack_epoch, current_epoch });
-    }
-    if ack_epoch != current_epoch || status != "open" {
-        sqlx::query(
-            "INSERT INTO workflow_responsibility_claim_audit
-               (responsibility_id, event, actor, ack_epoch, current_epoch, detail)
-             VALUES ($1,'late_ack_rejected',$2,$3,$4,'stale epoch or non-open status')",
-        )
-        .bind(responsibility_id)
-        .bind(actor)
-        .bind(ack_epoch)
-        .bind(current_epoch)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        return Ok(AckOutcome::LateRejected { ack_epoch, current_epoch });
-    }
-    sqlx::query(
-        "UPDATE workflow_responsibility_records
-            SET status = 'resolved', updated_at = now()
-          WHERE responsibility_id = $1",
-    )
-    .bind(responsibility_id)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO workflow_responsibility_claim_audit
-           (responsibility_id, event, actor, ack_epoch, current_epoch)
-         VALUES ($1,'ack',$2,$3,$4)",
-    )
-    .bind(responsibility_id)
-    .bind(actor)
-    .bind(ack_epoch)
-    .bind(current_epoch)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
-    Ok(AckOutcome::Applied { claim_epoch: current_epoch })
+    Ok(result)
 }
 
-/// CP2 租约超时接管：仅责任转移（epoch +1），绝不改写 effect 语义、绝不触发重发。
+pub(super) async fn takeover_in(
+    tx: &mut Tx<'_>,
+    scope: (Uuid, Uuid),
+    id: Uuid,
+    actor: &str,
+    seconds: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    grant(tx, id, actor, seconds, Grant::Timeout, Some(scope)).await
+}
+
 pub async fn take_over_timeout(
     pool: &PgPool,
     responsibility_id: Uuid,
     actor: &str,
     lease_secs: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
-    let won: Option<(i64,)> = sqlx::query_as(
-        "UPDATE workflow_responsibility_records
-            SET claim_epoch = claim_epoch + 1,
-                claimed_by = $2,
-                lease_expires_at = now() + make_interval(secs => $3),
-                updated_at = now()
-          WHERE responsibility_id = $1
-            AND status = 'open'
-            AND lease_expires_at IS NOT NULL
-            AND lease_expires_at < now()
-        RETURNING claim_epoch",
+    let mut tx = begin_work(pool).await?;
+    let epoch = grant(
+        &mut tx,
+        responsibility_id,
+        actor,
+        lease_secs,
+        Grant::Timeout,
+        None,
     )
-    .bind(responsibility_id)
-    .bind(actor)
-    .bind(lease_secs)
-    .fetch_optional(pool)
     .await?;
-    if let Some((epoch,)) = won {
-        audit(pool, responsibility_id, "takeover_timeout", Some(actor), Some(epoch - 1), Some(epoch), None).await?;
-        Ok(Some(epoch))
-    } else {
-        Ok(None)
-    }
+    tx.commit().await?;
+    Ok(epoch)
 }
 
-/// CP4 资格回卷（仅 `trusted_not_executed` 的已接受合同重入路径）：
-/// 为原 visit 的激活插入新的 eligibility 事件（next_eligible_at = now），
-/// 经**原** dispatch intent/激活；实例子 cancelled/archived 时硬围栏拒绝。
-/// 返回是否回卷。effect_evidence 非 trusted_not_executed 一律拒绝（含 unknown）。
+// A stale epoch has precedence over actor mismatch. Both are refusals and
+// use the existing closed audit vocabulary, with distinct diagnostic detail.
+pub async fn acknowledge(
+    pool: &PgPool,
+    responsibility_id: Uuid,
+    ack_epoch: i64,
+    actor: &str,
+) -> Result<AckOutcome, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let (current_epoch, status, holder): (i64, String, Option<String>) = sqlx::query_as(
+        "SELECT claim_epoch,status,claimed_by FROM workflow_responsibility_records
+          WHERE responsibility_id=$1 FOR UPDATE",
+    )
+    .bind(responsibility_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let rejection = if ack_epoch != current_epoch || status != "open" {
+        Some("stale epoch or non-open status")
+    } else if holder.as_deref() != Some(actor) {
+        Some("claimed_by != actor")
+    } else {
+        None
+    };
+    let (event, outcome) = if rejection.is_some() {
+        (
+            "late_ack_rejected",
+            AckOutcome::LateRejected {
+                ack_epoch,
+                current_epoch,
+            },
+        )
+    } else {
+        sqlx::query("UPDATE workflow_responsibility_records SET status='resolved',updated_at=clock_timestamp() WHERE responsibility_id=$1")
+            .bind(responsibility_id).execute(&mut *tx).await?;
+        (
+            "ack",
+            AckOutcome::Applied {
+                claim_epoch: current_epoch,
+            },
+        )
+    };
+    audit(
+        &mut tx,
+        responsibility_id,
+        event,
+        actor,
+        Some(ack_epoch),
+        current_epoch,
+        rejection,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(outcome)
+}
+
+// RFC 9562 UUIDv5 for FRC-006 command identity only. Reuse the sha1 crate
+// already in the lockfile. uuid::Builder sets the standard variant/version.
+fn uuid_v5(namespace: Uuid, name: &[u8]) -> Uuid {
+    use sha1::{Digest, Sha1};
+    let hash = Sha1::new()
+        .chain_update(namespace.as_bytes())
+        .chain_update(name)
+        .finalize();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    uuid::Builder::from_sha1_bytes(bytes).into_uuid()
+}
+
+fn rewind_command(id: Uuid, epoch: i64) -> Uuid {
+    const NAMESPACE: Uuid = Uuid::from_u128(0x1f1cb8fe_45b3_4ae5_bb0c_54af816168d8);
+    uuid_v5(NAMESPACE, format!("{id}:{epoch}").as_bytes())
+}
+
 pub async fn rewind_original_eligibility(
     pool: &PgPool,
     responsibility_id: Uuid,
     actor: &str,
     command_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT workflow_m5_writer(w.domain_id) FROM workflow_responsibility_records r
-                 JOIN workflow_instances w USING(workflow_instance_id) WHERE r.responsibility_id=$1")
-        .bind(responsibility_id).execute(&mut *tx).await?;
-    let row: Option<(String, Option<Uuid>, Uuid, String)> = sqlx::query_as(
-        "SELECT effect_evidence, node_visit_id, workflow_instance_id, status
-           FROM workflow_responsibility_records
-          WHERE responsibility_id = $1 FOR UPDATE",
-    )
-    .bind(responsibility_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((evidence, node_visit_id, instance_id, status)) = row else {
-        return Err(sqlx::Error::RowNotFound);
-    };
-    if status != "open" {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    if evidence != "trusted_not_executed" {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    let Some(visit) = node_visit_id else {
+    rewind_with_command(pool, responsibility_id, actor, Some(command_id)).await
+}
+
+pub(crate) async fn rewind_with_command(
+    pool: &PgPool,
+    id: Uuid,
+    actor: &str,
+    command: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = begin_work(pool).await?;
+    let instance:Uuid=sqlx::query_scalar("SELECT workflow_instance_id FROM workflow_responsibility_records WHERE responsibility_id=$1")
+        .bind(id).fetch_one(&mut *tx).await?;
+    let Some(visit) = lock_live_instance(&mut tx, instance).await? else {
         tx.rollback().await?;
         return Ok(false);
     };
-    // 58 归档/取消硬围栏：实例 terminal → 拒绝回卷（与 C-Wake archived/cancelled 守卫同语义）
-    let fenced: Option<(bool,)> = sqlx::query_as(
-        "SELECT TRUE FROM workflow_instances
-          WHERE workflow_instance_id = $1 AND NOT cancelled AND archived_at IS NULL",
+    let outcome = rewind_locked(&mut tx, instance, visit, id, actor, command).await?;
+    tx.commit().await?;
+    Ok(!matches!(outcome, Rewind::Denied))
+}
+
+pub(super) enum Rewind {
+    Applied,
+    Replayed,
+    Denied,
+}
+
+// When the worker calls this, grant, rewind and both audits share one commit.
+// The HTTP fallback also derives its epoch only after locking the same record.
+pub(super) async fn rewind_locked(
+    tx: &mut Tx<'_>,
+    instance: Uuid,
+    visit: Uuid,
+    id: Uuid,
+    actor: &str,
+    command: Option<Uuid>,
+) -> Result<Rewind, sqlx::Error> {
+    let binding:Option<(Uuid,i64)>=sqlx::query_as(
+        "SELECT a.activation_id,r.claim_epoch
+           FROM workflow_responsibility_records r
+           JOIN workflow_activations a USING (workflow_instance_id,node_visit_id)
+          WHERE r.responsibility_id=$1 AND r.workflow_instance_id=$2 AND r.node_visit_id=$3
+            AND r.status='open' AND r.effect_evidence='trusted_not_executed'
+            AND a.activation_kind='DISPATCH_INTENT'
+            AND (r.dispatch_intent_id IS NULL OR r.dispatch_intent_id=a.activation_id)
+            AND NOT EXISTS (SELECT FROM workflow_activation_closures c WHERE c.activation_id=a.activation_id)
+          FOR UPDATE OF r")
+        .bind(id).bind(instance).bind(visit).fetch_optional(&mut **tx).await?;
+    let Some((activation, epoch)) = binding else {
+        return Ok(Rewind::Denied);
+    };
+    let cmd = command.unwrap_or_else(|| rewind_command(id, epoch));
+    let prior: Option<bool> = sqlx::query_scalar(
+        "SELECT bool_and(cause_class='WPB_B2_ELIGIBILITY_REWIND')
+           FROM workflow_dispatch_eligibility_events WHERE activation_id=$1 AND command_id=$2",
     )
-    .bind(instance_id)
-    .fetch_optional(&mut *tx)
+    .bind(activation)
+    .bind(cmd)
+    .fetch_one(&mut **tx)
     .await?;
-    if fenced.is_none() {
-        tx.rollback().await?;
-        return Ok(false);
+    if let Some(same) = prior {
+        return Ok(if same {
+            Rewind::Replayed
+        } else {
+            Rewind::Denied
+        });
     }
-    let inserted: Option<(Uuid,)> = sqlx::query_as(
-        "WITH act AS (
-           SELECT activation_id FROM workflow_activations
-            WHERE node_visit_id = $1
-              AND activation_kind = 'DISPATCH_INTENT'
-              AND NOT EXISTS (SELECT 1 FROM workflow_activation_closures c
-                               WHERE c.activation_id = workflow_activations.activation_id)
-         ), prev AS (
-           SELECT e.new_next_eligible_at FROM workflow_dispatch_eligibility_events e
-             JOIN act USING (activation_id)
-            ORDER BY e.created_at DESC LIMIT 1
+    // ACC-FRC-006 records one command fact even for an already-due intent.
+    // CTR-DKC-004 keeps its feed key unchanged. Only a later deadline can
+    // move earlier. Sample the event time once, separately from that key.
+    sqlx::query(
+        "WITH effective AS (
+           SELECT a.activation_id, clock_timestamp() AS recorded_at,
+                  COALESCE((SELECT e.new_next_eligible_at
+                              FROM workflow_dispatch_eligibility_events e
+                             WHERE e.activation_id=a.activation_id
+                             ORDER BY e.created_at DESC,e.eligibility_event_id DESC LIMIT 1),
+                           a.initial_next_eligible_at) AS previous_due
+             FROM workflow_activations a WHERE a.activation_id=$1
          )
          INSERT INTO workflow_dispatch_eligibility_events
-           (eligibility_event_id, activation_id, previous_next_eligible_at,
-            new_next_eligible_at, cause_class, command_id)
-         SELECT gen_random_uuid(), act.activation_id,
-                COALESCE((SELECT new_next_eligible_at FROM prev), now()),
-                now(), 'WPB_B2_ELIGIBILITY_REWIND', $2
-           FROM act
-         RETURNING eligibility_event_id",
+           (eligibility_event_id,activation_id,previous_next_eligible_at,
+            new_next_eligible_at,cause_class,command_id,created_at)
+         SELECT gen_random_uuid(),activation_id,previous_due,
+                LEAST(previous_due,recorded_at),'WPB_B2_ELIGIBILITY_REWIND',$2,recorded_at
+           FROM effective",
     )
-    .bind(visit)
-    .bind(command_id)
-    .fetch_optional(&mut *tx)
+    .bind(activation)
+    .bind(cmd)
+    .execute(&mut **tx)
     .await?;
-    if inserted.is_none() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    sqlx::query(
-        "INSERT INTO workflow_responsibility_claim_audit
-           (responsibility_id, event, actor, detail)
-         VALUES ($1,'eligibility_rewind',$2,'rewound via original dispatch activation')",
+    audit(
+        tx,
+        id,
+        "eligibility_rewind",
+        actor,
+        None,
+        epoch,
+        Some("rewound via original dispatch activation"),
     )
-    .bind(responsibility_id)
-    .bind(actor)
-    .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(Rewind::Applied)
 }
 
 /// CP4 原 AC 闭环：仅当原 visit 的激活已闭包（transition 已提交=原 AC 满足）
@@ -439,8 +606,10 @@ pub async fn close_on_ac_satisfied(
             AND EXISTS (
               SELECT 1 FROM workflow_activations a
                 JOIN workflow_activation_closures c ON c.activation_id = a.activation_id
-               WHERE a.node_visit_id = r.node_visit_id
-              AND c.closure_reason = 'TRANSITIONED'
+               WHERE a.workflow_instance_id = r.workflow_instance_id
+                 AND a.node_visit_id = r.node_visit_id
+                 AND (r.dispatch_intent_id IS NULL OR a.activation_id = r.dispatch_intent_id)
+                 AND c.closure_reason = 'TRANSITIONED'
             )
         RETURNING r.responsibility_id",
     )
@@ -452,27 +621,27 @@ pub async fn close_on_ac_satisfied(
         tx.rollback().await?;
         return Ok(false);
     }
-    sqlx::query(
-        "INSERT INTO workflow_responsibility_claim_audit
-           (responsibility_id, event, actor, current_epoch, detail)
-         VALUES ($1,'ac_closed',$2,$3,'original AC satisfied (activation closed)')",
+    audit(
+        &mut tx,
+        responsibility_id,
+        "ac_closed",
+        actor,
+        None,
+        expected_epoch,
+        Some("original AC satisfied (activation closed)"),
     )
-    .bind(responsibility_id)
-    .bind(actor)
-    .bind(expected_epoch)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(true)
 }
 
 async fn audit(
-    pool: &PgPool,
+    tx: &mut Tx<'_>,
     responsibility_id: Uuid,
     event: &str,
-    actor: Option<&str>,
+    actor: &str,
     ack_epoch: Option<i64>,
-    current_epoch: Option<i64>,
+    current_epoch: i64,
     detail: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -486,7 +655,7 @@ async fn audit(
     .bind(ack_epoch)
     .bind(current_epoch)
     .bind(detail)
-    .execute(pool)
+    .execute(&mut **tx)
     .await?;
     Ok(())
 }
@@ -544,15 +713,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uuid_v5_dns_and_frc_vectors() {
+        assert_eq!(
+            uuid_v5(Uuid::NAMESPACE_DNS, b"www.widgets.com").to_string(),
+            "21f7f8de-8051-5b89-8680-0195ef798b6a"
+        );
+        assert_eq!(
+            rewind_command(Uuid::nil(), 42).to_string(),
+            "f423ac6e-1287-58b3-b4e6-33d81345ed08"
+        );
+    }
+
+    #[test]
     fn effect_evidence_serde_names_match_contract() {
         for (value, name) in [
             (EffectEvidence::TrustedNotExecuted, "trusted_not_executed"),
             (EffectEvidence::EffectObserved, "effect_observed"),
             (EffectEvidence::EffectUnknown, "effect_unknown"),
-            (EffectEvidence::MissingPreconditionOrAuth, "missing_precondition_or_auth"),
+            (
+                EffectEvidence::MissingPreconditionOrAuth,
+                "missing_precondition_or_auth",
+            ),
         ] {
             assert_eq!(value.as_db(), name);
-            assert_eq!(serde_json::to_string(&value).unwrap(), format!("\"{name}\""));
+            assert_eq!(
+                serde_json::to_string(&value).unwrap(),
+                format!("\"{name}\"")
+            );
         }
     }
 }

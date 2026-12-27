@@ -2,7 +2,7 @@
 //!
 //! 路由（`/internal/v1/responsibilities/...`）——鉴权与 wake 完全同型：
 //! `workflow.execute` scope + 服务端 `GLOBAL_SCHEDULER_READ` 绑定校验
-//! （wake.rs 的 `require_global_scheduler_read` 复用；OBO poller 不要求 direct token）。
+//! （wake.rs 的 `has_global_scheduler_read` 复用；OBO poller 不要求 direct token）。
 //!
 //! 契约：`wpb-cross-stack-data-contract-v1.json` —— register 请求体 = CP1
 //! 12 键 snake_case wire（`toResponsibilityRegistration` 输出），逐字段落
@@ -19,30 +19,100 @@ use uuid::Uuid;
 use crate::auth::AuthenticatedPrincipal;
 use crate::http::error::ApiError;
 use crate::http::handlers::require_scope;
-use crate::http::handlers::wake::require_global_scheduler_read;
+use crate::http::handlers::wake::has_global_scheduler_read;
 use crate::http::AppState;
 use crate::store::postgres::responsibility_chain::{
     self, AckOutcome, ClaimOutcome, EffectEvidence, RegisterOutcome, ResponsibilityRegistration,
 };
 
-async fn authorize(state: &AppState, principal: &AuthenticatedPrincipal) -> Result<String, ApiError> {
-    require_scope(principal, "workflow.execute")?;
-    require_global_scheduler_read(state, principal).await?;
-    Ok(principal.principal_id.into_uuid().to_string())
+async fn authorize(
+    state: &AppState,
+    principal: &AuthenticatedPrincipal,
+    operation: &'static str,
+) -> Result<String, ApiError> {
+    let actor = principal.principal_id.into_uuid();
+    let (reason, error) = if let Err(e) = require_scope(principal, "workflow.execute") {
+        ("scope_required", e)
+    } else if !has_global_scheduler_read(state, principal).await? {
+        (
+            "scheduler_read_role_required",
+            ApiError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "scheduler_read_role_required",
+                "caller must hold the GLOBAL_SCHEDULER_READ role",
+            ),
+        )
+    } else {
+        return Ok(actor.to_string());
+    };
+
+    let audit = sqlx::query(
+        "INSERT INTO workflow_security_audits
+             (audit_id, principal_id, action, resource_type, details)
+         VALUES ($1, $2, 'RESPONSIBILITY_WRITE_DENIED', 'RESPONSIBILITY', $3)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(json!({"operation":operation, "reason":reason}))
+    .execute(&state.pool)
+    .await;
+    // A known denial stays a 403 even when its audit cannot be confirmed.
+    // Do not log a token, a body or the database's rendering of a failed row.
+    if !matches!(audit, Ok(ref row) if row.rows_affected() == 1) {
+        tracing::error!(operation, reason, "responsibility denial audit unavailable");
+        return Err(error.with_details(json!({"audit":"unavailable"})));
+    }
+    Err(error)
 }
 
-fn parse_evidence(value: &Value) -> Result<EffectEvidence, ApiError> {
-    match value.as_str() {
-        Some("trusted_not_executed") => Ok(EffectEvidence::TrustedNotExecuted),
-        Some("effect_observed") => Ok(EffectEvidence::EffectObserved),
-        Some("effect_unknown") => Ok(EffectEvidence::EffectUnknown),
-        Some("missing_precondition_or_auth") => Ok(EffectEvidence::MissingPreconditionOrAuth),
-        _ => Err(ApiError::new(
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+fn registration(mut body: Value) -> Result<ResponsibilityRegistration, ApiError> {
+    let fields = body
+        .as_object_mut()
+        .ok_or_else(|| missing_field("request_body"))?;
+    if !fields.get("effect_evidence").is_some_and(|v| {
+        v.is_string() && serde_json::from_value::<EffectEvidence>(v.clone()).is_ok()
+    }) {
+        return Err(ApiError::unprocessable(
             "invalid_effect_evidence",
-            "effect_evidence must be one of the four contract values",
-        )),
+            "invalid effect_evidence",
+        ));
     }
+    if !fields.contains_key("original_op_key") {
+        return Err(missing_field("original_op_key"));
+    }
+    // Preserve absent-field defaults only where the contract allows them.
+    // Supplied coordinates must be decoded exactly, never narrowed or erased.
+    fields
+        .entry("recovery_owner_role")
+        .or_insert_with(|| json!("domain_owner"));
+    if fields.get("effect_evidence").and_then(Value::as_str) != Some("effect_unknown") {
+        fields
+            .entry("wait_reason")
+            .or_insert_with(|| json!("unspecified"));
+    }
+    let reg: ResponsibilityRegistration = serde_json::from_value(body).map_err(|_| {
+        ApiError::unprocessable(
+            "invalid_responsibility_registration",
+            "invalid responsibility registration",
+        )
+    })?;
+    if reg.generation.is_some_and(|g| g <= 0) {
+        return Err(ApiError::unprocessable(
+            "invalid_generation",
+            "generation must be positive",
+        ));
+    }
+    Ok(reg)
+}
+
+fn request_lease(body: &Value) -> Result<i64, ApiError> {
+    if body.is_object() && body.get("lease_secs").is_none() {
+        return Ok(30);
+    }
+    body.get("lease_secs")
+        .and_then(Value::as_i64)
+        .filter(|s| responsibility_chain::lease_interval(*s).is_some())
+        .ok_or_else(|| ApiError::unprocessable("invalid_lease", "invalid lease_secs"))
 }
 
 /// POST /internal/v1/responsibilities —— CP1 失败登记（12 键 wire 原样落 0033）。
@@ -51,43 +121,31 @@ pub(crate) async fn register(
     principal: AuthenticatedPrincipal,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "register").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
-    let reg = ResponsibilityRegistration {
-        workflow_instance_id: uuid_of(&body, "workflow_instance_id")?,
-        node_visit_id: opt_uuid(&body, "node_visit_id"),
-        dispatch_intent_id: opt_uuid(&body, "dispatch_intent_id"),
-        attempt_id: opt_string(&body, "attempt_id"),
-        generation: body.get("generation").and_then(|v| v.as_i64()).map(|v| v as i32),
-        recovery_owner_role: body
-            .get("recovery_owner_role")
-            .and_then(|v| v.as_str())
-            .unwrap_or("domain_owner")
-            .to_string(),
-        wait_reason: body
-            .get("wait_reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unspecified")
-            .to_string(),
-        effect_evidence: parse_evidence(body.get("effect_evidence").unwrap_or(&Value::Null))?,
-        wake_event_id: opt_uuid(&body, "wake_event_id"),
-        wake_condition: opt_string(&body, "wake_condition"),
-        original_op_key: body
-            .get("original_op_key")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "missing_field", "required field missing: original_op_key"))?
-            .to_string(),
-        next_eligible_at: opt_time(&body, "next_eligible_at"),
-    };
+    let reg = registration(body)?;
+    if reg.effect_evidence == EffectEvidence::MissingPreconditionOrAuth
+        && reg
+            .wake_condition
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+    {
+        return Err(missing_field("wake_condition"));
+    }
+    if reg.effect_evidence == EffectEvidence::EffectUnknown && reg.wait_reason.trim().is_empty() {
+        return Err(missing_field("wait_reason"));
+    }
     let outcome = responsibility_chain::register_failure(&state.pool, &reg)
         .await
         .map_err(storage_error)?;
     // WPBC-LEAK-V1：终态实例 → 200 terminal_noop 零行写入；同键 open 已存在
     // → 幂等返回原记录（调用方仅断言 2xx + 宽松 JSON，零报错风暴）。
     let (record, is_noop) = match outcome {
-        responsibility_chain::RegisterOutcome::Inserted(ref r)
-        | responsibility_chain::RegisterOutcome::Existing(ref r) => (r, false),
-        responsibility_chain::RegisterOutcome::TerminalNoop => {
+        RegisterOutcome::Inserted(ref r) => (r, false),
+        RegisterOutcome::Existing(ref r) => (r, true),
+        RegisterOutcome::TerminalNoop => {
             tracing::info!(actor = %actor, instance = %reg.workflow_instance_id, "wpb responsibility register noop — terminal instance");
             return Ok(Json(json!({
                 "responsibilityId": Value::Null,
@@ -115,16 +173,28 @@ pub(crate) async fn claim(
     Path(responsibility_id): Path<Uuid>,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "claim").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
     let expected_epoch = body
         .get("expected_epoch")
         .and_then(|v| v.as_i64())
-        .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "missing_field", "required field missing: expected_epoch"))?;
-    let lease_secs = body.get("lease_secs").and_then(|v| v.as_i64()).unwrap_or(30);
-    match responsibility_chain::claim(&state.pool, responsibility_id, expected_epoch, &actor, lease_secs)
-        .await
-        .map_err(storage_error)?
+        .ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "missing_field",
+                "required field missing: expected_epoch",
+            )
+        })?;
+    let lease_secs = request_lease(&body)?;
+    match responsibility_chain::claim(
+        &state.pool,
+        responsibility_id,
+        expected_epoch,
+        &actor,
+        lease_secs,
+    )
+    .await
+    .map_err(storage_error)?
     {
         ClaimOutcome::Won { claim_epoch } => Ok(Json(json!({
             "outcome": "won", "claimEpoch": claim_epoch, "actor": actor,
@@ -143,12 +213,18 @@ pub(crate) async fn ack(
     Path(responsibility_id): Path<Uuid>,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "ack").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
     let ack_epoch = body
         .get("ack_epoch")
         .and_then(|v| v.as_i64())
-        .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "missing_field", "required field missing: ack_epoch"))?;
+        .ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "missing_field",
+                "required field missing: ack_epoch",
+            )
+        })?;
     match responsibility_chain::acknowledge(&state.pool, responsibility_id, ack_epoch, &actor)
         .await
         .map_err(storage_error)?
@@ -156,14 +232,15 @@ pub(crate) async fn ack(
         AckOutcome::Applied { claim_epoch } => Ok(Json(json!({
             "outcome": "applied", "claimEpoch": claim_epoch,
         }))),
-        AckOutcome::LateRejected { ack_epoch, current_epoch } => {
-            Ok(Json(json!({
-                "outcome": "late_ack_rejected",
-                "ackEpoch": ack_epoch,
-                "currentEpoch": current_epoch,
-                "audit": "late_ack_rejected persisted",
-            })))
-        }
+        AckOutcome::LateRejected {
+            ack_epoch,
+            current_epoch,
+        } => Ok(Json(json!({
+            "outcome": "late_ack_rejected",
+            "ackEpoch": ack_epoch,
+            "currentEpoch": current_epoch,
+            "audit": "late_ack_rejected persisted",
+        }))),
     }
 }
 
@@ -175,13 +252,16 @@ pub(crate) async fn takeover(
     Path(responsibility_id): Path<Uuid>,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "takeover").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
-    let lease_secs = body.get("lease_secs").and_then(|v| v.as_i64()).unwrap_or(30);
-    let epoch = responsibility_chain::take_over_timeout(&state.pool, responsibility_id, &actor, lease_secs)
-        .await
-        .map_err(storage_error)?;
-    Ok(Json(json!({"takenOver": epoch.is_some(), "claimEpoch": epoch})))
+    let lease_secs = request_lease(&body)?;
+    let epoch =
+        responsibility_chain::take_over_timeout(&state.pool, responsibility_id, &actor, lease_secs)
+            .await
+            .map_err(storage_error)?;
+    Ok(Json(
+        json!({"takenOver": epoch.is_some(), "claimEpoch": epoch}),
+    ))
 }
 
 /// POST /internal/v1/responsibilities/{id}/rewind —— CP4 资格回卷
@@ -192,17 +272,34 @@ pub(crate) async fn rewind(
     Path(responsibility_id): Path<Uuid>,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "rewind").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
     let command_id = body
         .get("command_id")
-        .and_then(|v| v.as_str())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(Uuid::new_v4);
-    let rewound = responsibility_chain::rewind_original_eligibility(&state.pool, responsibility_id, &actor, command_id)
-        .await
-        .map_err(storage_error)?;
-    Ok(Json(json!({"rewound": rewound, "keyConstraint": "original_op_key_only"})))
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| {
+                    ApiError::new(
+                        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                        "invalid_command_id",
+                        "command_id must be a UUID string",
+                    )
+                })
+        })
+        .transpose()?;
+    let rewound = responsibility_chain::rewind_with_command(
+        &state.pool,
+        responsibility_id,
+        &actor,
+        command_id,
+    )
+    .await
+    .map_err(storage_error)?;
+    Ok(Json(
+        json!({"rewound": rewound, "keyConstraint": "original_op_key_only"}),
+    ))
 }
 
 /// POST /internal/v1/responsibilities/{id}/close-ac —— CP4 原 AC 闭环
@@ -213,15 +310,26 @@ pub(crate) async fn close_ac(
     Path(responsibility_id): Path<Uuid>,
     payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let actor = authorize(&state, &principal).await?;
+    let actor = authorize(&state, &principal, "close-ac").await?;
     let Json(body) = payload.map_err(ApiError::from_json_rejection)?;
     let expected_epoch = body
         .get("expected_epoch")
         .and_then(|v| v.as_i64())
-        .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "missing_field", "required field missing: expected_epoch"))?;
-    let closed = responsibility_chain::close_on_ac_satisfied(&state.pool, responsibility_id, expected_epoch, &actor)
-        .await
-        .map_err(storage_error)?;
+        .ok_or_else(|| {
+            ApiError::new(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "missing_field",
+                "required field missing: expected_epoch",
+            )
+        })?;
+    let closed = responsibility_chain::close_on_ac_satisfied(
+        &state.pool,
+        responsibility_id,
+        expected_epoch,
+        &actor,
+    )
+    .await
+    .map_err(storage_error)?;
     Ok(Json(json!({"closed": closed})))
 }
 
@@ -229,33 +337,12 @@ fn missing_field(name: &'static str) -> ApiError {
     ApiError::new(
         axum::http::StatusCode::UNPROCESSABLE_ENTITY,
         "missing_field",
-        concat!("required field missing (see detail): ", ""),
+        "required field missing",
     )
+    .with_details(json!({"field":name}))
 }
 
 fn storage_error(e: sqlx::Error) -> ApiError {
     tracing::error!(error = %e, "responsibility chain storage failure");
     ApiError::service_unavailable("service_unavailable", "storage is unavailable")
-}
-
-fn uuid_of(body: &Value, key: &str) -> Result<Uuid, ApiError> {
-    body.get(key)
-        .and_then(|v| v.as_str())
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "missing_field", "required uuid field missing"))
-}
-
-fn opt_uuid(body: &Value, key: &str) -> Option<Uuid> {
-    body.get(key).and_then(|v| v.as_str()).and_then(|s| s.parse().ok())
-}
-
-fn opt_string(body: &Value, key: &str) -> Option<String> {
-    body.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
-}
-
-fn opt_time(body: &Value, key: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    body.get(key)
-        .and_then(|v| v.as_str())
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&chrono::Utc))
 }

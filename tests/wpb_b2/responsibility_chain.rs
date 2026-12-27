@@ -334,3 +334,6 @@ async fn wpb_b2_pg_archived_and_cancelled_instances_are_hard_fenced() {
     assert!(!responsibility_chain::rewind_original_eligibility(&pool, record.responsibility_id, "test", uuid::Uuid::new_v4()).await.expect("fenced rewind2"),
         "cancelled instance never wakes");
 }
+
+#[path = "recovery_postgres.rs"]
+mod recovery_postgres;

@@ -146,6 +146,9 @@ pub fn validate_visit_activation_graph(graph: &WorkflowGraph) -> ValidationResul
     // 2. Transition edges.
     // ---
     let mut advance_out: HashMap<uuid::Uuid, Vec<uuid::Uuid>> = HashMap::new();
+    // A primary is owned by its source TASK. Use this same relation to
+    // validate the declaration and to walk the executable primary path.
+    let mut primary_targets = HashMap::new();
     let mut returns: Vec<(uuid::Uuid, uuid::Uuid)> = Vec::new();
     let mut terminates: Vec<(uuid::Uuid, uuid::Uuid)> = Vec::new();
 
@@ -163,6 +166,9 @@ pub fn validate_visit_activation_graph(graph: &WorkflowGraph) -> ValidationResul
                 // forbidden.
                 if let Some(node) = source_node {
                     if node.node_type != NodeType::TERMINAL {
+                        if node.primary_advance_transition_id == Some(trans.transition_id) {
+                            primary_targets.insert(source, target);
+                        }
                         let already = advance_out.get(&source).map_or(0, |v| v.len());
                         if already >= 1 {
                             errors.push(err(
@@ -183,23 +189,17 @@ pub fn validate_visit_activation_graph(graph: &WorkflowGraph) -> ValidationResul
         }
     }
 
-    // Primary ADVANCE edge must exist for each declared primary and must be
-    // the TASK's single ADVANCE edge.
-    for node in &graph.nodes {
-        if let Some(primary_id) = node.primary_advance_transition_id {
-            let matching = graph
-                .transitions
-                .iter()
-                .any(|t| t.transition_id == primary_id && t.transition_effect == TransitionEffect::Advance);
-            if !matching {
-                errors.push(err(
-                    "v1_primary_advance_invalid",
-                    format!(
-                        "V1 TASK '{}' declares a primary ADVANCE that is missing or not an ADVANCE",
-                        node.node_key
-                    ),
-                ));
-            }
+    for node in &tasks {
+        if node.primary_advance_transition_id.is_some()
+            && !primary_targets.contains_key(node.node_id.as_uuid())
+        {
+            errors.push(err(
+                "v1_primary_advance_invalid",
+                format!(
+                    "V1 TASK '{}' must select its own outgoing ADVANCE as primary",
+                    node.node_key
+                ),
+            ));
         }
     }
 
@@ -224,18 +224,8 @@ pub fn validate_visit_activation_graph(graph: &WorkflowGraph) -> ValidationResul
                 ));
                 break;
             }
-            let primary_id = match nodes_by_id.get(&current).and_then(|n| n.primary_advance_transition_id) {
-                Some(id) => id,
-                None => break, // missing primary already reported in section 1
-            };
-            let next = graph
-                .transitions
-                .iter()
-                .find(|t| t.source_node_id.as_uuid() == &current && t.transition_id == primary_id)
-                .map(|t| *t.target_node_id.as_uuid());
-            let Some(next) = next else {
-                // This task's primary edge is missing/unmatched — reported
-                // in section 1. Stop walking here.
+            let Some(&next) = primary_targets.get(&current) else {
+                // A missing or foreign primary was already reported above.
                 break;
             };
             match nodes_by_id.get(&next) {

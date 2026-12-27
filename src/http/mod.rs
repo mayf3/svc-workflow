@@ -238,27 +238,45 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         )
         .route(
             "/internal/v1/responsibilities",
-            post(handlers::responsibility::register),
+            post(handlers::responsibility::register).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/responsibilities/{responsibilityId}/claim",
-            post(handlers::responsibility::claim),
+            post(handlers::responsibility::claim).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/responsibilities/{responsibilityId}/ack",
-            post(handlers::responsibility::ack),
+            post(handlers::responsibility::ack).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/responsibilities/{responsibilityId}/takeover",
-            post(handlers::responsibility::takeover),
+            post(handlers::responsibility::takeover).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/responsibilities/{responsibilityId}/rewind",
-            post(handlers::responsibility::rewind),
+            post(handlers::responsibility::rewind).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/responsibilities/{responsibilityId}/close-ac",
-            post(handlers::responsibility::close_ac),
+            post(handlers::responsibility::close_ac).layer(middleware::from_fn_with_state(
+                state.clone(),
+                canary_guard::canary_write_guard,
+            )),
         )
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalations",

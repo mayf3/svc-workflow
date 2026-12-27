@@ -43,6 +43,10 @@ use svc_workflow::http::{self, AppState, HttpConfig};
 // ============================================================================
 
 fn build_app(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>) -> axum::Router {
+    app_with_writes(pool, jwks_url, admin_ids, true)
+}
+
+fn app_with_writes(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>, write_enabled: bool) -> axum::Router {
     let config = HttpConfig {
         admission: crate::common::admitting_config(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
@@ -69,7 +73,7 @@ fn build_app(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>) -> axum::
         },
         auth_v1_canary_config: AuthV1CanaryConfig {
             enabled: true,
-            write_enabled: true,
+            write_enabled,
             allowed_client_id: "test-client".to_string(),
             allowed_sub: String::new(),
             allowed_delegating_sub: String::new(),

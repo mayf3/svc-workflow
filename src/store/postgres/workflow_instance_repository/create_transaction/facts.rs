@@ -14,7 +14,6 @@ pub(crate) async fn create_on_tx(
     let context_revision_id = Uuid::new_v4();
     let node_visit_id = Uuid::new_v4();
     let event_id = Uuid::new_v4();
-    let activation_id = Uuid::new_v4();
     macro_rules! deterministic_failure {
         ($err:expr) => {
             return Err($err)
@@ -259,6 +258,19 @@ pub(crate) async fn create_on_tx(
         .responsibility(resolved_assignee_id)
         .map_err(CreateWorkflowInstanceError::AdmissionFailed)?;
 
+    let entry_kind = if version_info.semantic_model_version == 3 {
+        // Admission may have resolved a canonical successor of the original
+        // assignee. Only that actual, enabled owner can determine the kind.
+        Some(
+            activation_facts::validate_owner_is_human_or_agent(tx, resolved_assignee_id)
+                .await
+                .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?
+                .map_err(CreateWorkflowInstanceError::AssigneeResolutionFailed)?,
+        )
+    } else {
+        None
+    };
+
     // ---------------------------------------------------------------
     // Step 9: Insert WorkflowInstance
     // ---------------------------------------------------------------
@@ -352,23 +364,10 @@ pub(crate) async fn create_on_tx(
     // ---------------------------------------------------------------
     // Step 11b: Canonical activation for VISIT_ACTIVATION_V1 (same tx)
     // ---------------------------------------------------------------
-    if version_info.semantic_model_version == 3 {
-        // Kind derives only from the resolved canonical Principal type,
-        // never from a caller field or node name.
-        let owner_type: (String,) =
-            sqlx::query_as("SELECT principal_type::text FROM principals WHERE principal_id = $1")
-                .bind(resolved_assignee_id)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
-        let activation_kind = if owner_type.0 == "AGENT" {
-            crate::domain::enums::ActivationKind::DispatchIntent
-        } else {
-            crate::domain::enums::ActivationKind::HumanWorkItem
-        };
-        activation_facts::insert_activation(
+    let activation = if let Some(activation_kind) = entry_kind {
+        let stored = activation_facts::insert_activation(
             tx,
-            activation_id,
+            Uuid::new_v4(),
             workflow_instance_id,
             node_visit_id,
             activation_kind,
@@ -378,19 +377,22 @@ pub(crate) async fn create_on_tx(
         .await
         .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
         // CTR-SWEC-007: push-first kick for a first DISPATCH_INTENT.
-        if activation_kind == crate::domain::enums::ActivationKind::DispatchIntent
+        if stored.activation_kind == crate::domain::enums::ActivationKind::DispatchIntent
             && cmd.execution_class != WorkflowExecutionClass::NonBusinessTest
         {
             crate::store::postgres::outbox::queue_execution_kick(
                 tx,
                 workflow_instance_id,
                 node_visit_id,
-                activation_id,
+                stored.activation_id,
             )
             .await
             .map_err(|e| CreateWorkflowInstanceError::StorageError(e.to_string()))?;
         }
-    }
+        Some(stored)
+    } else {
+        None
+    };
 
     // ---------------------------------------------------------------
     // Step 11c: Arm durable Visit Step SLA timer if declared (Module 25)
@@ -418,6 +420,7 @@ pub(crate) async fn create_on_tx(
         definition_digest: definition_digest_str.to_string(),
         initial_node_id: entry_node.node_id.to_string(),
         assignee_resolution_type: entry_node.assignee_ref_type.to_string(),
+        activation,
     };
 
     let event_data_json = serde_json::to_value(&event_data)
