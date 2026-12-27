@@ -394,6 +394,7 @@ fn validate_sod(
 /// the target node. The checks are deliberately fail-closed and run before any
 /// runtime fact is written.
 pub(super) async fn validate_transition_hard_gates(
+    workflow_instance_id: Uuid,
     tx: &mut Transaction<'_, Postgres>,
     target_metadata: Option<&serde_json::Value>,
     payload: Option<&serde_json::Value>,
@@ -427,7 +428,7 @@ pub(super) async fn validate_transition_hard_gates(
         )
         .bind(workflow_instance_id)
         .bind(ref_node_key)
-        .fetch_optional(tx)
+        .fetch_optional(&mut **tx)
         .await
         .unwrap_or(None)
         .flatten();
