@@ -9,7 +9,7 @@ scope:
 governed_by: []
 external_authorities:
   - repository: mayf3/agent-development-governance
-    authority_id: AGENT_DEVELOPMENT_GOVERNANCE_BOOTSTRAP_V0
+    authority_id: AGENT_DEVELOPMENT_GOVERNANCE_V1
     revision: REPLACE_WITH_40_HEX_SOURCE_COMMIT
     relation: constrained_by
 supersedes: []
@@ -32,7 +32,7 @@ In scope:
 
 - vendored governance bytes and lock;
 - local authority precedence and acceptance actors;
-- forward-only application to future non-mechanical work;
+- forward-only application to future work under the adopted routing rules;
 - explicit future update and rollback process.
 
 Out of scope:
@@ -96,7 +96,7 @@ actions.
 - Source revision: `<40-hex source commit>`
 - Environment: proposed consumer worktree
 - Observed at: `<timestamp>`
-- Method: inspect lock and run `.agents/tools/verify_governance.py`
+- Method: inspect lock and run `python3 .agents/tools/verify_governance.py --target .`
 - Result: `<lock identity, file digests, verifier result>`
 - Provenance: `<lock path and executed verifier output>`
 
@@ -185,8 +185,9 @@ metadata. Only the authorized local acceptance action MAY set
 ### CTR-ADOPT-003 — Local authority map
 
 `.agents/local/README.md` MUST identify Product Direction,
-Architecture/invariants, Spec acceptance actors, mechanical-exemption reviewers,
-emergency actors, and persistent investigation/conformance locations.
+Architecture/invariants, Spec acceptance actors, controlled-operation mandate
+actors, independent durable reviewers, emergency actors, and persistent
+investigation/conformance locations.
 
 ### CTR-ADOPT-004 — Explicit updates
 

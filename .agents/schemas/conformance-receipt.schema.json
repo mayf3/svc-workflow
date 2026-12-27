@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mayf3:agent-development-governance:conformance-receipt:v1",
+  "title": "Model-Code Conformance Receipt v1",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "pilot_id",
+    "spec_revision",
+    "model_revision",
+    "implementation_revision",
+    "mapping_revision",
+    "verifier_revision",
+    "toolchain",
+    "claims",
+    "aggregate"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "pilot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "spec_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "implementation_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mapping_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verifier_revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "toolchain": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["lean_version", "plausible_commit"],
+      "properties": {
+        "lean_version": { "type": "string", "minLength": 1 },
+        "plausible_commit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "claim_id",
+          "pilot",
+          "tool_name",
+          "witness_kind",
+          "proposition_binding",
+          "samples_run",
+          "antecedent_hits",
+          "tool_observation",
+          "fixture_expectation",
+          "governance_verdict",
+          "side_effects_compared",
+          "coordinates"
+        ],
+        "properties": {
+          "claim_id": { "type": "string", "minLength": 1 },
+          "scope": { "type": "string", "minLength": 1 },
+          "pilot": { "type": "string", "minLength": 1 },
+          "tool_name": { "type": "string", "minLength": 1 },
+          "witness_kind": {
+            "enum": ["PARAMETRIZED_INFINITE", "FINITE_EXHAUSTIVE", "BOUNDED_PBT"]
+          },
+          "proposition_binding": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "expected_claim",
+              "submitted_theorem",
+              "claim_relation",
+              "axioms",
+              "sorry_free"
+            ],
+            "properties": {
+              "expected_claim": { "type": "string", "minLength": 1, "description": "Exact UTF-8 frozen statement bound by the evidence claimSha256." },
+              "submitted_theorem": { "type": "string", "minLength": 1 },
+              "claim_relation": {
+                "enum": [
+                  "EXACT_MATCH",
+                  "NOT_APPLICABLE",
+                  "NEGATED_P",
+                  "SUBSTITUTED_TRUE",
+                  "WEAKENED",
+                  "UNBOUND"
+                ]
+              },
+              "axioms": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "sorry_free": { "type": "boolean" }
+            }
+          },
+          "samples_run": { "type": "integer", "minimum": 0 },
+          "antecedent_hits": { "type": "integer", "minimum": 0 },
+          "tool_observation": {
+            "enum": [
+              "PROVEN",
+              "SUCCESS_NO_PROOF",
+              "COUNTEREXAMPLE_FOUND",
+              "GAVE_UP",
+              "DIFFERENTIAL_MATCH",
+              "DIFFERENTIAL_MISMATCH"
+            ]
+          },
+          "fixture_expectation": {
+            "enum": [
+              "EXPECTED_PASS",
+              "EXPECTED_COUNTEREXAMPLE",
+              "EXPECTED_VACUOUS",
+              "EXPECTED_REJECT"
+            ]
+          },
+          "governance_verdict": {
+            "enum": [
+              "MODEL_PROVEN",
+              "IMPLEMENTATION_CONFORMANT",
+              "VERIFIED",
+              "DRIFTED",
+              "UNKNOWN",
+              "STALE",
+              "INSUFFICIENT_COVERAGE_VACUOUS",
+              "NEGATIVE_CONTROL_PASSED"
+            ]
+          },
+          "side_effects_compared": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["checked", "matched"],
+            "properties": {
+              "checked": { "type": "boolean" },
+              "matched": { "type": "boolean" },
+              "effects": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          },
+          "coordinates": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["model_revision", "implementation_revision"],
+            "properties": {
+              "model_revision": { "type": "string", "minLength": 1 },
+              "implementation_revision": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "allOf": [{
+          "if": { "properties": { "governance_verdict": { "enum": ["VERIFIED", "IMPLEMENTATION_CONFORMANT"] } } },
+          "then": {
+            "required": ["scope"],
+            "properties": {
+              "tool_observation": { "const": "DIFFERENTIAL_MATCH" },
+              "side_effects_compared": { "required": ["effects"], "properties": { "checked": { "const": true }, "matched": { "const": true } } }
+            }
+          }
+        }]
+      }
+    },
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "verdict",
+        "positive_claims_total",
+        "positive_claims_verified",
+        "negative_controls_passed"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": ["VERIFIED", "DRIFTED", "UNKNOWN", "STALE", "INSUFFICIENT_COVERAGE_VACUOUS"]
+        },
+        "positive_claims_total": { "type": "integer", "minimum": 0 },
+        "positive_claims_verified": { "type": "integer", "minimum": 0 },
+        "negative_controls_passed": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
