@@ -1638,8 +1638,6 @@ async fn deliver_claimed(
             } else {
                 let cap = if kind == "EXECUTION_KICK" {
                     Some(outbox::EXECUTION_KICK_MAX_ATTEMPTS)
-                } else if kind == "OWNER_ASSISTANCE_WAKE" {
-                    Some(30) // T8: wake 重试有界——超限死信不再无限重试
                 } else {
                     None
                 };
@@ -2341,6 +2339,8 @@ mod owner_assistance_wake_tests {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), last_error TEXT,
             UNIQUE (outbox_kind, event_key)
         )").execute(&pool).await.unwrap();
+        sqlx::query("CREATE TEMP TABLE workflow_instances (workflow_instance_id UUID PRIMARY KEY, execution_class TEXT NOT NULL)")
+            .execute(&pool).await.unwrap();
         if with_bindings {
             sqlx::query(
                 "CREATE TEMP TABLE workflow_forum_bindings (
@@ -2357,13 +2357,16 @@ mod owner_assistance_wake_tests {
 
     async fn insert_wake(pool: &PgPool) -> Uuid {
         let id = Uuid::new_v4();
+        let instance = Uuid::new_v4();
+        sqlx::query("INSERT INTO workflow_instances VALUES ($1,'BUSINESS')")
+            .bind(instance).execute(pool).await.unwrap();
         sqlx::query(
             "INSERT INTO workflow_outbox
             (outbox_id, workflow_instance_id, outbox_kind, event_key, payload)
             VALUES ($1,$2,'OWNER_ASSISTANCE_WAKE',$3,'{}'::jsonb)",
         )
         .bind(id)
-        .bind(Uuid::new_v4())
+        .bind(instance)
         .bind(format!("owner-assistance:{id}"))
         .execute(pool)
         .await
@@ -3584,6 +3587,10 @@ mod owner_assistance_wake_tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let instance_id = Uuid::new_v4();
+        sqlx::query("CREATE TEMP TABLE workflow_instances (workflow_instance_id UUID PRIMARY KEY, execution_class TEXT NOT NULL)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO workflow_instances VALUES ($1,'BUSINESS')")
+            .bind(instance_id).execute(&pool).await.unwrap();
         let row_id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO workflow_outbox

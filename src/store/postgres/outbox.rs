@@ -160,7 +160,7 @@ pub(crate) async fn queue_owner_assistance_wake(
     assistance_case_id: Uuid,
     owner_principal_id: Uuid,
     reason: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let class: String = sqlx::query_scalar(
         "SELECT execution_class::text FROM workflow_instances WHERE workflow_instance_id = $1",
     )
@@ -168,9 +168,9 @@ pub(crate) async fn queue_owner_assistance_wake(
     .fetch_one(&mut **tx)
     .await?;
     if class != "BUSINESS" {
-        return Ok(());
+        return Ok(false);
     }
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO workflow_outbox
              (outbox_id, workflow_instance_id, outbox_kind, event_key, payload)
          VALUES ($1, $2, 'OWNER_ASSISTANCE_WAKE', $3, $4)
@@ -188,7 +188,7 @@ pub(crate) async fn queue_owner_assistance_wake(
     }))
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(inserted.rows_affected() == 1)
 }
 
 /// Queue one durable HR_ESCALATION_WAKE outbox fact (CTR-WTE-003 /
@@ -364,6 +364,10 @@ pub(crate) async fn next_pending_batch(
           WHERE o.outbox_kind = $1
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= now()
+            AND (o.outbox_kind <> 'OWNER_ASSISTANCE_WAKE' OR EXISTS (
+                SELECT FROM workflow_instances i WHERE i.workflow_instance_id=o.workflow_instance_id
+                  AND i.execution_class='BUSINESS'
+            ))
             AND (o.outbox_kind <> 'FORUM_EVENT' OR NOT EXISTS (
                 SELECT 1 FROM workflow_outbox earlier
                  WHERE earlier.workflow_instance_id = o.workflow_instance_id
@@ -373,7 +377,7 @@ pub(crate) async fn next_pending_batch(
                    AND (earlier.created_at, earlier.outbox_id) < (o.created_at, o.outbox_id)
             ))
           ORDER BY o.created_at, o.outbox_id
-          LIMIT $2",
+          LIMIT $2 FOR UPDATE OF o SKIP LOCKED",
     )
     .bind(outbox_kind)
     .bind(limit)
@@ -398,6 +402,10 @@ pub(crate) async fn claim_row(
           WHERE o.outbox_id = $1 AND o.outbox_kind = $2
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= now()
+            AND (o.outbox_kind <> 'OWNER_ASSISTANCE_WAKE' OR EXISTS (
+                SELECT FROM workflow_instances i WHERE i.workflow_instance_id=o.workflow_instance_id
+                  AND i.execution_class='BUSINESS'
+            ))
           FOR UPDATE OF o SKIP LOCKED",
     )
     .bind(outbox_id)
@@ -877,6 +885,11 @@ mod regression_tests {
         let instance = Uuid::new_v4();
         let kick = Uuid::new_v4();
         let forum = Uuid::new_v4();
+        sqlx::query("INSERT INTO workflow_instances VALUES ($1,'BUSINESS')")
+            .bind(instance)
+            .execute(&pool)
+            .await
+            .unwrap();
         let wake = Uuid::new_v4();
         let dead = Uuid::new_v4();
         for (id, kind, key) in [

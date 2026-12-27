@@ -20,13 +20,14 @@ use crate::http::AppState;
 
 const WAKE_COMMAND_SCHEMA_VERSION: &str = "v1";
 
-/// Fail-closed GLOBAL_SCHEDULER_READ binding check (server-side).
-pub(crate) async fn require_global_scheduler_read(
+/// Check the same storage authority for each operation. The caller owns
+/// its denial event and must not mislabel it as another protected action.
+pub(super) async fn has_global_scheduler_read(
     state: &AppState,
     principal: &AuthenticatedPrincipal,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     let actor = principal.principal_id.into_uuid();
-    let has_role = crate::store::postgres::provisioning_repository::check_global_scheduler_read(
+    crate::store::postgres::provisioning_repository::check_global_scheduler_read(
         &state.pool,
         actor,
     )
@@ -34,8 +35,16 @@ pub(crate) async fn require_global_scheduler_read(
     .map_err(|e| {
         tracing::error!(error = %e, "scheduler role check failed");
         ApiError::service_unavailable("service_unavailable", "storage is unavailable")
-    })?;
-    if !has_role {
+    })
+}
+
+/// Fail-closed GLOBAL_SCHEDULER_READ binding check (server-side).
+pub(crate) async fn require_global_scheduler_read(
+    state: &AppState,
+    principal: &AuthenticatedPrincipal,
+) -> Result<(), ApiError> {
+    let actor = principal.principal_id.into_uuid();
+    if !has_global_scheduler_read(state, principal).await? {
         // Authenticated-denied protected activation operation: durable
         // non-sensitive audit (CTR-ARCH-039 / CTR-VAI-014).
         let _ = sqlx::query(

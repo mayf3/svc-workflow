@@ -354,3 +354,41 @@ fn v1_rejects_primary_path_cycle() {
         codes
     );
 }
+
+/// Preserve both outgoing ADVANCE edges, including the target and effect.
+/// Only the declared primary belongs to a different TASK (CTR-VAI-011).
+#[test]
+fn v1_borrowed_primary_is_invalid() {
+    for (start, work) in [(11, 11), (10, 10), (11, 10)] {
+        let task = |id, key, primary| {
+            node(
+                id,
+                key,
+                NodeType::TASK,
+                owner(AssigneeRefType::WorkflowCreator),
+                id as i32,
+                Some(primary),
+            )
+        };
+        let mut plan = graph(
+            vec![task(1, "start", start), task(2, "work", work), terminal(3, "done")],
+            vec![
+                transition(10, "first", 1, 2, TransitionEffect::Advance),
+                transition(11, "last", 2, 3, TransitionEffect::Advance),
+            ],
+        );
+        for _ in 0..2 {
+            let result = validate_visit_activation_graph(&plan);
+            assert!(!result.valid, "borrowed primary unexpectedly valid: {start}/{work}");
+            let expected = usize::from(start != 10) + usize::from(work != 11);
+            assert_eq!(
+                error_codes(&result)
+                    .iter()
+                    .filter(|c| c.as_str() == "v1_primary_advance_invalid")
+                    .count(),
+                expected
+            );
+            plan.transitions.reverse();
+        }
+    }
+}

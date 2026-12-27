@@ -12,9 +12,11 @@
 //! - owner type validation: VISIT_ACTIVATION_V1 TASK owners must resolve to
 //!   an enabled canonical HUMAN or AGENT Principal.
 
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::domain::enums::{ActivationKind, PrincipalType};
+use crate::domain::workflow_instance::events::CreatedActivation;
 
 pub(crate) const CLOSURE_REASON_TRANSITIONED: &str = "TRANSITIONED";
 pub(crate) const CLOSURE_REASON_CANCELLED: &str = "CANCELLED";
@@ -38,8 +40,10 @@ pub(crate) async fn insert_activation(
     kind: ActivationKind,
     owner_principal_id: Uuid,
     command_id: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<CreatedActivation, sqlx::Error> {
+    // Use the PostgreSQL-authored instant, including its stored precision.
+    type Stored = (Uuid, ActivationKind, DateTime<Utc>, Option<DateTime<Utc>>);
+    let (id, activation_kind, at, due): Stored = sqlx::query_as(
         r#"
         INSERT INTO workflow_activations
             (activation_id, workflow_instance_id, node_visit_id,
@@ -49,6 +53,7 @@ pub(crate) async fn insert_activation(
                 CASE WHEN $4::activation_kind = 'DISPATCH_INTENT'
                      THEN NOW() ELSE NULL END,
                 $6)
+        RETURNING activation_id, activation_kind::text, activation_at, initial_next_eligible_at
         "#,
     )
     .bind(activation_id)
@@ -57,9 +62,19 @@ pub(crate) async fn insert_activation(
     .bind(kind.to_string())
     .bind(owner_principal_id)
     .bind(command_id)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(())
+    if id != activation_id
+        || activation_kind != kind
+        || due != (kind == ActivationKind::DispatchIntent).then_some(at)
+    {
+        return Err(sqlx::Error::Protocol("unexpected stored activation".into()));
+    }
+    Ok(CreatedActivation {
+        activation_id: id,
+        activation_kind,
+        initial_next_eligible_at: due,
+    })
 }
 
 /// Close the current activation of `node_visit_id`, if one exists and is
@@ -258,11 +273,12 @@ pub(crate) struct WakeActivationRow {
 /// type) can never own new-model work.
 ///
 /// Outer error = storage failure; inner Err = deterministic business
-/// rejection reason (caller maps to its own error class).
+/// rejection reason (caller maps to its own error class). Success
+/// identifies the only activation kind this principal may own.
 pub(crate) async fn validate_owner_is_human_or_agent(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     owner_principal_id: Uuid,
-) -> Result<Result<(), String>, sqlx::Error> {
+) -> Result<Result<ActivationKind, String>, sqlx::Error> {
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT principal_type::text, enabled FROM principals WHERE principal_id = $1",
     )
@@ -278,15 +294,14 @@ pub(crate) async fn validate_owner_is_human_or_agent(
         ));
     };
 
-    let type_ok = principal_type == PrincipalType::HUMAN.to_string()
-        || principal_type == PrincipalType::AGENT.to_string();
-    if !type_ok || !enabled {
-        return Ok(Err(format!(
+    match principal_type.parse::<PrincipalType>() {
+        Ok(PrincipalType::HUMAN) if enabled => Ok(Ok(ActivationKind::HumanWorkItem)),
+        Ok(PrincipalType::AGENT) if enabled => Ok(Ok(ActivationKind::DispatchIntent)),
+        _ => Ok(Err(format!(
             "VISIT_ACTIVATION_V1 owner must be an enabled HUMAN or AGENT principal \
              (type={principal_type}, enabled={enabled})"
-        )));
+        ))),
     }
-    Ok(Ok(()))
 }
 
 /// Activation consistency validation for REBUILD_PROJECTION on
