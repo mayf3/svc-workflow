@@ -746,7 +746,7 @@ pub(crate) async fn execute_workflow_transition_atomically(
     // ---------------------------------------------------------------
     validation_result!(
         validate_transition_hard_gates(
-            &mut tx,
+        workflow_instance_id: instance_uuid,
             target_node.metadata.as_ref(),
             cmd.submission_payload.as_ref(),
             principal_uuid,
@@ -1172,7 +1172,6 @@ pub(crate) async fn execute_workflow_transition_atomically(
     let _ = commit_started;
 
     Ok(TransitionOutcome::Executed(TransitionResult {
-        workflow_instance_id: instance_uuid,
         workflow_state_version: final_state_version,
         current_context_revision_id: effective_context_revision_id,
         source_node_visit_id: instance.current_node_visit_id,
