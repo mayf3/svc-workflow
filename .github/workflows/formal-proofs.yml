@@ -43,6 +43,7 @@ jobs:
         run: python3 -IB formal/chain_refinement/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/chain_refinement"
       - name: Verify Workflow Timer & HR Escalation models
         run: python3 formal/timer_escalation/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/timer_escalation"
+      - name: Verify Unified Liveness models
         run: python3 -IB formal/Liveness/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/liveness"
       - name: Preserve verification receipts
         if: always()
