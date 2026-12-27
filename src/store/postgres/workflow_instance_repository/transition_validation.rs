@@ -381,32 +381,6 @@ fn validate_sod(
     submitter_principal_id: Uuid,
     target_assignee_id: Option<Uuid>,
 ) -> Result<(), ExecuteWorkflowTransitionError> {
-    if !sod_required && sod_node_key_resolution && sod_raw.is_some() && sod_raw != Some("submitter_principal_id") {
-        // P1-08: 按节点 key 查本实例该节点的历史提交者
-        let ref_node_key = sod_raw.unwrap();
-        let hist: Option<Uuid> = sqlx::query_scalar(
-            "SELECT v.assignee_principal_id FROM workflow_node_visits v
-              JOIN workflow_node_definitions nd ON nd.node_id = v.node_id
-              JOIN workflow_instances i ON i.workflow_instance_id = v.workflow_instance_id
-              WHERE i.workflow_instance_id = $1
-                AND nd.node_key = $2
-                AND v.assignee_principal_id IS NOT NULL
-              ORDER BY v.created_at DESC LIMIT 1",
-        )
-        .bind(workflow_instance_id)
-        .bind(ref_node_key)
-        .fetch_optional(tx)
-        .await
-        .unwrap_or(None)
-        .flatten();
-        if let Some(hist_submitter) = hist {
-            if target_assignee_id == Some(hist_submitter) {
-                return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
-                    format!("sod_must_differ_from={ref_node_key}: target reviewer must differ from the historical submitter of that node"),
-                ));
-            }
-        }
-    }
     if sod_required && target_assignee_id == Some(submitter_principal_id) {
         return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
             "sod_must_differ_from=submitter_principal_id: reviewer and submitter must differ"
@@ -440,6 +414,33 @@ pub(super) async fn validate_transition_hard_gates(
         .unwrap_or(false);
 
     validate_sod(sod_required, submitter_principal_id, target_assignee_id)?;
+    // P1-08: 节点 key 模式 — 按节点 key 查本实例该节点的历史提交者，校验
+    // 目标节点审查者（target_assignee_id）≠ 该历史提交者（非当前提交者自比）
+    if !sod_required && sod_node_key_resolution && sod_raw.is_some() && sod_raw != Some("submitter_principal_id") {
+        let ref_node_key = sod_raw.unwrap();
+        let hist: Option<Uuid> = sqlx::query_scalar(
+            "SELECT v.assignee_principal_id FROM workflow_node_visits v
+              JOIN workflow_node_definitions nd ON nd.node_id = v.node_id
+              JOIN workflow_instances i ON i.workflow_instance_id = v.workflow_instance_id
+              WHERE i.workflow_instance_id = $1
+                AND nd.node_key = $2
+                AND v.assignee_principal_id IS NOT NULL
+              ORDER BY v.created_at DESC LIMIT 1",
+        )
+        .bind(workflow_instance_id)
+        .bind(ref_node_key)
+        .fetch_optional(&mut *tx)
+        .await
+        .unwrap_or(None)
+        .flatten();
+        if let Some(hist_submitter) = hist {
+            if target_assignee_id == Some(hist_submitter) {
+                return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                    format!("sod_must_differ_from={ref_node_key}: target reviewer must differ from the historical submitter of that node"),
+                ));
+            }
+        }
+    }
     if !receipt_required {
         return Ok(());
     }
