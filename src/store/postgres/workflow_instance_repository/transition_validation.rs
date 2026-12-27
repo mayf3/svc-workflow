@@ -381,6 +381,32 @@ fn validate_sod(
     submitter_principal_id: Uuid,
     target_assignee_id: Option<Uuid>,
 ) -> Result<(), ExecuteWorkflowTransitionError> {
+    if !sod_required && sod_node_key_resolution && sod_raw.is_some() && sod_raw != Some("submitter_principal_id") {
+        // P1-08: 按节点 key 查本实例该节点的历史提交者
+        let ref_node_key = sod_raw.unwrap();
+        let hist: Option<Uuid> = sqlx::query_scalar(
+            "SELECT v.assignee_principal_id FROM workflow_node_visits v
+              JOIN workflow_node_definitions nd ON nd.node_id = v.node_id
+              JOIN workflow_instances i ON i.workflow_instance_id = v.workflow_instance_id
+              WHERE i.workflow_instance_id = $1
+                AND nd.node_key = $2
+                AND v.assignee_principal_id IS NOT NULL
+              ORDER BY v.created_at DESC LIMIT 1",
+        )
+        .bind(workflow_instance_id)
+        .bind(ref_node_key)
+        .fetch_optional(tx)
+        .await
+        .unwrap_or(None)
+        .flatten();
+        if let Some(hist_submitter) = hist {
+            if target_assignee_id == Some(hist_submitter) {
+                return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
+                    format!("sod_must_differ_from={ref_node_key}: target reviewer must differ from the historical submitter of that node"),
+                ));
+            }
+        }
+    }
     if sod_required && target_assignee_id == Some(submitter_principal_id) {
         return Err(ExecuteWorkflowTransitionError::SubmissionValidationFailed(
             "sod_must_differ_from=submitter_principal_id: reviewer and submitter must differ"
@@ -405,9 +431,11 @@ pub(super) async fn validate_transition_hard_gates(
         .and_then(|m| m.get("host_runner_receipt_required"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let sod_required = metadata
+    let sod_raw = metadata
         .and_then(|m| m.get("sod_must_differ_from"))
-        .and_then(serde_json::Value::as_str)
+        .and_then(serde_json::Value::as_str);
+    let sod_node_key_resolution = std::env::var("WORKFLOW_SOD_NODE_KEY_RESOLUTION").ok().as_deref() == Some("1");
+    let sod_required = sod_raw == Some("submitter_principal_id");
         .map(|v| v == "submitter_principal_id")
         .unwrap_or(false);
 

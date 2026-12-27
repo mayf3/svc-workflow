@@ -1638,6 +1638,8 @@ async fn deliver_claimed(
             } else {
                 let cap = if kind == "EXECUTION_KICK" {
                     Some(outbox::EXECUTION_KICK_MAX_ATTEMPTS)
+                } else if kind == "OWNER_ASSISTANCE_WAKE" {
+                    Some(30) // T8: wake 重试有界——超限死信不再无限重试
                 } else {
                     None
                 };

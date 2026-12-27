@@ -206,6 +206,7 @@ pub async fn claim(
           WHERE responsibility_id = $1
             AND claim_epoch = $2
             AND status = 'open'
+            AND (lease_expires_at IS NULL OR lease_expires_at < now())
         RETURNING claim_epoch",
     )
     .bind(responsibility_id)
@@ -245,6 +246,19 @@ pub async fn acknowledge(
     let Some((current_epoch, status)) = row else {
         return Err(sqlx::Error::RowNotFound);
     };
+    let claimed_by: Option<String> = sqlx::query_scalar(
+        "SELECT claimed_by FROM workflow_responsibility_records WHERE responsibility_id = $1")
+        .bind(responsibility_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+    if claimed_by.as_deref() != Some(actor) {
+        sqlx::query(
+            "INSERT INTO workflow_responsibility_claim_audit (responsibility_id, event, actor, ack_epoch, current_epoch, detail) VALUES ($1,'ack_identity_mismatch',$2,$3,$4,'claimed_by != actor')")
+            .bind(responsibility_id).bind(actor).bind(ack_epoch).bind(current_epoch).execute(&mut *tx).await?;
+        tx.commit().await?;
+        return Ok(AckOutcome::LateRejected { ack_epoch, current_epoch });
+    }
     if ack_epoch != current_epoch || status != "open" {
         sqlx::query(
             "INSERT INTO workflow_responsibility_claim_audit
@@ -426,6 +440,7 @@ pub async fn close_on_ac_satisfied(
               SELECT 1 FROM workflow_activations a
                 JOIN workflow_activation_closures c ON c.activation_id = a.activation_id
                WHERE a.node_visit_id = r.node_visit_id
+              AND c.closure_reason = 'TRANSITIONED'
             )
         RETURNING r.responsibility_id",
     )
