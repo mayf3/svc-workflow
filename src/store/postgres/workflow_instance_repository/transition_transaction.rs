@@ -746,7 +746,7 @@ pub(crate) async fn execute_workflow_transition_atomically(
     // ---------------------------------------------------------------
     validation_result!(
         validate_transition_hard_gates(
-        workflow_instance_id: instance_uuid,
+        instance_uuid,
             target_node.metadata.as_ref(),
             cmd.submission_payload.as_ref(),
             principal_uuid,
