@@ -430,7 +430,7 @@ pub(super) async fn validate_transition_hard_gates(
         .bind(ref_node_key)
         .fetch_optional(&mut **tx)
         .await
-        .unwrap_or(None)
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?
         .flatten();
         if let Some(hist_submitter) = hist {
             if target_assignee_id == Some(hist_submitter) {
