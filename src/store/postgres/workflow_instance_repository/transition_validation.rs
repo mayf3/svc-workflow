@@ -427,7 +427,7 @@ pub(super) async fn validate_transition_hard_gates(
         )
         .bind(workflow_instance_id)
         .bind(ref_node_key)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(tx)
         .await
         .unwrap_or(None)
         .flatten();

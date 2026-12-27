@@ -64,7 +64,7 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
             break;
         }
         for (responsibility_id, evidence, node_visit_id, workflow_instance_id) in rows {
-            last_id = Some(*responsibility_id);
+            last_id = Some(responsibility_id);
             process_one(pool, &mut stats, responsibility_id, evidence, node_visit_id, workflow_instance_id).await;
         }
         if rows.len() < 256 {
