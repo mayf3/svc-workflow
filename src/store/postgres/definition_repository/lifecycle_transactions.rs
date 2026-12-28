@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use crate::domain::definition::digest;
 use crate::domain::definition::error::DefinitionError;
 use crate::domain::definition::model::{
-    NodeDefinition, TransitionDefinition, WorkflowDefinition, WorkflowDefinitionVersion,
+    NodeDefinition, SemanticModelVersion, TransitionDefinition, WorkflowDefinition,
+    WorkflowDefinitionVersion,
 };
 use crate::domain::enums::DefinitionVersionStatus;
 
@@ -91,6 +92,42 @@ impl PgDefinitionRepository {
         digest_str: &str,
         actor_principal_id: uuid::Uuid,
     ) -> Result<WorkflowDefinitionVersion, DefinitionError> {
+        // This legacy API has neither an admission gate nor a caller revision.
+        // Never make a schema-bearing Model 3 RETURN live through it. Take
+        // the same writer scope and version lock as draft replacement, then
+        // read the edges in a fresh statement after any concurrent writer.
+        let mut tx = self.pool()?.begin().await.map_err(map_db_error)?;
+        super::super::publication::version(&mut tx, version_id)
+            .await
+            .map_err(map_db_error)?;
+        let draft_model: Option<i16> = sqlx::query_scalar(
+            "SELECT semantic_model_version FROM workflow_definition_versions
+             WHERE definition_version_id = $1 AND version_status = 'DRAFT' FOR UPDATE",
+        )
+        .bind(version_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_db_error)?;
+        let Some(model) = draft_model else {
+            // Keep the historical readback on a no-op. In particular do not
+            // run UPDATE on an ID for which we never acquired a draft lock.
+            tx.commit().await.map_err(map_db_error)?;
+            return self.get_version_inner(version_id).await;
+        };
+        if model == SemanticModelVersion::VisitActivation.as_i16() {
+            let needs_admission: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM workflow_transition_definitions
+                 WHERE definition_version_id = $1 AND transition_effect = 'RETURN'
+                 AND submission_schema IS NOT NULL)",
+            )
+            .bind(version_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(map_db_error)?;
+            if needs_admission {
+                return Err(DefinitionError::InvalidLifecycleTransition);
+            }
+        }
         sqlx::query(
             r#"
             UPDATE workflow_definition_versions
@@ -102,10 +139,11 @@ impl PgDefinitionRepository {
         .bind(digest_str)
         .bind(actor_principal_id)
         .bind(version_id)
-        .execute(self.pool()?)
+        .execute(&mut *tx)
         .await
         .map_err(map_db_error)?;
 
+        tx.commit().await.map_err(map_db_error)?;
         self.get_version_inner(version_id).await
     }
 
@@ -344,6 +382,13 @@ impl PgDefinitionRepository {
                 ));
             }
         }
+
+        // CTR-RSC-002: authorize and check both revisions first. Inspect the
+        // actual locked graph before any policy approval or publication write.
+        crate::application::definition::return_schema::validate_publication(
+            version.semantic_model_version,
+            &transitions,
+        )?;
 
         super::super::workflow_instance_repository::owner_obligation::policy::validate_and_approve(
             tx,

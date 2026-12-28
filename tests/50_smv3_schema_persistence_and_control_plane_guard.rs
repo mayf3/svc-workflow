@@ -566,3 +566,6 @@ async fn control_plane_guard_rejects_inline_and_oversized_with_structured_codes(
     .await
     .expect("unguarded edge keeps accepting inline body keys (blog v10 compat)");
 }
+
+#[path = "return_schema/mod.rs"]
+mod return_schema;

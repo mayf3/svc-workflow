@@ -8,6 +8,7 @@
 
 mod publish;
 mod reads;
+pub mod return_schema;
 mod status_changes;
 mod validation;
 
