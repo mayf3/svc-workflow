@@ -1,7 +1,7 @@
 //! Same-transaction publication validation and exact receipted approval.
 use crate::domain::definition::{
     error::{DefinitionError, GraphValidationError},
-    model::{NodeDefinition, TransitionDefinition},
+    model::NodeDefinition,
     owner_obligation as contract,
 };
 use serde_json::{json, Value};
@@ -11,8 +11,23 @@ type PolicyTargetRow = (Uuid, String, i16, Option<String>, Option<Value>);
 fn invalid(code: &str) -> DefinitionError {
     DefinitionError::GraphValidationFailed(vec![GraphValidationError::new(code, code)])
 }
+/// All authority, target and digest checks are complete. Only the locked
+/// publisher writes the approval, after validating the same graph's RETURNs.
+pub(crate) struct PreparedApproval {
+    version: Uuid,
+    domain: Uuid,
+    owner: Uuid,
+    digest: String,
+    command: Uuid,
+    actor: Uuid,
+    policy: contract::Policy,
+    policy_digest: String,
+    target_digests: Vec<(String, String, String)>,
+    replacement: Option<Uuid>,
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn validate_and_approve(
+pub(crate) async fn prepare_approval(
     tx: &mut Transaction<'_, Postgres>,
     version: Uuid,
     domain: Uuid,
@@ -20,10 +35,9 @@ pub(crate) async fn validate_and_approve(
     digest: &str,
     schema: Option<&Value>,
     nodes: &[NodeDefinition],
-    _transitions: &[TransitionDefinition],
     command: Option<Uuid>,
     actor: Option<Uuid>,
-) -> Result<(), DefinitionError> {
+) -> Result<Option<PreparedApproval>, DefinitionError> {
     let map = |e: sqlx::Error| DefinitionError::StorageError(e.to_string());
     for n in nodes {
         let op = contract::operation(n.metadata.as_ref()).map_err(|e| invalid(&e))?;
@@ -43,7 +57,7 @@ pub(crate) async fn validate_and_approve(
         }
     }
     let Some(p) = contract::policy(schema).map_err(|e| invalid(&e))? else {
-        return Ok(());
+        return Ok(None);
     };
     let actor = actor.ok_or(DefinitionError::PermissionDenied)?;
     let mut target_digests = Vec::new();
@@ -146,6 +160,39 @@ pub(crate) async fn validate_and_approve(
     )
     .map_err(DefinitionError::DigestFailure)?;
     let replacement:Option<Uuid>=sqlx::query_scalar("SELECT command_id FROM workflow_command_receipts WHERE command_type='PROVISION_REPLACE_OWNER' AND receipt_status='COMPLETED' AND response_status BETWEEN 200 AND 299 AND response_body->>'domainId'=$1 AND response_body->>'newOwnerId'=$2 ORDER BY completed_at DESC,command_id DESC LIMIT 1").bind(domain.to_string()).bind(owner.to_string()).fetch_optional(&mut **tx).await.map_err(map)?;
-    sqlx::query("INSERT INTO workflow_owner_policy_approvals(source_definition_version_id,policy_digest,publish_command_id,approved_by_principal_id,configured_policy_actor_principal_id,domain_id,source_definition_digest,intake_definition_version_id,review_definition_version_id,intake_acceptance_transition_id,review_completion_transition_id,intake_target_version_digest,intake_graph_digest,intake_schema_digest,review_target_version_digest,review_graph_digest,review_schema_digest,owner_replacement_command_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)").bind(version).bind(pd).bind(command).bind(owner).bind(actor).bind(domain).bind(digest).bind(p.intake_definition_version_id).bind(p.review_definition_version_id).bind(p.intake_acceptance_transition_id).bind(p.review_completion_transition_id).bind(&target_digests[0].0).bind(&target_digests[0].1).bind(&target_digests[0].2).bind(&target_digests[1].0).bind(&target_digests[1].1).bind(&target_digests[1].2).bind(replacement).execute(&mut **tx).await.map_err(map)?;
-    Ok(())
+    Ok(Some(PreparedApproval {
+        version,
+        domain,
+        owner,
+        digest: digest.to_owned(),
+        command,
+        actor,
+        policy: p,
+        policy_digest: pd,
+        target_digests,
+        replacement,
+    }))
+}
+
+impl PreparedApproval {
+    pub(crate) async fn insert(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+    ) -> Result<(), DefinitionError> {
+        let Self {
+            version,
+            domain,
+            owner,
+            digest,
+            command,
+            actor,
+            policy: p,
+            policy_digest: pd,
+            target_digests,
+            replacement,
+        } = self;
+        let map = |e: sqlx::Error| DefinitionError::StorageError(e.to_string());
+        sqlx::query("INSERT INTO workflow_owner_policy_approvals(source_definition_version_id,policy_digest,publish_command_id,approved_by_principal_id,configured_policy_actor_principal_id,domain_id,source_definition_digest,intake_definition_version_id,review_definition_version_id,intake_acceptance_transition_id,review_completion_transition_id,intake_target_version_digest,intake_graph_digest,intake_schema_digest,review_target_version_digest,review_graph_digest,review_schema_digest,owner_replacement_command_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)").bind(version).bind(pd).bind(command).bind(owner).bind(actor).bind(domain).bind(digest).bind(p.intake_definition_version_id).bind(p.review_definition_version_id).bind(p.intake_acceptance_transition_id).bind(p.review_completion_transition_id).bind(&target_digests[0].0).bind(&target_digests[0].1).bind(&target_digests[0].2).bind(&target_digests[1].0).bind(&target_digests[1].1).bind(&target_digests[1].2).bind(replacement).execute(&mut **tx).await.map_err(map)?;
+        Ok(())
+    }
 }

@@ -52,3 +52,6 @@ mod independent_counterexamples;
 mod c1_adoption;
 #[path = "wpb_b3/reconcile_fairness.rs"]
 mod wpb_b3_reconcile_fairness;
+
+#[path = "owner_obligations/return_admission.rs"]
+mod return_admission;

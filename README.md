@@ -19,6 +19,7 @@ Instance 仅保存可重建的当前投影。
 | 冻结领域架构 | [SVC_WORKFLOW_ARCHITECTURE_V0_3_1.md](docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_3_1.md) |
 | Cancel/Archive 治理边界（v0.3.2） | [SVC_WORKFLOW_ARCHITECTURE_V0_3_2.md](docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_3_2.md) |
 | HTTP Contract（OpenAPI） | `contracts/workflow-http/v1/` |
+| Model 3 退回边发布前检查 | [离线检查与修正说明](docs/return-schema-preflight.md) |
 | TypeScript SDK | `sdk/typescript/` |
 | 实施层总契约 | [IMPLEMENTATION_CONTRACT_V0_1.md](docs/contracts/IMPLEMENTATION_CONTRACT_V0_1.md) |
 | 存储合同 | [POSTGRES_STORAGE_CONTRACT_V0_1.md](docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_1.md) |

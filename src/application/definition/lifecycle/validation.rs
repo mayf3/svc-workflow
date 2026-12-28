@@ -289,19 +289,18 @@ fn validate_declared_context_inputs(graph: &WorkflowGraph, errors: &mut Vec<Grap
 /// 2. Compiles the schema with `jsonschema::validator_for`, propagating any
 ///    compilation error (invalid keywords, unresolved local refs, etc.).
 fn validate_json_schema(schema: &serde_json::Value) -> Result<(), String> {
+    check_schema_input(schema)?;
+    jsonschema::validator_for(schema).map_err(|e| format!("schema failed to compile: {}", e))?;
+    Ok(())
+}
+
+/// Common preconditions for the normal validator and the local-only RETURN check.
+pub(super) fn check_schema_input(schema: &serde_json::Value) -> Result<(), String> {
     if !schema.is_object() {
         return Err("schema must be a JSON object".to_string());
     }
-
     crate::domain::definition::prerequisite::validate_schema(schema)?;
-
-    // Recursively check for external references
-    check_external_refs(schema)?;
-
-    // Actually compile the schema to verify it's structurally valid
-    jsonschema::validator_for(schema).map_err(|e| format!("schema failed to compile: {}", e))?;
-
-    Ok(())
+    check_external_refs(schema)
 }
 
 /// Recursively check a schema for external `$ref`, `$dynamicRef`, `$recursiveRef` values.
