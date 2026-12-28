@@ -15,7 +15,8 @@ use svc_workflow::domain::ids::{DomainId, PrincipalId};
 use svc_workflow::domain::provisioning::ReplaceOwnerCommand;
 use svc_workflow::domain::workflow_instance::owner_followup::{FollowupReason, FollowupState};
 use svc_workflow::store::postgres::owner_followup::{
-    claim_due_followup_rounds, load_obligation, rediscover_batch,
+    claim_due_followup_rounds, load_obligation, record_followup_ack, rediscover_batch,
+    FollowupAckOutcome, REDISCOVERY_BATCH_LIMIT, REDISCOVERY_SCAN_LIMIT,
 };
 use uuid::Uuid;
 
@@ -117,18 +118,7 @@ async fn first_wake_for_old_owner_does_not_suppress_current_owner(pool: PgPool) 
         .claims
         .is_empty());
 
-    replace_owner(
-        &pool,
-        &ReplaceOwnerCommand {
-            domain_id: DomainId::from_uuid(f.domain),
-            new_owner_id: PrincipalId::from_uuid(f.replacement_owner),
-        },
-        &Uuid::new_v4().to_string(),
-        "owner-followup-replacement",
-        &PrincipalId::from_uuid(f.agent),
-    )
-    .await
-    .unwrap();
+    change_owner(&pool, &f, f.replacement_owner).await;
     assert_eq!(rediscover_batch(&due).await.unwrap().failed, 0);
     let batch = claim_due_followup_rounds(&due, 1).await.unwrap();
     assert_eq!(batch.claims.len(), 1);
@@ -172,6 +162,160 @@ async fn existing_unsent_round_cannot_bypass_first_wake_or_fill_the_batch(pool: 
     let batch = claim_due_followup_rounds(&due, 1).await.unwrap();
     assert_eq!(batch.claims.len(), 1);
     assert_eq!(batch.claims[0].case_id, eligible);
+    assert!(claim_due_followup_rounds(&due, 1)
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+}
+
+async fn change_owner(pool: &PgPool, f: &helpers::Fixture, owner: Uuid) {
+    replace_owner(
+        pool,
+        &ReplaceOwnerCommand {
+            domain_id: DomainId::from_uuid(f.domain),
+            new_owner_id: PrincipalId::from_uuid(owner),
+        },
+        &Uuid::new_v4().to_string(),
+        "owner-followup-replacement",
+        &PrincipalId::from_uuid(f.agent),
+    )
+    .await
+    .unwrap();
+}
+
+// All these genuine assistance requests have a still-pending first wake to A.
+async fn pending_prefix(pool: &PgPool, size: i64) -> helpers::Fixture {
+    use svc_workflow::application::workflow_instance::create::create_workflow_instance;
+    use svc_workflow::domain::ids::DefinitionVersionId;
+    use svc_workflow::domain::workflow_instance::commands::CreateWorkflowInstanceCommand;
+    let f = setup(pool).await;
+    let version: Uuid = sqlx::query_scalar(
+        "SELECT definition_version_id FROM workflow_instances WHERE workflow_instance_id=$1",
+    )
+    .bind(f.instance)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    request_case(pool, &f).await;
+    for _ in 1..size {
+        let next = create_workflow_instance(
+            pool,
+            common::admitting_gate(),
+            CreateWorkflowInstanceCommand {
+                principal_id: PrincipalId::from_uuid(f.agent),
+                idempotency_key: Uuid::new_v4().to_string(),
+                command_schema_version: "v1".into(),
+                execution_class: svc_workflow::domain::enums::WorkflowExecutionClass::Business,
+                domain_id: DomainId::from_uuid(f.domain),
+                definition_version_id: DefinitionVersionId::from_uuid(version),
+                external_reference: None,
+                external_url: None,
+                metadata: serde_json::json!({}),
+                context_payload: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        request_case(
+            pool,
+            &helpers::Fixture {
+                instance: next.workflow_instance_id,
+                visit: next.current_node_visit_id,
+                ..f
+            },
+        )
+        .await;
+    }
+    let mut discovered = 0;
+    while discovered < size as u64 {
+        let pass = rediscover_batch(pool).await.unwrap();
+        assert_eq!(pass.failed, 0);
+        assert!(pass.discovered > 0);
+        discovered += pass.discovered;
+    }
+    f
+}
+
+async fn eligible_tail(pool: &PgPool) -> Uuid {
+    let tail = setup(pool).await;
+    let id = insert_open_case(pool, &tail, tail.visit).await;
+    assert_eq!(rediscover_batch(pool).await.unwrap().discovered, 1);
+    id
+}
+
+#[sqlx::test]
+async fn returning_owner_round_zero_does_not_fill_scan_limit(pool: PgPool) {
+    let f = pending_prefix(&pool, REDISCOVERY_SCAN_LIMIT).await;
+    let tail = eligible_tail(&pool).await;
+    change_owner(&pool, &f, f.replacement_owner).await;
+    change_owner(&pool, &f, f.owner).await;
+    let due = worker_clock(&pool, 16).await;
+    let pass = rediscover_batch(&due).await.unwrap();
+    assert_eq!((pass.failed, pass.frozen, pass.progressed), (0, 0, 1));
+    let batch = claim_due_followup_rounds(&due, 2).await.unwrap();
+    assert_eq!(batch.claims.len(), 1);
+    assert_eq!(batch.claims[0].case_id, tail);
+}
+
+async fn ack_replacement(pool: &PgPool, f: &helpers::Fixture, size: i64, round: u8) {
+    assert_eq!(
+        rediscover_batch(pool).await.unwrap().progressed,
+        size as u64
+    );
+    let batch = claim_due_followup_rounds(pool, size).await.unwrap();
+    assert_eq!(batch.claims.len(), size as usize);
+    for claim in batch.claims {
+        assert_eq!(claim.request.owner_principal_id, f.replacement_owner);
+        assert_eq!(claim.round_no, round);
+        assert_eq!(
+            record_followup_ack(pool, claim.case_id, round, &claim.request_key)
+                .await
+                .unwrap(),
+            FollowupAckOutcome::Recorded {
+                obligation_updated: true
+            }
+        );
+    }
+}
+
+#[sqlx::test]
+async fn returning_owner_freezes_acked_old_round_once_then_yields_batch(pool: PgPool) {
+    let size = REDISCOVERY_BATCH_LIMIT;
+    let f = pending_prefix(&pool, size).await;
+    change_owner(&pool, &f, f.replacement_owner).await;
+    ack_replacement(&worker_clock(&pool, 16).await, &f, size, 1).await;
+    change_owner(&pool, &f, f.owner).await;
+    let tail = eligible_tail(&pool).await;
+    let due = worker_clock(&pool, 32).await;
+    let first = rediscover_batch(&due).await.unwrap();
+    assert_eq!(
+        (first.frozen, first.progressed, first.failed),
+        (size as u64, 0, 0)
+    );
+    let second = rediscover_batch(&due).await.unwrap();
+    assert_eq!((second.frozen, second.progressed, second.failed), (0, 1, 0));
+    let batch = claim_due_followup_rounds(&due, 2).await.unwrap();
+    assert_eq!(batch.claims.len(), 1);
+    assert_eq!(batch.claims[0].case_id, tail);
+}
+
+#[sqlx::test]
+async fn returning_owner_still_hands_off_at_round_three_without_new_send(pool: PgPool) {
+    let f = pending_prefix(&pool, 1).await;
+    change_owner(&pool, &f, f.replacement_owner).await;
+    ack_replacement(&worker_clock(&pool, 16).await, &f, 1, 1).await;
+    ack_replacement(&worker_clock(&pool, 32).await, &f, 1, 2).await;
+    change_owner(&pool, &f, f.owner).await;
+    let due = worker_clock(&pool, 48).await;
+    let pass = rediscover_batch(&due).await.unwrap();
+    assert_eq!((pass.frozen, pass.progressed, pass.failed), (1, 1, 0));
+    let state: (String, i16, Uuid) =
+        sqlx::query_as("SELECT state,round,owner_principal_id FROM workflow_owner_followups")
+            .fetch_one(&due)
+            .await
+            .unwrap();
+    assert_eq!(state, ("GOV_REQUIRED".into(), 2, f.replacement_owner));
     assert!(claim_due_followup_rounds(&due, 1)
         .await
         .unwrap()

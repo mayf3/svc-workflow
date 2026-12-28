@@ -27,7 +27,7 @@ use crate::domain::workflow_instance::owner_followup::{
     project_owner_followup_at, release_expired_lease, stop_delivery, FollowupCoordinates,
     FollowupError, FollowupGapFacts, FollowupObligation, FollowupReason, FollowupRound,
     FollowupSendEligibility, FollowupState, OwnerFollowupProjection, OwnerFollowupRequest,
-    ProgressInput, ProgressPlan, RoundDeliveryState,
+    ProgressInput, ProgressPlan, RoundDeliveryState, MAX_FOLLOWUP_ROUNDS,
 };
 
 /// Rows handled per independent pass before yielding to other work.
@@ -837,26 +837,26 @@ async fn update_round(
 // delivery includes backoff, a queued first send and an in-flight claim.
 // MVCC sees pending until delivery commits. Do not wait for or claim the
 // outbox lock, which its own worker holds across HTTP. Governance review
-// wakes have a different key. Alias f supplies the candidate Case and Owner.
+// wakes have a different key. Alias r supplies the target Case and Owner.
 const FIRST_WAKE_PENDING: &str = r#"EXISTS (
     SELECT 1 FROM workflow_outbox o
      WHERE o.outbox_kind = 'OWNER_ASSISTANCE_WAKE'
-       AND o.event_key = 'owner-assistance:' || f.assistance_case_id::text
-       AND o.payload->>'ownerPrincipalId' = f.owner_principal_id::text
+       AND o.event_key = 'owner-assistance:' || r.assistance_case_id::text
+       AND o.payload->>'ownerPrincipalId' = r.owner_principal_id::text
        AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
 )"#;
 
-// Batch hint only. A replaced Owner or stale epoch must still be examined,
-// even when delivery to the previous Owner is outstanding.
-const CURRENT_RECIPIENT: &str = r#"EXISTS (
-    SELECT 1 FROM domain_role_bindings b
+// Batch hint only. After A -> B -> A the stored obligation may still name
+// B, or name A with an old epoch. Match the first wake to today's recipient.
+// Actual allocation and delivery still take the locked Owner/epoch fence.
+const CURRENT_RECIPIENT: &str = r#"
+    SELECT f.assistance_case_id, b.principal_id AS owner_principal_id, e.eligibility_epoch
+    FROM domain_role_bindings b
     JOIN workflow_m5_epochs e ON e.domain_id = b.domain_id
     JOIN domains d ON d.domain_id = b.domain_id AND d.enabled
     JOIN principals p ON p.principal_id = b.principal_id AND p.enabled
-    WHERE b.domain_id = f.domain_id AND e.eligibility_epoch = f.eligibility_epoch
-      AND b.role_key = 'DOMAIN_OWNER' AND b.enabled
-      AND b.principal_id = f.owner_principal_id
-)"#;
+    WHERE b.domain_id = f.domain_id AND b.role_key = 'DOMAIN_OWNER' AND b.enabled
+"#;
 
 async fn first_wake_pending(
     tx: &mut Transaction<'_, Postgres>,
@@ -865,7 +865,7 @@ async fn first_wake_pending(
 ) -> Result<bool, FollowupError> {
     sqlx::query_scalar(&format!(
         "SELECT {FIRST_WAKE_PENDING}
-           FROM (VALUES ($1::uuid, $2::uuid)) f(assistance_case_id, owner_principal_id)"
+           FROM (VALUES ($1::uuid, $2::uuid)) r(assistance_case_id, owner_principal_id)"
     ))
     .bind(case_id)
     .bind(owner)
@@ -1174,6 +1174,9 @@ async fn progress_due_obligations(
     limit: i64,
     stats: &mut RediscoveryStats,
 ) -> Result<(), FollowupError> {
+    // Exclude a held first wake before LIMIT only when plan_progress
+    // has no work. A stale fence can still require a first freeze or the
+    // third-round handoff. The hard deadline always bypasses this hint.
     let query = format!(
         "SELECT f.assistance_case_id, f.deadline_at
            FROM workflow_owner_followups f
@@ -1184,7 +1187,16 @@ async fn progress_due_obligations(
           WHERE f.state IN ('WAITING', 'PENDING')
             AND (f.deadline_at <= clock_timestamp()
                  OR (f.state = 'WAITING' AND f.next_check_at <= clock_timestamp()
-                     AND NOT ({FIRST_WAKE_PENDING} AND {CURRENT_RECIPIENT})))
+                     AND NOT EXISTS (
+                         SELECT 1 FROM ({CURRENT_RECIPIENT}) r
+                          WHERE {FIRST_WAKE_PENDING}
+                            AND ((r.owner_principal_id = f.owner_principal_id
+                                  AND r.eligibility_epoch = f.eligibility_epoch)
+                                 OR (f.round + 1 < {MAX_FOLLOWUP_ROUNDS}
+                                     AND (f.round = 0 OR EXISTS (
+                                         SELECT 1 FROM workflow_owner_followup_rounds old
+                                          WHERE old.assistance_case_id = f.assistance_case_id
+                                            AND old.round = f.round AND old.frozen_at IS NOT NULL)))))))
             AND {OPEN_CASE_FILTER}
             AND ($1::timestamptz IS NULL
                  OR (f.deadline_at, f.assistance_case_id) > ($1::timestamptz, $2::uuid))
@@ -1548,7 +1560,11 @@ pub async fn claim_due_followup_rounds(
            FROM workflow_owner_followup_rounds f
           WHERE frozen_at IS NULL
             AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp()
-                  AND NOT ({FIRST_WAKE_PENDING} AND {CURRENT_RECIPIENT}
+                  AND NOT (EXISTS (
+                       SELECT 1 FROM ({CURRENT_RECIPIENT}) r
+                        WHERE r.owner_principal_id = f.owner_principal_id
+                          AND r.eligibility_epoch = f.eligibility_epoch
+                          AND {FIRST_WAKE_PENDING})
                        AND EXISTS (
                           SELECT 1 FROM workflow_owner_followups h
                           JOIN workflow_assistance_cases c
