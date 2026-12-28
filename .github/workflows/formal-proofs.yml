@@ -43,7 +43,7 @@ jobs:
         run: python3 -IB formal/chain_refinement/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/chain_refinement"
       - name: Verify Workflow Timer & HR Escalation models
         run: python3 formal/timer_escalation/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/timer_escalation"
-      - name: Verify Unified Liveness models
+      - name: Verify recovery invariants, finite scans and semantic counterexamples
         run: python3 -IB formal/Liveness/verify.py --lean lean --out "$RUNNER_TEMP/formal-proof-evidence/liveness"
       - name: Verify recovery cursor preservation and its counterexamples
         run: LEAN_BIN="$(command -v lean)" python3 -IB formal/rewind_cursor/verify.py
@@ -66,6 +66,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Install the pinned Lean checker for native trace replay
+        shell: bash
+        run: |
+          bash formal/ci/install-lean.sh "$RUNNER_TEMP/lean-4.19.0"
+          printf '%s\n' "$RUNNER_TEMP/lean-4.19.0/bin" >> "$GITHUB_PATH"
       - name: Test activation and responsibility recovery with migrations
         shell: bash
         run: |
@@ -78,4 +83,21 @@ jobs:
           "$pg/createdb" -h "$root" -U synthetic workflow_test
           socket="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$root")"
           export TEST_DATABASE_URL="postgresql://synthetic@$socket/workflow_test"
-          cargo test --locked --test 28_visit_activation_v1 --test 28_visit_entry_facts -- --test-threads=1
+          export SVC_LIVENESS_RUN="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+          receipts="$RUNNER_TEMP/native-liveness"
+          mkdir -p "$receipts"
+          cargo test --locked --test 28_visit_activation_v1 --test 28_visit_entry_facts -- \
+            --test-threads=1 --nocapture | tee "$root/native.log"
+          case_name='escalation_receipt::lost_escalation_reply_keeps_one_owner_wake'
+          cargo test --locked --test 36_execution_control_v1 -- "$case_name" --exact --test-threads=1 | tee "$root/receipt.log"
+          grep -Fq "test $case_name ... ok" "$root/receipt.log"
+          sed -n 's/^SVC_LIVENESS_V1 //p' "$root/native.log" > "$receipts/trace.jsonl"
+          python3 -IB formal/Liveness/verify.py --lean lean --out "$receipts" --postgres "$receipts/trace.jsonl"
+      - name: Preserve synthetic state projections and proof results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-liveness
+          path: ${{ runner.temp }}/native-liveness
+          if-no-files-found: ignore
+          retention-days: 30

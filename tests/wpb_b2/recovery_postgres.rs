@@ -900,3 +900,6 @@ async fn svc_recovery_all_routes_audit_known_denials_and_surface_audit_outage() 
 
 #[path = "cursor_postgres.rs"]
 mod cursor_postgres;
+
+#[path = "liveness_postgres.rs"]
+mod liveness_postgres;
