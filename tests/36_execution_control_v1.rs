@@ -20,6 +20,8 @@
 mod common;
 #[path = "36_execution_control_v1/escalation_receipt.rs"]
 mod escalation_receipt;
+#[path = "36_execution_control_v1/issued_read.rs"]
+mod issued_read;
 
 use axum::body::{to_bytes, Body};
 use axum::http::Request;

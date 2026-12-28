@@ -47,14 +47,18 @@ def audit(lines, names):
     return report
 
 
-def proofs(lean, source):
+def checked_theorems(lean, source, namespace, expected):
     require(source.startswith("import Std\n") and not re.search(
         r"\b(sorry|admit|axiom|unsafe|native_decide|implemented_by|extern|run_tac)\b|"
         r"^\s*(?:#|macro |elab |opaque |syntax |attribute )", source, re.M), "unapproved source")
-    require(re.findall(r"^(?:theorem|lemma) (\w+)", source, re.M) == NAMES, "theorem inventory")
-    names = ["UnifiedLiveness." + n for n in NAMES]
+    require(re.findall(r"^(?:theorem|lemma) (\w+)", source, re.M) == expected, "theorem inventory")
+    names = [namespace + "." + n for n in expected]
     rows = kernel(lean, source + "".join("#print axioms " + n + "\n" for n in names))
-    report = audit(rows, names)
+    return audit(rows, names)
+
+
+def proofs(lean, source):
+    report = checked_theorems(lean, source, "UnifiedLiveness", NAMES)
     # A real Lean success with an inadmissible dependency must fail the checker.
     bad = kernel(lean, "theorem bad : True := Classical.choice (Nonempty.intro True.intro)\n#print axioms bad\n")
     try:
@@ -93,14 +97,18 @@ def controls(lean, source):
         ("xs.drop limit", "xs.drop 0", "scan 2 3 [1,2,3] = [1,2,3]"),
         ("x > cursor", "x ≥ cursor", "cursorFilter 2 [2,3] = [3]"),
     ]
-    core = source[:source.index("theorem observationsPreserveRow")].removeprefix("import Std\n")
-    good, bad, positions = source + "\nopen UnifiedLiveness\n", "import Std\n", []
+    return check_mutations(lean, source, "UnifiedLiveness", "observationsPreserveRow", changed)
+
+
+def check_mutations(lean, source, namespace, first, changed):
+    core = source[:source.index("theorem " + first)].removeprefix("import Std\n")
+    good, bad, positions = source + f"\nopen {namespace}\n", "import Std\n", []
     for i, (before, after, check) in enumerate(changed):
         require(core.count(before) == 1, "missing mutation site " + before)
         probe = f"example : {check} := by decide\n"
         good += probe
         ns = f"Fault{i}"
-        bad += core.replace("namespace UnifiedLiveness", "namespace " + ns).replace(before, after)
+        bad += core.replace("namespace " + namespace, "namespace " + ns).replace(before, after)
         positions.append(bad.count("\n") + 1)
         bad += probe + "end " + ns + "\n"
     require(not kernel(lean, good), "unexpected positive control output")
@@ -111,6 +119,22 @@ def controls(lean, source):
     require(len(failures) == len(positions) and positions == positions_seen,
             "mutant not rejected on its own proposition: " + repr(failures)[:700])
     return len(positions)
+
+
+def publication(lean, source):
+    names = ["success", "refusal", "unavailable"]
+    changed = [
+        ("if first then", "if first || true then", "publish .denied false true true = .unavailable"),
+        ("if first then", "if first || true then", "publish .stable false true true = .unavailable"),
+        ("if retained && denial", "if retained && (denial || true)", "publish .revoked true true false = .unavailable"),
+        ("if retained && denial", "if (retained || true) && denial", "publish .revoked true false true = .unavailable"),
+        (".changed => .unavailable", ".changed => .success", "publish .changed true true true = .unavailable"),
+        (".denied => .refusal", ".denied => .success", "publish .denied true true true = .refusal"),
+        ("then .refusal else", "then .unavailable else", "publish .revoked true true true = .refusal"),
+        (".stable => .success", ".stable => .refusal", "publish .stable true false false = .success"),
+    ]
+    return {"proofs": checked_theorems(lean, source, "Publication", names),
+            "mutants": check_mutations(lean, source, "Publication", names[0], changed)}
 
 
 def main():
@@ -126,7 +150,8 @@ def main():
         source = MODEL.read_text(encoding="utf-8")
         summary.update(lean=version.strip(), model_sha256=hashlib.sha256(MODEL.read_bytes()).hexdigest())
         root = HERE.parents[1]
-        paths = ["formal/Liveness/verify.py", "formal/Liveness/traces.py", "Cargo.lock",
+        paths = ["formal/Liveness/Publication.lean", "formal/Liveness/Issued.lean", "formal/Liveness/issued.py",
+                 "formal/Liveness/verify.py", "formal/Liveness/traces.py", "Cargo.lock",
                  "tests/wpb_b2/liveness_postgres.rs", "src/store/postgres/responsibility_chain.rs",
                  "src/store/postgres/responsibility_worker.rs",
                  "src/store/postgres/workflow_instance_repository/query_dispatch_intents.rs"]
@@ -135,8 +160,12 @@ def main():
             summary["ci_sha"] = os.environ["GITHUB_SHA"]
         summary["axioms"] = proofs(args.lean, source)
         summary["mutants_rejected"] = controls(args.lean, source)
+        sys.path.insert(0, str(HERE))
+        import issued
+        summary["issued"] = issued.verify(args.lean, (HERE / "Issued.lean").read_text(encoding="utf-8"),
+                                          kernel, audit, require)
+        summary["publication"] = publication(args.lean, (HERE / "Publication.lean").read_text(encoding="utf-8"))
         if args.postgres:
-            sys.path.insert(0, str(HERE))
             from traces import compare
             summary["postgres"] = compare(args.postgres, source, lambda s: kernel(args.lean, s))
         summary.update(ok=True, bad_axioms=0)
