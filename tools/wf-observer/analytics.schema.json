@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "days", "cut_us", "active_templates",
+    "active_instances", "evidence", "totals", "templates",
+    "timelines"
+  ],
+  "properties": {
+    "schema": {"const": "wti.hotspots/0.1"},
+    "days": {"type": "integer", "minimum": 7, "maximum": 14},
+    "cut_us": {"$ref": "#/$defs/positive"},
+    "active_templates": {"$ref": "#/$defs/count"},
+    "active_instances": {"$ref": "#/$defs/count"},
+    "evidence": {"$ref": "#/$defs/evidence"},
+    "totals": {"$ref": "#/$defs/metrics"},
+    "templates": {"type": "array", "items": {"$ref": "#/$defs/template"}, "maxItems": 5},
+    "timelines": {"type": "array", "items": {"$ref": "#/$defs/timeline"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "positive": {"type": "integer", "minimum": 1},
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trace", "source_coverage", "complete"],
+      "properties": {
+        "trace": {"const": "NATIVE_UNSEALED"},
+        "source_coverage": {"const": "BEST_EFFORT"},
+        "complete": {"const": false}
+      }
+    },
+    "stall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["open", "excluded_wait", "excluded_dep_outage", "unknown", "rate", "reason"],
+      "properties": {
+        "open": {"$ref": "#/$defs/count"},
+        "excluded_wait": {"$ref": "#/$defs/count"},
+        "excluded_dep_outage": {"type": ["integer", "null"], "minimum": 0},
+        "unknown": {"$ref": "#/$defs/count"},
+        "rate": {"type": "null"},
+        "reason": {"enum": ["UNKNOWN_READINESS", "EMPTY_DENOMINATOR"]}
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_us", "wait_us", "task_visits", "return_reentry_visits",
+        "plans", "retries", "owner_resumes", "plan_covered_visits",
+        "readback_checked", "same_version_repeat", "unavailable", "still_current",
+        "scheduled", "closed", "revalidated", "within_help",
+        "repeat_within_help", "unavailable_within_help", "target_identity_unavailable", "instance_detail_unavailable",
+        "other_unavailable", "requests", "voided", "resolved",
+        "pending", "active_instances", "cancelled_instances", "wait_fraction",
+        "p50_ms", "p90_ms", "missing_duration_visits", "stall_at_cut",
+        "delivery_rate"
+      ],
+      "properties": {
+        "task_us": {"$ref": "#/$defs/count"},
+        "wait_us": {"$ref": "#/$defs/count"},
+        "task_visits": {"$ref": "#/$defs/count"},
+        "return_reentry_visits": {"$ref": "#/$defs/count"},
+        "plans": {"$ref": "#/$defs/count"},
+        "retries": {"$ref": "#/$defs/count"},
+        "owner_resumes": {"$ref": "#/$defs/count"},
+        "plan_covered_visits": {"$ref": "#/$defs/count"},
+        "readback_checked": {"$ref": "#/$defs/count"},
+        "same_version_repeat": {"$ref": "#/$defs/count"},
+        "unavailable": {"$ref": "#/$defs/count"},
+        "still_current": {"$ref": "#/$defs/count"},
+        "scheduled": {"$ref": "#/$defs/count"},
+        "closed": {"$ref": "#/$defs/count"},
+        "revalidated": {"$ref": "#/$defs/count"},
+        "within_help": {"$ref": "#/$defs/count"},
+        "repeat_within_help": {"$ref": "#/$defs/count"},
+        "unavailable_within_help": {"$ref": "#/$defs/count"},
+        "target_identity_unavailable": {"$ref": "#/$defs/count"},
+        "instance_detail_unavailable": {"$ref": "#/$defs/count"},
+        "other_unavailable": {"$ref": "#/$defs/count"},
+        "requests": {"$ref": "#/$defs/count"},
+        "voided": {"$ref": "#/$defs/count"},
+        "resolved": {"$ref": "#/$defs/count"},
+        "pending": {"$ref": "#/$defs/count"},
+        "active_instances": {"$ref": "#/$defs/count"},
+        "cancelled_instances": {"$ref": "#/$defs/count"},
+        "wait_fraction": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "p50_ms": {"type": ["number", "null"], "minimum": 0},
+        "p90_ms": {"type": ["number", "null"], "minimum": 0},
+        "missing_duration_visits": {"$ref": "#/$defs/count"},
+        "stall_at_cut": {"$ref": "#/$defs/stall"},
+        "delivery_rate": {"type": "null"}
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "metrics"],
+      "properties": {"node": {"type": "string", "pattern": "^n[1-9][0-9]*$"}, "metrics": {"$ref": "#/$defs/metrics"}}
+    },
+    "cohort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "version", "metrics", "nodes"],
+      "properties": {
+        "schema": {"const": "wti.cohort/0.1"},
+        "version": {"$ref": "#/$defs/positive"},
+        "metrics": {"$ref": "#/$defs/metrics"},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+      }
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["definition_key", "metrics", "nodes", "versions"],
+      "properties": {
+        "definition_key": {"type": "string", "pattern": "^t[1-9][0-9]*$"},
+        "metrics": {"$ref": "#/$defs/metrics"},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "versions": {"type": "array", "items": {"$ref": "#/$defs/cohort"}}
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generation", "router_match", "readbacks"],
+      "properties": {
+        "generation": {"$ref": "#/$defs/positive"},
+        "router_match": {"enum": [true, null]},
+        "readbacks": {"$ref": "#/$defs/count"}
+      }
+    },
+    "visit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "enter_ms", "duration_ms", "window_wait_us", "attempts"],
+      "properties": {
+        "node": {"type": "string", "pattern": "^n[1-9][0-9]*$"},
+        "enter_ms": {"type": "number", "minimum": 0},
+        "duration_ms": {"type": ["number", "null"], "minimum": 0},
+        "window_wait_us": {"$ref": "#/$defs/count"},
+        "attempts": {"type": "array", "items": {"$ref": "#/$defs/attempt"}}
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "instance_ref", "definition_key", "version",
+        "model_requests", "tokens", "tool_errors", "visits"
+      ],
+      "properties": {
+        "schema": {"const": "wti.timeline/0.1"},
+        "instance_ref": {"type": "string", "pattern": "^r[1-9][0-9]*$"},
+        "definition_key": {"type": "string", "pattern": "^t[1-9][0-9]*$"},
+        "version": {"$ref": "#/$defs/positive"},
+        "model_requests": {"type": "null"},
+        "tokens": {"type": "null"},
+        "tool_errors": {"type": "null"},
+        "visits": {"type": "array", "items": {"$ref": "#/$defs/visit"}}
+      }
+    }
+  }
+}
