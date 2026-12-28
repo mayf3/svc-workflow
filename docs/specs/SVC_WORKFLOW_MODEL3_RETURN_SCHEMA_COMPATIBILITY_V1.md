@@ -1,6 +1,15 @@
 ---
 spec_id: SVC_WORKFLOW_MODEL3_RETURN_SCHEMA_COMPATIBILITY_V1
-status: proposed
+status: accepted
+accepted_by: mayf3
+accepted_date: 2026-12-28
+accepted_at: "2026-12-28T05:58:03Z"
+accepted_reviewed_head: 8c2c7acc083c43ff4608e27954daff49ad756f72
+accepted_proposal_spec_sha256: 7a50b43db105466034cf76005969ce4feb1ea5599a625c88b522f0dbc12535a9
+independent_review_result: ACCEPT
+independent_review_blockers: NONE
+acceptance_delta_class: lifecycle_provenance_only
+semantic_delta_from_reviewed_head: none
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
