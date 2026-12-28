@@ -126,7 +126,8 @@ def main():
         source = MODEL.read_text(encoding="utf-8")
         summary.update(lean=version.strip(), model_sha256=hashlib.sha256(MODEL.read_bytes()).hexdigest())
         root = HERE.parents[1]
-        paths = ["formal/Liveness/verify.py", "formal/Liveness/traces.py", "Cargo.lock",
+        paths = ["formal/Liveness/Issued.lean", "formal/Liveness/issued.py",
+                 "formal/Liveness/verify.py", "formal/Liveness/traces.py", "Cargo.lock",
                  "tests/wpb_b2/liveness_postgres.rs", "src/store/postgres/responsibility_chain.rs",
                  "src/store/postgres/responsibility_worker.rs",
                  "src/store/postgres/workflow_instance_repository/query_dispatch_intents.rs"]
@@ -135,8 +136,11 @@ def main():
             summary["ci_sha"] = os.environ["GITHUB_SHA"]
         summary["axioms"] = proofs(args.lean, source)
         summary["mutants_rejected"] = controls(args.lean, source)
+        sys.path.insert(0, str(HERE))
+        import issued
+        summary["issued"] = issued.verify(args.lean, (HERE / "Issued.lean").read_text(encoding="utf-8"),
+                                          kernel, audit, require)
         if args.postgres:
-            sys.path.insert(0, str(HERE))
             from traces import compare
             summary["postgres"] = compare(args.postgres, source, lambda s: kernel(args.lean, s))
         summary.update(ok=True, bad_axioms=0)
