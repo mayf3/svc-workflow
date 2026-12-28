@@ -59,6 +59,49 @@ async fn incompatible_return_precedes_approval_but_storage_fault_is_not_a_schema
     .execute(&p)
     .await
     .unwrap();
+    // A domain owner alone cannot approve this policy. Neither an absent
+    // nor a disabled policy actor may learn the new diagnostic.
+    for (actor, idem) in [(None, "missing-actor"), (Some(pm), "disabled-actor")] {
+        if actor.is_some() {
+            sqlx::query("UPDATE principals SET enabled=FALSE WHERE principal_id=$1")
+                .bind(pm)
+                .execute(&p)
+                .await
+                .unwrap();
+        }
+        for _ in 0..2 {
+            let denied = publish(&p, owner, source, actor, idem).await;
+            assert!(
+                matches!(denied, Err(DefinitionGovernanceError::DefinitionNotFound)),
+                "{idem}: {denied:?}"
+            );
+        }
+        let denied: (i32, Value, String, i64) = sqlx::query_as(
+            "SELECT r.response_status,r.response_body,v.version_status::text,
+            (SELECT count(*) FROM workflow_owner_policy_approvals WHERE source_definition_version_id=v.definition_version_id)
+            FROM workflow_command_receipts r CROSS JOIN workflow_definition_versions v
+            WHERE r.principal_id=$1 AND r.idempotency_key=$2 AND v.definition_version_id=$3")
+            .bind(owner).bind(idem).bind(source).fetch_one(&p).await.unwrap();
+        assert_eq!(
+            denied,
+            (
+                404,
+                json!({"error":"definition_not_found"}),
+                "DRAFT".into(),
+                0
+            )
+        );
+    }
+    sqlx::query("UPDATE principals SET enabled=TRUE WHERE principal_id=$1")
+        .bind(pm)
+        .execute(&p)
+        .await
+        .unwrap();
+    // Re-enabling cannot turn a completed denial into a new evaluation.
+    assert!(matches!(
+        publish(&p, owner, source, Some(pm), "disabled-actor").await,
+        Err(DefinitionGovernanceError::DefinitionNotFound)
+    ));
     let result = publish(&p, owner, source, Some(pm), "bad-schema").await;
     assert!(
         matches!(
@@ -67,14 +110,19 @@ async fn incompatible_return_precedes_approval_but_storage_fault_is_not_a_schema
         ),
         "{result:?}"
     );
-    let body: Value = sqlx::query_scalar(
-        "SELECT response_body FROM workflow_command_receipts
-        WHERE principal_id=$1 AND idempotency_key='bad-schema' AND response_status=422",
+    let (body, state, approvals): (Value, String, i64) = sqlx::query_as(
+        "SELECT r.response_body,v.version_status::text,
+            (SELECT count(*) FROM workflow_owner_policy_approvals WHERE source_definition_version_id=v.definition_version_id)
+         FROM workflow_command_receipts r CROSS JOIN workflow_definition_versions v
+         WHERE r.principal_id=$1 AND r.idempotency_key='bad-schema' AND r.response_status=422
+           AND v.definition_version_id=$2",
     )
     .bind(owner)
+    .bind(source)
     .fetch_one(&p)
     .await
     .unwrap();
+    assert_eq!((state.as_str(), approvals), ("DRAFT", 0));
     assert_eq!(
         body["details"]["errors"][0]["code"],
         "INVALID_SUBMISSION_SCHEMA"

@@ -11,7 +11,7 @@ use crate::domain::definition::digest;
 use crate::domain::enums::{AssigneeRefType, DefinitionVersionStatus, NodeType};
 use crate::domain::workflow_instance::errors::ExecuteWorkflowTransitionError;
 
-use crate::domain::workflow_instance::submission::collect_return_contract_errors;
+pub(crate) use crate::domain::workflow_instance::submission::collect_return_contract_errors;
 pub(super) use crate::domain::workflow_instance::submission::validate_submission_size;
 
 use super::row_types::*;

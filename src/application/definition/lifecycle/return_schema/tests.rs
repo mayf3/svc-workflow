@@ -141,10 +141,18 @@ fn engine_types_and_reasons_do_not_conflate_presence_with_a_nonempty_witness() {
             assert_eq!(check(schema).classification, class);
         }
     }
+    // CTR-2 also preserves the original crate-visible runtime entrypoint.
+    use crate::store::postgres::workflow_instance_repository::transition_validation::collect_return_contract_errors as runtime_errors;
+    let missing = json!({});
+    assert_eq!(runtime_errors(&missing).len(), 3);
+    assert_eq!(
+        runtime_errors(&missing),
+        collect_return_contract_errors(&missing)
+    );
     for value in [Value::Null, json!(""), json!(false)] {
         let original = json!({"rootCauseNodeVisitId":"00000000-0000-4000-8000-000000000002",
                               "reason":value,"reasonCode":value});
-        assert!(collect_return_contract_errors(&original).is_empty());
+        assert!(runtime_errors(&original).is_empty());
     }
 }
 

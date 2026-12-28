@@ -383,26 +383,30 @@ impl PgDefinitionRepository {
             }
         }
 
-        // CTR-RSC-002: authorize and check both revisions first. Inspect the
-        // actual locked graph before any policy approval or publication write.
+        // CTR-RSC-002: policy eligibility can itself be an opaque denial.
+        // Preserve those checks before reporting any new graph diagnostic.
+        let approval =
+            super::super::workflow_instance_repository::owner_obligation::policy::prepare_approval(
+                tx,
+                version_id,
+                domain_id,
+                actor_principal_id,
+                &actual_digest,
+                version.context_schema.as_ref(),
+                &nodes,
+                policy_command,
+                policy_actor,
+            )
+            .await?;
+
+        // Both kinds of graph pass this guard, before the first approval write.
         crate::application::definition::return_schema::validate_publication(
             version.semantic_model_version,
             &transitions,
         )?;
-
-        super::super::workflow_instance_repository::owner_obligation::policy::validate_and_approve(
-            tx,
-            version_id,
-            domain_id,
-            actor_principal_id,
-            &actual_digest,
-            version.context_schema.as_ref(),
-            &nodes,
-            &transitions,
-            policy_command,
-            policy_actor,
-        )
-        .await?;
+        if let Some(approval) = approval {
+            approval.insert(tx).await?;
+        }
         let literals =
             crate::store::postgres::admission_gate::collect_definition_publish_identity_literals(
                 &nodes,
