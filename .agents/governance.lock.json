@@ -7,11 +7,11 @@
   "distribution_manifest_sha256": "fb16985096c9850f85b328189c84e2c61bc8f205f6469b545a2abcf7d702afda",
   "adoption": {
     "mode": "vendored",
-    "status": "proposed",
+    "status": "accepted",
     "prepared_by": "yanfenma",
     "prepared_at": "2026-12-27T14:40:52Z",
-    "accepted_by": null,
-    "accepted_at": null
+    "accepted_by": "mayf3",
+    "accepted_at": "2026-12-27T23:54:42Z"
   },
   "files": [
     {
