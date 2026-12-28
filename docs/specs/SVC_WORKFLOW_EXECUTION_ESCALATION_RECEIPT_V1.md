@@ -1,6 +1,23 @@
 ---
 spec_id: SVC_WORKFLOW_EXECUTION_ESCALATION_RECEIPT_V1
-status: proposed
+status: accepted
+accepted_by: Root under the repository owner's delegated read-only recovery authority
+accepted_date: 2026-12-28
+accepted_at: "2026-12-28T08:52:44Z"
+accepted_reviewed_head: 767410c264f0bae99b76e4d6bf17e1a0c3b8b233
+accepted_proposal_spec_sha256: eea61c4650918c4fd1dbec7c7623dc978787fb3e44e66f9dd56ceeca4792ffe4
+independent_review_result: ACCEPT
+independent_review_blockers: NONE
+acceptance_delta_class: lifecycle_provenance_only
+semantic_delta_from_reviewed_head: none
+acceptance_authority_basis: >-
+  Delegated engineering scope for cross-restart execution recovery.
+  Original authority is limited to an existing caller's exact self-read.
+  The service checks both commands internally. Only the current Owner's
+  separate detail can supply protected fields. No new grants or production
+  action. A non-author reviewed the corrected twelve-field contract.
+  The earlier thirteen-field proposal was rejected. The acceptance
+  transaction is effective only on main after independent final review.
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
@@ -121,4 +138,4 @@ Additive endpoint only. Old callers and all outbox channels continue unchanged. 
 
 ## 13. Open questions
 
-No unresolved normative choices. Independent review and authorized acceptance remain pending.
+No unresolved normative choices. Accepted on the reviewed scope above. Implementation requires both accepted main revisions.
