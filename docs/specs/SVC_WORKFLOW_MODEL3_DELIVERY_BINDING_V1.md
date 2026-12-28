@@ -1,6 +1,15 @@
 ---
 spec_id: SVC_WORKFLOW_MODEL3_DELIVERY_BINDING_V1
-status: proposed
+status: accepted
+accepted_by: "Root under explicit delegation by mayf3"
+accepted_date: 2026-12-28
+accepted_at: "2026-12-28T10:49:22Z"
+accepted_reviewed_head: e4cdb8751e553da38376a5b6e6e26077c4514274
+accepted_proposal_spec_sha256: 2f87e8d187346012a661899d9c035c74ca91b52c86df68feef69c4719d8c482d
+independent_review_result: ACCEPT
+independent_review_blockers: NONE
+acceptance_delta_class: lifecycle_provenance_only
+semantic_delta_from_reviewed_head: none
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
