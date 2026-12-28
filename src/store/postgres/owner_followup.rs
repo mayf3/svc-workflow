@@ -27,7 +27,7 @@ use crate::domain::workflow_instance::owner_followup::{
     project_owner_followup_at, release_expired_lease, stop_delivery, FollowupCoordinates,
     FollowupError, FollowupGapFacts, FollowupObligation, FollowupReason, FollowupRound,
     FollowupSendEligibility, FollowupState, OwnerFollowupProjection, OwnerFollowupRequest,
-    ProgressInput, ProgressPlan, RoundDeliveryState,
+    ProgressInput, ProgressPlan, RoundDeliveryState, MAX_FOLLOWUP_ROUNDS,
 };
 
 /// Rows handled per independent pass before yielding to other work.
@@ -833,6 +833,47 @@ async fn update_round(
     Ok(())
 }
 
+// CTR-OF-005/007: the immutable first-wake key pins the Case. A pending
+// delivery includes backoff, a queued first send and an in-flight claim.
+// MVCC sees pending until delivery commits. Do not wait for or claim the
+// outbox lock, which its own worker holds across HTTP. Governance review
+// wakes have a different key. Alias r supplies the target Case and Owner.
+const FIRST_WAKE_PENDING: &str = r#"EXISTS (
+    SELECT 1 FROM workflow_outbox o
+     WHERE o.outbox_kind = 'OWNER_ASSISTANCE_WAKE'
+       AND o.event_key = 'owner-assistance:' || r.assistance_case_id::text
+       AND o.payload->>'ownerPrincipalId' = r.owner_principal_id::text
+       AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
+)"#;
+
+// Batch hint only. After A -> B -> A the stored obligation may still name
+// B, or name A with an old epoch. Match the first wake to today's recipient.
+// Actual allocation and delivery still take the locked Owner/epoch fence.
+const CURRENT_RECIPIENT: &str = r#"
+    SELECT f.assistance_case_id, b.principal_id AS owner_principal_id, e.eligibility_epoch
+    FROM domain_role_bindings b
+    JOIN workflow_m5_epochs e ON e.domain_id = b.domain_id
+    JOIN domains d ON d.domain_id = b.domain_id AND d.enabled
+    JOIN principals p ON p.principal_id = b.principal_id AND p.enabled
+    WHERE b.domain_id = f.domain_id AND b.role_key = 'DOMAIN_OWNER' AND b.enabled
+"#;
+
+async fn first_wake_pending(
+    tx: &mut Transaction<'_, Postgres>,
+    case_id: Uuid,
+    owner: Uuid,
+) -> Result<bool, FollowupError> {
+    sqlx::query_scalar(&format!(
+        "SELECT {FIRST_WAKE_PENDING}
+           FROM (VALUES ($1::uuid, $2::uuid)) r(assistance_case_id, owner_principal_id)"
+    ))
+    .bind(case_id)
+    .bind(owner)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)
+}
+
 /// An unresolved delivery for the current Owner keeps the old key only.
 async fn unresolved_for_owner(
     tx: &mut Transaction<'_, Postgres>,
@@ -928,7 +969,7 @@ async fn discover_one_case(pool: &PgPool, case_id: Uuid) -> Result<DiscoverOutco
     }
     let fence = current_owner_fence(&mut tx, facts.domain_id).await?;
     let now = database_now(&mut tx).await?;
-    let plan = initial_plan(
+    let mut plan = initial_plan(
         FollowupCoordinates {
             domain_id: facts.domain_id,
             workflow_instance_id: facts.workflow_instance_id,
@@ -940,6 +981,14 @@ async fn discover_one_case(pool: &PgPool, case_id: Uuid) -> Result<DiscoverOutco
         facts.created_at,
         now,
     );
+    // First discovery after the deadline still hands off immediately.
+    // Do not allocate a second delivery key to the same pending recipient.
+    if let Some(allocation) = &plan.initial_round {
+        if first_wake_pending(&mut tx, case_id, allocation.owner_principal_id).await? {
+            plan.initial_round = None;
+            plan.obligation.round = 0;
+        }
+    }
     insert_obligation(&mut tx, &plan.obligation).await?;
     if let Some(allocation) = plan.initial_round {
         let round = FollowupRound::unsent(
@@ -1031,7 +1080,10 @@ async fn progress_one_case(pool: &PgPool, case_id: Uuid) -> Result<ProgressOutco
     };
     let fence = current_owner_fence(&mut tx, facts.domain_id).await?;
     let unresolved = match fence.owner_principal_id {
-        Some(owner) => unresolved_for_owner(&mut tx, case_id, owner).await?,
+        Some(owner) => {
+            unresolved_for_owner(&mut tx, case_id, owner).await?
+                || first_wake_pending(&mut tx, case_id, owner).await?
+        }
         None => false,
     };
     let now = database_now(&mut tx).await?;
@@ -1122,6 +1174,9 @@ async fn progress_due_obligations(
     limit: i64,
     stats: &mut RediscoveryStats,
 ) -> Result<(), FollowupError> {
+    // Exclude a held first wake before LIMIT only when plan_progress
+    // has no work. A stale fence can still require a first freeze or the
+    // third-round handoff. The hard deadline always bypasses this hint.
     let query = format!(
         "SELECT f.assistance_case_id, f.deadline_at
            FROM workflow_owner_followups f
@@ -1131,7 +1186,17 @@ async fn progress_due_obligations(
              ON wi.workflow_instance_id = f.workflow_instance_id
           WHERE f.state IN ('WAITING', 'PENDING')
             AND (f.deadline_at <= clock_timestamp()
-                 OR (f.state = 'WAITING' AND f.next_check_at <= clock_timestamp()))
+                 OR (f.state = 'WAITING' AND f.next_check_at <= clock_timestamp()
+                     AND NOT EXISTS (
+                         SELECT 1 FROM ({CURRENT_RECIPIENT}) r
+                          WHERE {FIRST_WAKE_PENDING}
+                            AND ((r.owner_principal_id = f.owner_principal_id
+                                  AND r.eligibility_epoch = f.eligibility_epoch)
+                                 OR (f.round + 1 < {MAX_FOLLOWUP_ROUNDS}
+                                     AND (f.round = 0 OR EXISTS (
+                                         SELECT 1 FROM workflow_owner_followup_rounds old
+                                          WHERE old.assistance_case_id = f.assistance_case_id
+                                            AND old.round = f.round AND old.frozen_at IS NOT NULL)))))))
             AND {OPEN_CASE_FILTER}
             AND ($1::timestamptz IS NULL
                  OR (f.deadline_at, f.assistance_case_id) > ($1::timestamptz, $2::uuid))
@@ -1457,6 +1522,12 @@ async fn claim_one_followup_round(
             Ok(ClaimOutcome::Skipped)
         }
         FollowupSendEligibility::Sendable => {
+            // Recheck the current locked recipient, including old UNSENT rows
+            // created before this fence. Never charge an attempt for a hold.
+            if first_wake_pending(&mut tx, case_id, round.owner_principal_id).await? {
+                tx.commit().await.map_err(storage)?;
+                return Ok(ClaimOutcome::Skipped);
+            }
             let request = OwnerFollowupRequest::from_round(&round).map_err(domain)?;
             let request_key = request.request_key();
             claim_delivery(&mut round, now, FOLLOWUP_DELIVERY_LEASE_SECONDS).map_err(domain)?;
@@ -1481,16 +1552,34 @@ pub async fn claim_due_followup_rounds(
     pool: &PgPool,
     limit: i64,
 ) -> Result<FollowupClaimBatch, FollowupError> {
-    let candidates: Vec<DeliveryCandidate> = sqlx::query_as(
+    // Filter held sends before LIMIT so they cannot starve a later Case.
+    // Expired leases, superseded rounds and closed Cases must still reach
+    // the normal release/invalidation path even if their first wake is held.
+    let candidates: Vec<DeliveryCandidate> = sqlx::query_as(&format!(
         "SELECT assistance_case_id, round
-           FROM workflow_owner_followup_rounds
+           FROM workflow_owner_followup_rounds f
           WHERE frozen_at IS NULL
-            AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp())
+            AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp()
+                  AND NOT (EXISTS (
+                       SELECT 1 FROM ({CURRENT_RECIPIENT}) r
+                        WHERE r.owner_principal_id = f.owner_principal_id
+                          AND r.eligibility_epoch = f.eligibility_epoch
+                          AND {FIRST_WAKE_PENDING})
+                       AND EXISTS (
+                          SELECT 1 FROM workflow_owner_followups h
+                          JOIN workflow_assistance_cases c
+                            ON c.assistance_case_id = h.assistance_case_id
+                          JOIN workflow_instances wi
+                            ON wi.workflow_instance_id = h.workflow_instance_id
+                         WHERE h.assistance_case_id = f.assistance_case_id
+                           AND h.round = f.round AND h.reason = f.reason
+                           AND (f.reason = 'DEADLINE' OR h.deadline_at > clock_timestamp())
+                           AND {OPEN_CASE_FILTER})))
               OR (delivery_state = 'IN_FLIGHT' AND lease_expires_at <= clock_timestamp()))
           ORDER BY COALESCE(next_delivery_at, lease_expires_at),
                    assistance_case_id, round
-          LIMIT $1",
-    )
+          LIMIT $1"
+    ))
     .bind(limit)
     .fetch_all(pool)
     .await
