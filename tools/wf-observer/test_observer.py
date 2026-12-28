@@ -1,6 +1,7 @@
 """Synthetic data only. No database, services or private fixtures required."""
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,9 @@ def sample(**changes):
         active_instances=1,
         active_templates=1,
         selected_instances=1,
+        population=[
+            dict(rank=row["rank"], template=row["template"], version=row["version"], active=1, outside=0)
+        ],
         visits=[row],
     )
 
@@ -118,12 +122,62 @@ class TestObserver(unittest.TestCase):
                 active_templates=0,
                 active_instances=0,
                 selected_instances=0,
+                population=[],
             ),
             [],
         )
         Draft202012Validator(schema()).validate(report)
         self.assertEqual(report["templates"], [])
         self.assertIsNone(report["totals"]["wait_fraction"])
+
+    def test_archive_only_retains_template_without_task(self):
+        d = sample()
+        d["visits"] = []
+        d["population"][0]["outside"] = 1
+        report = analyze(d, [], timelines=True)
+        Draft202012Validator(schema()).validate(report)
+        t = report["templates"][0]
+        self.assertEqual((t["nodes"], t["versions"][0]["nodes"], report["timelines"]), ([], [], []))
+        for m in (report["totals"], t["metrics"], t["versions"][0]["metrics"]):
+            self.assertEqual((m["active_instances"], m["task_visits"], m["task_us"]), (1, 0, 0))
+            self.assertIsNone(m["wait_fraction"])
+
+    def test_mixed_archive_and_task(self):
+        d = sample()
+        d.update(active_instances=2, selected_instances=2)
+        d["population"][0].update(active=2, outside=1)
+        report = analyze(d, [], timelines=True)
+        t = report["templates"][0]
+        self.assertEqual(t["metrics"]["active_instances"], 2)
+        self.assertEqual(t["versions"][0]["metrics"]["active_instances"], 2)
+        self.assertEqual(t["nodes"][0]["metrics"]["active_instances"], 1)
+        self.assertEqual(len(report["timelines"]), 1)
+
+    def test_missing_task_still_stops(self):
+        d = sample()
+        d["visits"] = []
+        with self.assertRaisesRegex(ValueError, "ROOT_COUNT"):
+            analyze(d, [])
+        d["population"] = []
+        with self.assertRaisesRegex(ValueError, "ROOT_COUNT"):
+            analyze(d, [])
+
+    def test_readme_passes_unexported_service(self):
+        block = Path(__file__).with_name("README.md").read_text().split("```bash\n")[1].split("```")[0]
+        # Only stubs are on PATH. A default service must never satisfy this check.
+        for command, body in (("psql", 'test "$PGSERVICE" = offline_copy'), ("python3", "exit 0")):
+            stub = self.base / command
+            stub.write_text("#!/bin/sh\n" + body + "\n")
+            stub.chmod(0o700)
+        setup = "WF_CUT=x WF_DOMAINS=x WF_WAL=x WF_OUTPUT=x\n"
+        for assignment, expected in (("PGSERVICE=offline_copy\n", True), ("", False)):
+            result = subprocess.run(
+                [shutil.which("bash"), "-c", setup + assignment + block],
+                env={"PATH": str(self.base)},
+                cwd=self.base,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode == 0, expected)
 
     def test_clipped_union_and_wait(self):
         d = sample(
@@ -201,13 +255,14 @@ class TestObserver(unittest.TestCase):
 
     def test_pre_window_visits_do_not_inflate_coverage(self):
         d = sample(start_us=-DAY, end_us=-1, open=False, transitioned=True)
-        m = analyze(d, [dict(PLAN, atMs=-100)])["totals"]
+        m = analyze(d, [dict(PLAN, atMs=-100)])["templates"][0]["nodes"][0]["metrics"]
         self.assertEqual((m["active_instances"], m["plan_covered_visits"], m["task_visits"]), (0, 0, 0))
 
     def test_versions_and_duplicate_visits(self):
         d = sample()
         d["visits"].append(sample(version=2, root="second", visit="new")["visits"][0])
         d.update(active_instances=2, selected_instances=2)
+        d["population"].append(dict(d["population"][0], version=2))
         r = analyze(d, [])
         self.assertEqual([v["version"] for v in r["templates"][0]["versions"]], [1, 2])
         d["visits"].append(d["visits"][0])

@@ -157,7 +157,7 @@ def measure(row, q, attempts, left, cut):
     row["attempts"] = attempts
 
 
-def summarize(rows):
+def summarize(rows, *, active=None):
     cnt = Counter()
     for row in rows:
         cnt.update(row["counts"])
@@ -190,7 +190,9 @@ def summarize(rows):
 
     return dict(
         **{k: cnt[k] for k in FIELDS},
-        active_instances=len({r["root"] for r in rows if r["recent"] and r["counts"]["task_visits"]}),
+        active_instances=active
+        if active is not None
+        else len({r["root"] for r in rows if r["recent"] and r["counts"]["task_visits"]}),
         cancelled_instances=len({r["root"] for r in rows if r["cancelled"]}),
         wait_fraction=cnt["wait_us"] / cnt["task_us"] if cnt["task_us"] else None,
         p50_ms=percentile(0.5),
@@ -214,15 +216,27 @@ def analyze(data, wal, deliveries=(), timelines=False):
     left = cut - days * 86400 * 1000000
     check(all(type(r["version"]) is int and type(r["rank"]) is int for r in rows), "BAD_IDENTITY")
     check(len(rows) == len({r["visit"] for r in rows}), "DUPLICATE_VISIT")
-    check(len({r["root"] for r in rows if r["recent"]}) == data["selected_instances"], "ROOT_COUNT")
+    # Event counts include archives of tasks completed before the window.
+    # Reconcile each version with its own observed visits and proven prior departures.
+    population = defaultdict(dict)
+    for p in data["population"]:
+        versions = population[p["rank"]]
+        check(
+            p["version"] not in versions and 0 <= p["outside"] <= p["active"] and p["active"] > 0,
+            "COHORT",
+        )
+        versions[p["version"]] = p
+    check(sum(p["active"] for p in data["population"]) == data["selected_instances"], "ROOT_COUNT")
+    check(sorted(population) == list(range(1, min(data["active_templates"], 5) + 1)), "RANKS")
+    check(all(r["rank"] in population for r in rows), "UNKNOWN_RANK")
     counters, attempts = match(rows, wal, left, cut, deliveries)
     for r in rows:
         measure(r, counters[r["visit"]], attempts[r["visit"]], left, cut)
     templates = []
     details = []
     groups = grouped(rows, "rank")
-    check(sorted(groups) == list(range(1, min(data["active_templates"], 5) + 1)), "RANKS")
-    for rank, items in sorted(groups.items()):
+    for rank, cohorts in sorted(population.items()):
+        items = groups[rank]
         definition = f"t{rank}"
         nodes = grouped(items, "node")
         names = {node: f"n{i}" for i, node in enumerate(nodes, 1)}
@@ -234,12 +248,17 @@ def analyze(data, wal, deliveries=(), timelines=False):
             ]
 
         versions = []
-        for version, subset in grouped(items, "version").items():
+        tasks = grouped(items, "version")
+        for version in sorted(tasks.keys() | cohorts.keys()):
+            subset = tasks[version]
+            cohort = cohorts.get(version, {"active": 0, "outside": 0})
+            recent = {r["root"] for r in subset if r["recent"]}
+            check(len(recent) + cohort["outside"] == cohort["active"], "ROOT_COUNT")
             versions.append(
                 dict(
                     schema="wti.cohort/0.1",
                     version=version,
-                    metrics=summarize(subset),
+                    metrics=summarize(subset, active=cohort["active"]),
                     nodes=breakdown(subset),
                 )
             )
@@ -272,7 +291,7 @@ def analyze(data, wal, deliveries=(), timelines=False):
         templates.append(
             dict(
                 definition_key=definition,
-                metrics=summarize(items),
+                metrics=summarize(items, active=sum(p["active"] for p in cohorts.values())),
                 nodes=breakdown(items),
                 versions=versions,
             )
@@ -284,7 +303,7 @@ def analyze(data, wal, deliveries=(), timelines=False):
         active_templates=data["active_templates"],
         active_instances=data["active_instances"],
         evidence=dict(trace="NATIVE_UNSEALED", source_coverage="BEST_EFFORT", complete=False),
-        totals=summarize(rows),
+        totals=summarize(rows, active=data["selected_instances"]),
         templates=templates,
         timelines=details,
     )

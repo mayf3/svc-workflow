@@ -16,7 +16,7 @@
 set -euo pipefail
 umask 077
 : "${PGSERVICE:?}" "${WF_DOMAINS:?}" "${WF_CUT:?}" "${WF_WAL:?}" "${WF_OUTPUT:?}"
-psql -XqAtw -v domains="$WF_DOMAINS" -v cut="$WF_CUT" -v days=14 -f snapshot.sql |
+PGSERVICE="$PGSERVICE" psql -XqAtw -v domains="$WF_DOMAINS" -v cut="$WF_CUT" -v days=14 -f snapshot.sql |
   python3 -B observe.py --wal "$WF_WAL" --output "$WF_OUTPUT"
 ```
 
@@ -28,7 +28,7 @@ psql -XqAtw -v domains="$WF_DOMAINS" -v cut="$WF_CUT" -v days=14 -f snapshot.sql
 
 ## 统计约定
 
-1. 限 BUSINESS。按域内定义的活跃实例数降序选前五，同数依次按事件数、模板键和域排序。窗口内至少有一条事件即为活跃，包含取消。节点只计窗口内有驻留的到访，取消归到取消时所在的节点。各版本分别列出，跨版本同名节点只作汇总。节点实例数不可直接相加。
+1. 限 BUSINESS。按域内定义的活跃实例数降序选前五，同数依次按事件数、模板键和域排序。窗口内至少有一条事件即为活跃，包含取消和归档。若任务早已结束，窗口内仅归档，实例仍计入模板和版本活跃数，不增加节点驻留或时间线。节点只计窗口内有驻留的到访，取消归到取消时所在的节点。各版本分别列出，跨版本同名节点只作汇总。节点实例数不可直接相加。
 2. 求助占比用窗口内各到访的求助区间并集总时长除以任务驻留总时长。到访截至离开、取消、归档或截点。作废前时间计入，案件数只算窗内新建。p50 / p90 用完整已离开到访的最近秩。RETURN 只计返回已到访节点的新 Visit，同一 Visit 的新执行代次另计。
 3. 截点在途包含沉默老单。明确待人或未到期单列。仅凭到期或一次核对失败不能证明可行动或依赖故障，本投影缺少就绪及交付证明，精确停滞率、交付率留空。空分母也留空。
 4. 逐代核对实例、Visit、意图、Owner、尝试、请求、Agent 和修订。查回按写入时间截窗。连续同版限同尝试、同类别、相邻两次 still_current 且版本一致，不可用会打断连续性。它只提示可能的空转。缺失计划不代表未执行，未封印前缀不能证明文件从未轮换。

@@ -20,14 +20,15 @@ def schema():
     return json.loads(Path(__file__).with_name("analytics.schema.json").read_text())
 
 
-def display_names(rows, approved):
+def display_names(rows, population, approved):
     """Only copy catalog labels explicitly reviewed for this local report."""
     labels = {}
-    for rank, group in grouped(rows, "rank").items():
+    tasks = grouped(rows, "rank")
+    for rank, group in grouped(population, "rank").items():
         alias = f"t{rank}"
         key = group[0]["template"]
         labels[alias] = f"{alias} {key}" if key in approved else alias
-        for i, node in enumerate(grouped(group, "node"), 1):
+        for i, node in enumerate(grouped(tasks[rank], "node"), 1):
             if node in approved:
                 labels[alias, f"n{i}"] = node
     return labels
@@ -109,7 +110,7 @@ def main():
             ids = {e["attemptId"] for e in wal if e["kind"] == "attempt_planned"}
             links = read_ledger(args.router, ids, router=True)
         report = analyze(data, wal, links, args.timelines)
-        publish(args.output, report, markdown(report, display_names(rows, approved)))
+        publish(args.output, report, markdown(report, display_names(rows, data["population"], approved)))
     except Exception as error:
         # Validation and parser exceptions may contain raw input.
         sys.exit(f"Stopped ({type(error).__name__}). Check snapshot, ledger and new output directory.")

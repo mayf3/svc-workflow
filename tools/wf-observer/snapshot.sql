@@ -56,6 +56,16 @@ WITH bounds AS (
     LEFT JOIN public.workflow_events leaving ON leaving.workflow_instance_id = v.root
       AND leaving.source_node_visit_id = v.visit AND leaving.target_node_visit_id IS DISTINCT FROM v.visit
       AND leaving.target_node_visit_id IS NOT NULL
+), population AS (
+    -- Events define the template cohort, even for a later archive with no TASK in the window.
+    -- Count only proven prior departures as outside, so missing TASK histories still fail closed.
+    SELECT t.rank, b.definition_key AS template, b.version, count(*) AS active,
+           count(*) FILTER (WHERE history.last_end < lo) AS outside
+    FROM top_five t JOIN business b USING (def) JOIN activity a USING (def, root)
+    CROSS JOIN bounds
+    LEFT JOIN (SELECT root, max(ended) AS last_end FROM spans WHERE recent GROUP BY root) history
+      ON history.root = b.root
+    GROUP BY t.rank, b.definition_key, b.version
 ), facts AS (
     SELECT s.rank, s.template, s.version, s.node, s.root, s.visit, s.nth, s.effect, s.recent,
            s.is_current AND s.cancelled_at IS NULL AND s.archived_at IS NULL AS open,
@@ -87,6 +97,8 @@ SELECT jsonb_build_object(
     'active_templates', (SELECT count(*) FROM ranking),
     'active_instances', (SELECT count(*) FROM activity),
     'selected_instances', (SELECT count(*) FROM activity JOIN top_five USING (def)),
+    'population', coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY rank,version)
+                            FROM population p), '[]'::jsonb),
     'visits', coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY rank,version,start_us,visit)
                          FROM facts f), '[]'::jsonb)
 ) FROM bounds;
