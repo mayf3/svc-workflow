@@ -115,15 +115,16 @@ async fn only_current_direct_enabled_scheduler_can_read() {
     x.close().await;
 }
 
-async fn blocked_writer(pool: &PgPool, namespace: i64) {
+async fn blocked_lock(pool: &PgPool, namespace: i64, mode: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
               AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-              AND classid::bigint=$1 AND objid=1 AND NOT granted)",
+              AND classid::bigint=$1 AND objid=1 AND mode=$2 AND NOT granted)",
             )
             .bind(namespace)
+            .bind(mode)
             .fetch_one(pool)
             .await
             .unwrap();
@@ -137,10 +138,7 @@ async fn blocked_writer(pool: &PgPool, namespace: i64) {
     .expect("did not observe the intended publication cut");
 }
 
-#[tokio::test]
-async fn revocation_queued_during_audit_prevents_authorized_release() {
-    let x = Fixture::open().await;
-    let before = x.state().await;
+async fn hold_audit(x: &Fixture) -> sqlx::Transaction<'static, sqlx::Postgres> {
     // Stop inside the real audit write. Queue a real identity writer behind
     // the publication fence, so it wins before the post-commit observation.
     sqlx::raw_sql(
@@ -157,8 +155,16 @@ async fn revocation_queued_during_audit_prevents_authorized_release() {
         .execute(&mut *barrier)
         .await
         .unwrap();
+    barrier
+}
+
+#[tokio::test]
+async fn revocation_queued_during_audit_prevents_authorized_release() {
+    let x = Fixture::open().await;
+    let before = x.state().await;
+    let barrier = hold_audit(&x).await;
     let reading = tokio::spawn(send(x.app.clone(), x.request(), 403));
-    blocked_writer(&x.pool, 71429).await;
+    blocked_lock(&x.pool, 71429, "ExclusiveLock").await;
     assert!(audits(&x).await.is_empty() && !reading.is_finished());
     let pool = x.pool.clone();
     let actor = x.actor;
@@ -166,7 +172,7 @@ async fn revocation_queued_during_audit_prevents_authorized_release() {
         sqlx::query("UPDATE global_role_bindings SET enabled=FALSE WHERE principal_id=$1 AND role_key='GLOBAL_SCHEDULER_READ'")
             .bind(actor).execute(&pool).await.unwrap().rows_affected()
     });
-    blocked_writer(&x.pool, 51303).await;
+    blocked_lock(&x.pool, 51303, "ExclusiveLock").await;
     assert!(!reading.is_finished());
     barrier.commit().await.unwrap();
     assert_eq!(disabling.await.unwrap(), 1);
@@ -290,6 +296,94 @@ async fn historical_and_contradictory_facts_cannot_supply_a_receipt() {
     }
     pool.close().await;
     assert_eq!(send(x.app.clone(), x.request(), 200).await, x.expected());
+    assert_eq!(before, x.state().await);
+    x.close().await;
+}
+
+// CTR-SWER-002, Issued.noRelease. An existing pooled connection may
+// default to a snapshot taken before the identity fence is acquired.
+#[tokio::test]
+async fn publication_sees_revocation_while_waiting_under_repeatable_read_default() {
+    let x = Fixture::open().await;
+    let before = x.state().await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET default_transaction_isolation='repeatable read'")
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(&format!("{}/{}", common::test_database_base(), x.database))
+        .await
+        .unwrap();
+    let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(isolation, "repeatable read");
+
+    let app = build_app_with_policy(pool.clone(), &x.signer.url, 3);
+    let barrier = hold_audit(&x).await;
+    let reading = tokio::spawn(send(app, x.request(), 403));
+    blocked_lock(&x.pool, 71429, "ExclusiveLock").await;
+    let writers = x.pool.clone();
+    let actor = x.actor;
+    let revoke = tokio::spawn(async move {
+        let mut tx = writers.begin().await.unwrap();
+        sqlx::query("SELECT workflow_m5_writer(NULL)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        // Delay the revoke until the second read is already queued.
+        // A stale transaction snapshot would still see the enabled role.
+        blocked_lock(&writers, 51303, "ShareLock").await;
+        let changed = sqlx::query(
+            "UPDATE global_role_bindings SET enabled=false
+            WHERE principal_id=$1 AND role_key='GLOBAL_SCHEDULER_READ'",
+        )
+        .bind(actor)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+        tx.commit().await.unwrap();
+    });
+    blocked_lock(&x.pool, 51303, "ExclusiveLock").await;
+    barrier.commit().await.unwrap();
+    revoke.await.unwrap();
+    let refusal = reading.await.unwrap();
+    assert_eq!(refusal["error"]["code"], "scheduler_read_role_required");
+    assert_eq!(
+        audits(&x).await.last().unwrap().2,
+        "SCHEDULER_BINDING_REQUIRED"
+    );
+    assert_eq!(before, x.state().await);
+    pool.close().await;
+    x.close().await;
+}
+
+// A pre-commit SELECT sees the insert. Only a post-commit check can
+// establish durableAudit for either authorized result.
+#[tokio::test]
+async fn publication_refuses_match_and_miss_when_audit_disappears_at_commit() {
+    let x = Fixture::open().await;
+    let before = x.state().await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION lose_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN DELETE FROM m5r_audits WHERE audit_id=NEW.audit_id; RETURN NULL; END $$;
+         CREATE CONSTRAINT TRIGGER lose_audit AFTER INSERT ON m5r_audits
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION lose_audit();",
+    )
+    .execute(&x.pool)
+    .await
+    .unwrap();
+    for request in [x.request(), get(&x.path(), &x.token, &"d".repeat(64))] {
+        send(x.app.clone(), request, 503).await;
+        assert!(audits(&x).await.is_empty());
+    }
     assert_eq!(before, x.state().await);
     x.close().await;
 }
