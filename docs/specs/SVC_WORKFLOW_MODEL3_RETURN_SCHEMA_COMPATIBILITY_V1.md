@@ -13,6 +13,7 @@ governed_by:
   - SVC_WORKFLOW_INVALID_RETURN_REFERENCES_HTTP_422_V1
   - SVC_WORKFLOW_EXECUTION_CONTROL_V3
 architecture_authority: SVC_WORKFLOW_ARCHITECTURE_V0_4_12
+storage_authority: POSTGRES_STORAGE_CONTRACT_V0_4
 external_authorities: []
 supersedes: []
 superseded_by: null
@@ -34,7 +35,9 @@ candidate_base: a091632fa3572d62f5ef64e25508870db3e59b5a
 
 ## 3. Authority and dependencies
 
-基线为 `mayf3/svc-workflow@a091632fa3572d62f5ef64e25508870db3e59b5a`。在 Product V18 DEC-V6-007/008、Architecture V0.4.12 §§5.3、5.5 及 CTR-ARCH-005/008/016 下保留 TASK、TERMINAL、visit 和不可变版本。多段版本号的架构 ID 单列于 architecture_authority。
+基线为 `mayf3/svc-workflow@a091632fa3572d62f5ef64e25508870db3e59b5a`。在 Product V18 DEC-V6-007/008、Architecture V0.4.12 §§5.3、5.5 及 CTR-ARCH-005/008/016 下保留 TASK、TERMINAL、visit 和不可变版本。多段版本号的架构、存储 ID 分别列于 architecture_authority、storage_authority。
+
+- 保留已接受的 `docs/contracts/POSTGRES_STORAGE_CONTRACT_V0_4.md` 对 workflow_submissions.payload 的 1 MiB JSONB 上限。原有服务层和存储层上限分别生效。
 
 - CTR-VAI-011/012 保持原图验证与历史模型隔离。新增判据只补充 Model 3 的发布期提交 Schema 适用性检查，不替换规范图校验器或修改草稿图谓词。
 - CTR-GD-001..005 继续管辖规范图错误的静态投影、受众、回执和重放。只在规范发布校验中产生已有的类型化提交 Schema 规则错误。保留现有诊断目录及 HTTP 范围。
@@ -63,6 +66,8 @@ STATE-RSC-001。2026-12-28 UTC 在上述基线进行本地源代码和隔离样�
 ### OBS-RSC-003 — 运行语义的边界
 
 同 OBS-RSC-001，collect_return_contract_errors 对 reasonCode、reason 只检查键是否存在。无 Schema 且无提交时不进入该分支。另见 `src/domain/definition/control_plane.rs:85–171` 的 reference-only 模式、内联字段禁令和有效字节上限，以及 `transition_transaction.rs:743–759` 的目标节点硬门。
+
+`transition_validation.rs:508–526` 核对 serde_json 序列化字节，`migrations/0006_triggers_constraints.sql:243–244` 核对 pg_column_size(payload)。两者计算对象不同。
 
 ### OBS-RSC-004 — 旧回执依赖静态原文
 
@@ -107,7 +112,7 @@ MUST 按下列顺序处理。已有验证器先处理不合法 Schema 和禁止�
 2. **识别结构。** 根对象只接受 type、properties、required、布尔 additionalProperties、maxProperties 及 title、description。properties、required、additionalProperties、maxProperties 缺省依次为空映射、空集合、true、无上限。根含其他语法包括 patternProperties、组合、局部引用、常量和方言覆盖时一律 UNPROVEN。其余根若 type 明确排除 object 则 INCOMPATIBLE。V1 仅对显式 type=object 继续，其他情形为 UNPROVEN。
 3. **可证冲突。** 若 maxProperties 小于 |E ∪ R|，或 additionalProperties=false 且 properties 未覆盖 E ∪ R，判 INCOMPATIBLE。对根下三个引擎成员的直接字段声明，若 type 明确排除字符串，或原因文本 maxLength 小于 max(1,minLength)，判 INCOMPATIBLE。明确排除字符串包括 `"integer"`、`"boolean"`、`"number"`、`"object"`、`"array"`、`"null"` 及不含 `"string"` 的合法 type 数组。与根的 object 类型判定同理。直接字段判据只用于无引用、无组合且未覆盖方言的字段对象。缺省 minLength 为 0。其余语法限于下一项的支持集，未支持时 UNPROVEN。
 4. **字段与业务必填项。** 支持的字段均可含 title、description。允许但未声明的 E 成员按无额外限制处理。已声明的根引用只支持 type=string，format 缺省或 uuid。原因文本只支持 type=string 及 minLength、maxLength。业务字段支持同样的字符串，或 type=array 且 items 为上述字符串约束的数组，允许 minItems、maxItems。业务字段可必填、可选，非 E 的未声明必填键在开放对象内为 UNPROVEN。相关提交数组可不声明，声明时须为可选的 type=array 且 items 为 type=string、format=uuid。要求该数组必填时，除已证冲突外为 UNPROVEN。字段 type 数组含 string、固定值、模式、额外谓词、未支持类型均不能仅凭命中样例放行。
-5. **构造有界见证。** 必须保持所有 required 名称与类型。只放入 E ∪ R，同名只计一次。字符串用 ASCII 字符 x 重复到最小合格长度。文本的最小长度为 max(1,minLength)，业务字符串为 minLength，缺省 minLength 和 minItems 均为 0。必填数组放 minItems 个合格元素。仅对必需出现的值判断上下界矛盾，最小项数为 0 时空数组无需构造元素。必需值的最大界低于最小界为 INCOMPATIBLE。长度和个数按非负整数比较，不截断或回绕。任何必需字符串的最小长度超过 320、超出安全数值或不能在 1 MiB 的现有提交预算内构造见证，均为 UNPROVEN，已证明的冲突优先。分配前必须检查长度、重复次数和总开销，实际计入键名、转义与 JSON 结构字节。不为运行期新增 320 字符上限。见证通过不表示所有合法业务取值均在体量范围内。
+5. **构造有界见证。** 必须保持所有 required 名称与类型。只放入 E ∪ R，同名只计一次。字符串用 ASCII 字符 x 重复到最小合格长度。文本的最小长度为 max(1,minLength)，业务字符串为 minLength，缺省 minLength 和 minItems 均为 0。必填数组放 minItems 个合格元素。仅对必需出现的值判断上下界矛盾，最小项数为 0 时空数组无需构造元素。必需值的最大界低于最小界为 INCOMPATIBLE。长度和个数按非负整数比较，不截断或回绕。任何必需字符串的最小长度超过 320、超出安全数值或不能在 1 MiB 的现有提交预算内构造见证，均为 UNPROVEN，已证明的冲突优先。分配前必须检查长度、重复次数和总开销，实际计入键名、转义与 JSON 结构字节。整包上限须分别满足紧凑 JSON 字节数 ≤ 1,048,576 与 PostgreSQL JSONB 的 pg_column_size ≤ 1,048,576。对支持子集采用同一可核验的保守上界覆盖所有规范 UUID 替换。不得用紧凑序列化长度或一次压缩观测替代 JSONB 上界。无法同时证明两层合格则为 UNPROVEN，不产生试写。不为运行期新增 320 字符上限。见证通过不表示所有合法业务取值均在体量范围内。
 6. **最终核实。** 见证须通过实际存储 Schema、原有提交体量、控制面和 RETURN 基本字段的同义纯检查。否则不得判 COMPATIBLE。没有可证冲突时判 UNPROVEN。仅当根引用在上述子集内独立于其他字段，任意规范 UUID 替换均保持长度、格式与其他约束，才可由一次构造推出全称结论。不得把抽样当作替换不变性证明。
 
 ### CTR-RSC-002 — 同一候选、权限和拒绝回执
@@ -161,9 +166,9 @@ MUST 按下列顺序处理。已有验证器先处理不合法 Schema 和禁止�
 
 - Contracts — CTR-SD-005、CTR-RSC-001、CTR-RSC-003。
 - Method — 从三键合法对象分别变异。一组加入根级 x-control-plane，覆盖 reference-only、极低 maxBytes、未知模式和畸形值。另一组对三个键分别给非字符串、混合类型与空串约束。再对照固定 UUID、组合、模式、业务数组、键数上限、超长键、转义和见证资源边界。
-- Environment — 纯函数与实施后的离线预检、真实发布入口、历史提交对照。
-- Required evidence — 每例逐条记录预期分类、实际分类、发布效果和独立的现有运行时判断。两个不同 UUID、缺键、空字符串、null、minLength 缺省或为 0、maxLength 为 0、下界 320 与 321，包含同一键在 E 与 R 重合时不得重复计数的对照。
-- Expected result — 根扩展一律 UNPROVEN。受支持结构内明确的非字符串和无法给出非空原因的上限为 INCOMPATIBLE。下界缺省或为 0 且允许非空时可通过。320 可构造，321 无其他冲突时 UNPROVEN。含字符串的联合类型、固定值与组合未证，不放行。运行时只检查存在的历史口径不因本规则变化。
+- Environment — 纯函数与实施后的离线预检、真实发布入口、临时 PostgreSQL、历史提交对照。
+- Required evidence — 每例逐条记录预期分类、实际分类、发布效果和独立的现有运行时判断。两个不同 UUID、缺键、空字符串、null、minLength 缺省或为 0、maxLength 为 0、下界 320 与 321，包含同一键在 E 与 R 重合时不得重复计数的对照。对照一个必填 items 字符串数组，minItems 分别取 1 和 270000，元素允许空串。独立读取最小见证的紧凑 JSON 长度和 pg_column_size(jsonb)。
+- Expected result — 根扩展一律 UNPROVEN。受支持结构内明确的非字符串和无法给出非空原因的上限为 INCOMPATIBLE。下界缺省或为 0 且允许非空时可通过。320 可构造，321 无其他冲突时 UNPROVEN。含字符串的联合类型、固定值与组合未证，不放行。小数组通过。大数组紧凑 JSON 可低于 1 MiB，JSONB 超限时应为 UNPROVEN，不得通过。运行时只检查存在的历史口径不因本规则变化。
 - Failure condition — 扩展被剥离或透传、样例命中被当作全称证明、把声明 minLength 当成强制条件、拒绝原因混淆、资源失控或历史行为漂移。
 
 | Contract | Acceptance | Evidence class | Covered |
