@@ -8,6 +8,7 @@ pub(crate) mod definitions;
 pub(crate) mod dispatch_intents;
 pub(crate) mod domain_members;
 pub(crate) mod escalations;
+pub(crate) mod execution_receipt;
 pub(crate) mod execution_unrunnable;
 pub(crate) mod health;
 pub(crate) mod human_inbox;

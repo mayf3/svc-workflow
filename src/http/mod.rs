@@ -38,9 +38,16 @@ pub(crate) fn is_timer_route(path: &str) -> bool {
     matches!(path, TIMER_PATH | UNRUNNABLE_PATH)
 }
 
+pub(crate) fn is_execution_receipt(path: &str) -> bool {
+    path.starts_with("/internal/v1/workflow-instances/")
+        && path.ends_with("/execution-escalation-receipt")
+}
+
 fn request_span(request: &axum::extract::Request) -> tracing::Span {
     let path = request.uri().path();
-    if is_timer_route(path) {
+    if is_execution_receipt(path) {
+        tracing::debug_span!("request", method = %request.method(), route = "execution-escalation-receipt")
+    } else if is_timer_route(path) {
         // A rejected query can contain arbitrary secrets, even at debug level.
         tracing::debug_span!("request", method = %request.method(), path)
     } else {
@@ -277,6 +284,10 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
                 state.clone(),
                 canary_guard::canary_write_guard,
             )),
+        )
+        .route(
+            "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalation-receipt",
+            get(handlers::execution_receipt::read),
         )
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/execution-escalations",
