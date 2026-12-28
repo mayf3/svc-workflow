@@ -108,17 +108,35 @@ pub(crate) async fn read(
     let first = evaluate(&mut tx, &caller, query.as_ref()).await?;
     let audit = store::record(&mut tx, caller.actor, query.as_ref(), &first).await?;
     tx.commit().await?;
-    if !matches!(first, Decision::Allowed(_)) {
-        return Ok(first);
-    }
+
+    // CTR-SWER-002 / Publication.publish. An authenticated refusal needs
+    // the same post-commit audit check as a positive or empty response.
     let mut release = pool.begin().await?;
-    let current = evaluate(&mut release, &caller, query.as_ref()).await?;
-    if !matches!(current, Decision::Allowed(_)) {
-        store::record(&mut release, caller.actor, query.as_ref(), &current).await?;
-    } else if current != first || !audit.committed(&mut release).await? {
+    let current = if matches!(first, Decision::Allowed(_)) {
+        Some(evaluate(&mut release, &caller, query.as_ref()).await?)
+    } else {
+        None
+    };
+    if !audit.committed(&mut release).await? {
         return Err(Unavailable);
     }
-    // Shared publication fences cover the entire release decision.
+    if let Some(changed) = current.filter(|decision| decision != &first) {
+        if matches!(changed, Decision::Allowed(_)) {
+            return Err(Unavailable);
+        }
+        // Revocation is a second decision. Neither record can substitute
+        // for the other. Check both after the denial commit, even on a
+        // one-connection pool. This branch can never publish evidence.
+        let denial = store::record(&mut release, caller.actor, query.as_ref(), &changed).await?;
+        release.commit().await?;
+        let mut final_check = pool.begin().await?;
+        if !audit.committed(&mut final_check).await? || !denial.committed(&mut final_check).await? {
+            return Err(Unavailable);
+        }
+        final_check.commit().await?;
+        return Ok(changed);
+    }
+    // Shared publication fences cover the entire positive release decision.
     release.commit().await?;
-    Ok(current)
+    Ok(first)
 }

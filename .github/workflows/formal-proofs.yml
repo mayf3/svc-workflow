@@ -97,6 +97,8 @@ jobs:
             resolution_and_visit_replacement_retire_the_original_evidence \
             access::malformed_or_repeated_coordinates_have_no_effect \
             access::only_current_direct_enabled_scheduler_can_read \
+            access::denials::missing_first_audit_prevents_normal_denial \
+            access::denials::revocation_requires_both_committed_audits \
             access::publication_sees_revocation_while_waiting_under_repeatable_read_default \
             access::publication_refuses_match_and_miss_when_audit_disappears_at_commit \
             access::revocation_queued_during_audit_prevents_authorized_release \
@@ -105,8 +107,8 @@ jobs:
           do
             grep -Fxq "test issued_read::$case_name ... ok" "$root/issued.log"
           done
-          grep -Fxq 'running 10 tests' "$root/issued.log"
-          grep -Fq 'test result: ok. 10 passed; 0 failed; 0 ignored;' "$root/issued.log"
+          grep -Fxq 'running 12 tests' "$root/issued.log"
+          grep -Fq 'test result: ok. 12 passed; 0 failed; 0 ignored;' "$root/issued.log"
           sed -n 's/^SVC_LIVENESS_V1 //p' "$root/native.log" > "$receipts/trace.jsonl"
           python3 -IB formal/Liveness/verify.py --lean lean --out "$receipts" --postgres "$receipts/trace.jsonl"
       - name: Preserve synthetic state projections and proof results

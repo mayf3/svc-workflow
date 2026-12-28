@@ -158,14 +158,14 @@ async fn hold_audit(x: &Fixture) -> sqlx::Transaction<'static, sqlx::Postgres> {
     barrier
 }
 
-#[tokio::test]
-async fn revocation_queued_during_audit_prevents_authorized_release() {
-    let x = Fixture::open().await;
-    let before = x.state().await;
-    let barrier = hold_audit(&x).await;
-    let reading = tokio::spawn(send(x.app.clone(), x.request(), 403));
+#[path = "receipt_denials.rs"]
+mod denials;
+
+async fn revoke_during_audit(x: &Fixture, expected: u16) -> Value {
+    let barrier = hold_audit(x).await;
+    let reading = tokio::spawn(send(x.app.clone(), x.request(), expected));
     blocked_lock(&x.pool, 71429, "ExclusiveLock").await;
-    assert!(audits(&x).await.is_empty() && !reading.is_finished());
+    assert!(audits(x).await.is_empty() && !reading.is_finished());
     let pool = x.pool.clone();
     let actor = x.actor;
     let disabling = tokio::spawn(async move {
@@ -176,7 +176,14 @@ async fn revocation_queued_during_audit_prevents_authorized_release() {
     assert!(!reading.is_finished());
     barrier.commit().await.unwrap();
     assert_eq!(disabling.await.unwrap(), 1);
-    let refusal = reading.await.unwrap();
+    reading.await.unwrap()
+}
+
+#[tokio::test]
+async fn revocation_queued_during_audit_prevents_authorized_release() {
+    let x = Fixture::open().await;
+    let before = x.state().await;
+    let refusal = revoke_during_audit(&x, 403).await;
     assert_eq!(refusal["error"]["code"], "scheduler_read_role_required");
     assert_eq!(
         audits(&x)
@@ -367,10 +374,7 @@ async fn publication_sees_revocation_while_waiting_under_repeatable_read_default
 
 // A pre-commit SELECT sees the insert. Only a post-commit check can
 // establish durableAudit for either authorized result.
-#[tokio::test]
-async fn publication_refuses_match_and_miss_when_audit_disappears_at_commit() {
-    let x = Fixture::open().await;
-    let before = x.state().await;
+async fn lose_audit_at_commit(x: &Fixture) {
     sqlx::raw_sql(
         "CREATE FUNCTION lose_audit() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN DELETE FROM m5r_audits WHERE audit_id=NEW.audit_id; RETURN NULL; END $$;
@@ -380,6 +384,13 @@ async fn publication_refuses_match_and_miss_when_audit_disappears_at_commit() {
     .execute(&x.pool)
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn publication_refuses_match_and_miss_when_audit_disappears_at_commit() {
+    let x = Fixture::open().await;
+    let before = x.state().await;
+    lose_audit_at_commit(&x).await;
     for request in [x.request(), get(&x.path(), &x.token, &"d".repeat(64))] {
         send(x.app.clone(), request, 503).await;
         assert!(audits(&x).await.is_empty());
