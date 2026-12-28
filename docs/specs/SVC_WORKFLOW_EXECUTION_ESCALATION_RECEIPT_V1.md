@@ -14,6 +14,7 @@ governed_by:
   - SVC_WORKFLOW_EXECUTION_CONTROL_V3
   - SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3
   - SVC_WORKFLOW_OWNER_OBLIGATION_WORKFLOWS_V3
+  - SVC_WORKFLOW_OWNER_FOLLOWUP_V1
 external_authorities:
   - repository: mayf3/dsh-agent-core
     authority_id: AGENT_CORE_WORKFLOW_EXECUTION_CONTROL_V5
@@ -36,7 +37,7 @@ One read of the caller's own receipt. No global Assistance discovery, new grant,
 
 ## 3. Authority and dependencies
 
-Product Boundary V18 §§12–14 and Architecture V0.4.12 §5.2 control identity, isolation, audit and publication. PostgreSQL Storage Contract V0.4 controls persistence. Execution Control V3 `CTR-SWEC-004` retains sole ownership of the command. All current activation, Owner and independent outbox duties continue. This separate NEW / BRIEF / CONTROLLED proposal has no effect before independent review, authorized acceptance and merge into main. Implementation requires accepted Contracts in its base. The companion `AGENT_CORE_WORKFLOW_EXECUTION_ESCALATION_RECEIPT_V1` is a separate proposal. Cross-repository use requires both accepted shapes and verified compatibility. No deployment authority.
+Product Boundary V18 §§12–14 and Architecture V0.4.12 §5.2 control identity, isolation, audit and publication. PostgreSQL Storage Contract V0.4 controls persistence. Execution Control V3 `CTR-SWEC-004` retains sole ownership of the command. Owner Followup V1 `CTR-OF-001` restricts the inner command and cohort to current-Owner detail. All current activation, Owner and independent outbox duties continue. This separate NEW / BRIEF / CONTROLLED proposal has no effect before independent review, authorized acceptance and merge into main. Implementation requires accepted Contracts in its base. The companion `AGENT_CORE_WORKFLOW_EXECUTION_ESCALATION_RECEIPT_V1` is a separate proposal. Cross-repository use requires both accepted shapes and verified compatibility. No deployment authority.
 
 ## 4. Current State
 
@@ -70,11 +71,11 @@ HTTP 200 has exactly one member `evidence`. Its value is null or one closed obje
 
 ```text
 idempotencyKey workflowInstanceId nodeVisitId dispatchIntentId attemptCount lastAttemptId
-reason assistanceCaseId ownerPrincipalId requestCommandId requestedByPrincipalId
+reason assistanceCaseId ownerPrincipalId requestedByPrincipalId
 workflowStateVersion eventSequence
 ```
 
-The original request actor is `requestedByPrincipalId`. The inner assistance request UUID is `requestCommandId`. The issuance Owner is `ownerPrincipalId`. The two numeric coordinates describe the single opening event, with `eventSequence = workflowStateVersion`. No additional, repeated, missing or nullable members. No other response confers evidence. Responses MUST be non-cacheable (`Cache-Control: no-store` on 200).
+The original request actor is `requestedByPrincipalId`. Under `SVC_WORKFLOW_OWNER_FOLLOWUP_V1#CTR-OF-001`, this twelve-field projection MUST omit both `requestCommandId` and `decisionCohort` for every caller. Only separately authorized current-Owner case detail can attest them. The issuance Owner is `ownerPrincipalId`. The two numeric coordinates describe the single opening event, with `eventSequence = workflowStateVersion`. No additional, repeated, missing or nullable members. No other response confers evidence. Responses MUST be non-cacheable (`Cache-Control: no-store` on 200).
 
 ### CTR-SWER-002 — Publication barrier
 
@@ -85,7 +86,7 @@ Svc MUST verify the original command's direct-token admission class, enabled Pri
 In one authorization-consistent snapshot Svc MUST require all of the following before returning evidence.
 
 1. Exactly one `SYSTEM_EXECUTION_ESCALATION` receipt for the authenticated Principal and original key. Recompute the existing JCS SHA-256 request hash over `{commandType,workflowInstanceId,nodeVisitId,reason,attemptCount,lastAttemptId,dispatchIntentId}`. Require matching hash, COMPLETED/200, intact response digest, `escalated=true` and the original recorded case, Owner, version and sequence. Never fill missing historical fields from current bindings.
-2. Follow that case's request command to a completed successful `REQUEST_WORKFLOW_ASSISTANCE` receipt under the same actor with key `policy-req:<outer command UUID>`. Require that actor as requester and opening event actor. Verify the original case payload and digest, `source=execution_policy`, exact reason, count, last attempt, intent, instance and Visit. The unique matching `ASSISTANCE_REQUESTED` event under this inner command opened that case as `OWNER_PENDING` on that Visit, advanced its version by one and agrees with both original numeric coordinates.
+2. Internally bind the unique case request command UUID to a completed successful `REQUEST_WORKFLOW_ASSISTANCE` receipt under the same actor with key `policy-req:<outer command UUID>`. Require that actor as requester and opening event actor. Verify the original case payload and digest, `source=execution_policy`, exact reason, count, last attempt, intent, instance and Visit. The unique matching `ASSISTANCE_REQUESTED` event under this inner command opened that case as `OWNER_PENDING` on that Visit, advanced its version by one and agrees with both original numeric coordinates. Keep this inner command ID internal to the check. Never expose it or cohort on this route, lists, non-Owner requester views, global-coordinator projections, external notifications or wakes.
 3. The same active dispatch intent belongs to the same current Visit and live BUSINESS instance at that opening version. Require the sole open case there to be that unchanged OWNER_PENDING case without an escalation, resolution or void. Require the original Owner still uniquely enabled in the enabled Domain with enabled Principal.
 
 Authorized absent, processing, conflicting, negative, stale, foreign or otherwise unproven matches MUST give the same null result without disclosing existence. An unreadable or inconsistent authoritative store MUST fail closed. Null proves neither non-issuance nor a right to submit. Repeated reads rerun these checks.
@@ -98,7 +99,7 @@ Authorized absent, processing, conflicting, negative, stale, foreign or otherwis
 - Method: commit a real escalation, lose its response, reopen connections and query twice. Vary actor, key and each coordinate independently. Include an existing case returned as escalated false, missing original Owner, wrong inner receipt and changed Owner at unchanged version.
 - Environment: pinned isolated Axum, PostgreSQL and synthetic direct identities.
 - Required evidence: revisions, redacted HTTP shapes, joined receipt/event assertions and before/after workflow and outbox counts.
-- Expected result: only the genuine live match yields all thirteen fields. Other authorized misses are null. The command and outbox remain unchanged.
+- Expected result: only the genuine live match yields exactly twelve fields without either Owner-only field. Other authorized misses are null. The command and outbox remain unchanged.
 - Failure condition: any incorrect positive, extra field, false negative on intact facts or business write.
 
 ### ACC-SWER-002 — Negative publication paths
