@@ -39,6 +39,39 @@ pub const FOLLOWUP_DELIVERY_BATCH_LIMIT: i64 = 20;
 /// CTR-OF-007 delivery lease upper bound (never longer than 30 seconds).
 pub const FOLLOWUP_DELIVERY_LEASE_SECONDS: i64 = 30;
 
+/// Installation boundary, never a grant. Restrict candidate selection before
+/// pagination and recheck the locked original before any worker mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowupScope {
+    All,
+    Instance {
+        domain_id: Uuid,
+        workflow_instance_id: Uuid,
+    },
+}
+
+impl FollowupScope {
+    fn filters(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::All => (None, None),
+            Self::Instance {
+                domain_id,
+                workflow_instance_id,
+            } => (Some(domain_id), Some(workflow_instance_id)),
+        }
+    }
+
+    fn includes(self, domain: Uuid, instance: Uuid) -> bool {
+        match self {
+            Self::All => true,
+            Self::Instance {
+                domain_id,
+                workflow_instance_id,
+            } => domain_id == domain && workflow_instance_id == instance,
+        }
+    }
+}
+
 const OBLIGATION_COLUMNS: &str = "assistance_case_id, domain_id, workflow_instance_id, \
     node_visit_id, owner_principal_id, eligibility_epoch, round, state, reason, \
     deadline_at, next_check_at, created_at, updated_at";
@@ -901,6 +934,7 @@ async fn unresolved_for_owner(
 async fn lock_open_case(
     tx: &mut Transaction<'_, Postgres>,
     case_id: Uuid,
+    scope: FollowupScope,
 ) -> Result<Option<OpenCaseFacts>, FollowupError> {
     let instance_id: Option<Uuid> = sqlx::query_scalar(
         "SELECT workflow_instance_id FROM workflow_assistance_cases WHERE assistance_case_id = $1",
@@ -941,7 +975,7 @@ async fn lock_open_case(
     .fetch_optional(&mut **tx)
     .await
     .map_err(storage)?;
-    Ok(row)
+    Ok(row.filter(|row| scope.includes(row.domain_id, row.workflow_instance_id)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -951,9 +985,13 @@ enum DiscoverOutcome {
     Ineligible,
 }
 
-async fn discover_one_case(pool: &PgPool, case_id: Uuid) -> Result<DiscoverOutcome, FollowupError> {
+async fn discover_one_case(
+    pool: &PgPool,
+    case_id: Uuid,
+    scope: FollowupScope,
+) -> Result<DiscoverOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    let Some(facts) = lock_open_case(&mut tx, case_id).await? else {
+    let Some(facts) = lock_open_case(&mut tx, case_id, scope).await? else {
         return Ok(DiscoverOutcome::Ineligible);
     };
     let exists: bool = sqlx::query_scalar(
@@ -1070,14 +1108,24 @@ enum ProgressOutcome {
     Ineligible,
 }
 
-async fn progress_one_case(pool: &PgPool, case_id: Uuid) -> Result<ProgressOutcome, FollowupError> {
+async fn progress_one_case(
+    pool: &PgPool,
+    case_id: Uuid,
+    scope: FollowupScope,
+) -> Result<ProgressOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    let Some(facts) = lock_open_case(&mut tx, case_id).await? else {
+    let Some(facts) = lock_open_case(&mut tx, case_id, scope).await? else {
         return Ok(ProgressOutcome::Ineligible);
     };
     let Some(obligation) = lock_obligation(&mut tx, case_id).await? else {
         return Ok(ProgressOutcome::Skipped);
     };
+    if !scope.includes(
+        obligation.coordinates.domain_id,
+        obligation.coordinates.workflow_instance_id,
+    ) {
+        return Ok(ProgressOutcome::Ineligible);
+    }
     let fence = current_owner_fence(&mut tx, facts.domain_id).await?;
     let unresolved = match fence.owner_principal_id {
         Some(owner) => {
@@ -1110,12 +1158,15 @@ async fn discover_new_cases(
     pool: &PgPool,
     limit: i64,
     stats: &mut RediscoveryStats,
+    scope: FollowupScope,
 ) -> Result<(), FollowupError> {
+    let (domain, instance) = scope.filters();
     let query = format!(
         "SELECT c.assistance_case_id, c.created_at
            FROM workflow_assistance_cases c
            JOIN workflow_instances wi ON wi.workflow_instance_id = c.workflow_instance_id
           WHERE {OPEN_CASE_FILTER}
+            AND ($4::uuid IS NULL OR (wi.domain_id = $4 AND wi.workflow_instance_id = $5))
             AND NOT EXISTS (
                 SELECT 1 FROM workflow_owner_followups f
                  WHERE f.assistance_case_id = c.assistance_case_id)
@@ -1132,6 +1183,8 @@ async fn discover_new_cases(
             .bind(cursor.map(|(created_at, _)| created_at))
             .bind(cursor.map(|(_, case_id)| case_id))
             .bind(limit)
+            .bind(domain)
+            .bind(instance)
             .fetch_all(pool)
             .await
             .map_err(storage)?;
@@ -1145,7 +1198,7 @@ async fn discover_new_cases(
             }
             scanned += 1;
             cursor = Some((row.created_at, row.assistance_case_id));
-            match discover_one_case(pool, row.assistance_case_id).await {
+            match discover_one_case(pool, row.assistance_case_id, scope).await {
                 Ok(DiscoverOutcome::Inserted) => {
                     handled += 1;
                     stats.discovered += 1;
@@ -1173,7 +1226,9 @@ async fn progress_due_obligations(
     pool: &PgPool,
     limit: i64,
     stats: &mut RediscoveryStats,
+    scope: FollowupScope,
 ) -> Result<(), FollowupError> {
+    let (domain, instance) = scope.filters();
     // Exclude a held first wake before LIMIT only when plan_progress
     // has no work. A stale fence can still require a first freeze or the
     // third-round handoff. The hard deadline always bypasses this hint.
@@ -1185,6 +1240,7 @@ async fn progress_due_obligations(
            JOIN workflow_instances wi
              ON wi.workflow_instance_id = f.workflow_instance_id
           WHERE f.state IN ('WAITING', 'PENDING')
+            AND ($4::uuid IS NULL OR (wi.domain_id = $4 AND wi.workflow_instance_id = $5))
             AND (f.deadline_at <= clock_timestamp()
                  OR (f.state = 'WAITING' AND f.next_check_at <= clock_timestamp()
                      AND NOT EXISTS (
@@ -1211,6 +1267,8 @@ async fn progress_due_obligations(
             .bind(cursor.map(|(deadline_at, _)| deadline_at))
             .bind(cursor.map(|(_, case_id)| case_id))
             .bind(limit)
+            .bind(domain)
+            .bind(instance)
             .fetch_all(pool)
             .await
             .map_err(storage)?;
@@ -1224,7 +1282,7 @@ async fn progress_due_obligations(
             }
             scanned += 1;
             cursor = Some((row.deadline_at, row.assistance_case_id));
-            match progress_one_case(pool, row.assistance_case_id).await {
+            match progress_one_case(pool, row.assistance_case_id, scope).await {
                 Ok(ProgressOutcome::Applied(applied)) => {
                     handled += 1;
                     if applied.updated_obligation || applied.allocated_round {
@@ -1262,9 +1320,16 @@ async fn progress_due_obligations(
 /// look-ahead; failures roll back their own transaction and never block later
 /// Cases.
 pub async fn rediscover_batch(pool: &PgPool) -> Result<RediscoveryStats, FollowupError> {
+    rediscover_batch_in(pool, FollowupScope::All).await
+}
+
+pub async fn rediscover_batch_in(
+    pool: &PgPool,
+    scope: FollowupScope,
+) -> Result<RediscoveryStats, FollowupError> {
     let mut stats = RediscoveryStats::default();
-    discover_new_cases(pool, REDISCOVERY_BATCH_LIMIT, &mut stats).await?;
-    progress_due_obligations(pool, REDISCOVERY_BATCH_LIMIT, &mut stats).await?;
+    discover_new_cases(pool, REDISCOVERY_BATCH_LIMIT, &mut stats, scope).await?;
+    progress_due_obligations(pool, REDISCOVERY_BATCH_LIMIT, &mut stats, scope).await?;
     Ok(stats)
 }
 
@@ -1447,12 +1512,16 @@ async fn claim_one_followup_round(
     pool: &PgPool,
     case_id: Uuid,
     round_no: u8,
+    scope: FollowupScope,
 ) -> Result<ClaimOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     let Some((case_row, instance)) = lock_delivery_case_and_instance(&mut tx, case_id).await?
     else {
         return Ok(ClaimOutcome::Skipped);
     };
+    if !scope.includes(instance.domain_id, case_row.workflow_instance_id) {
+        return Ok(ClaimOutcome::Skipped);
+    }
     let Some(obligation) = lock_obligation(&mut tx, case_id).await? else {
         return Ok(ClaimOutcome::Skipped);
     };
@@ -1463,6 +1532,14 @@ async fn claim_one_followup_round(
     };
 
     let coordinates = obligation.coordinates;
+    if !scope.includes(coordinates.domain_id, coordinates.workflow_instance_id)
+        || !scope.includes(
+            round.coordinates.domain_id,
+            round.coordinates.workflow_instance_id,
+        )
+    {
+        return Ok(ClaimOutcome::Skipped);
+    }
     let r_matches_case = coordinates.assistance_case_id == case_id
         && coordinates.workflow_instance_id == case_row.workflow_instance_id
         && coordinates.node_visit_id == case_row.node_visit_id
@@ -1552,6 +1629,15 @@ pub async fn claim_due_followup_rounds(
     pool: &PgPool,
     limit: i64,
 ) -> Result<FollowupClaimBatch, FollowupError> {
+    claim_due_followup_rounds_in(pool, limit, FollowupScope::All).await
+}
+
+pub async fn claim_due_followup_rounds_in(
+    pool: &PgPool,
+    limit: i64,
+    scope: FollowupScope,
+) -> Result<FollowupClaimBatch, FollowupError> {
+    let (domain, instance) = scope.filters();
     // Filter held sends before LIMIT so they cannot starve a later Case.
     // Expired leases, superseded rounds and closed Cases must still reach
     // the normal release/invalidation path even if their first wake is held.
@@ -1559,6 +1645,7 @@ pub async fn claim_due_followup_rounds(
         "SELECT assistance_case_id, round
            FROM workflow_owner_followup_rounds f
           WHERE frozen_at IS NULL
+            AND ($2::uuid IS NULL OR (f.domain_id = $2 AND f.workflow_instance_id = $3))
             AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp()
                   AND NOT (EXISTS (
                        SELECT 1 FROM ({CURRENT_RECIPIENT}) r
@@ -1581,6 +1668,8 @@ pub async fn claim_due_followup_rounds(
           LIMIT $1"
     ))
     .bind(limit)
+    .bind(domain)
+    .bind(instance)
     .fetch_all(pool)
     .await
     .map_err(storage)?;
@@ -1593,7 +1682,7 @@ pub async fn claim_due_followup_rounds(
                 continue;
             }
         };
-        match claim_one_followup_round(pool, candidate.assistance_case_id, round_no).await {
+        match claim_one_followup_round(pool, candidate.assistance_case_id, round_no, scope).await {
             Ok(ClaimOutcome::Claimed(claim)) => batch.claims.push(claim),
             Ok(ClaimOutcome::Invalidated) => batch.invalidated += 1,
             Ok(ClaimOutcome::Skipped) => {}

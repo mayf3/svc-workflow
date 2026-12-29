@@ -73,6 +73,7 @@ use crate::domain::workflow_instance::owner_followup::{
     classify_followup_response, FollowupResponseClass, OwnerFollowupRequest,
 };
 use crate::store::postgres::outbox;
+use crate::store::postgres::owner_followup::{self, FollowupScope};
 
 const FORUM_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const OWNER_WAKE_PATH: &str = "/workflow-execution/owner-assistance-wakes";
@@ -383,6 +384,26 @@ fn owner_followup_channel_enabled(flag: Option<&str>, wake_config_valid: bool) -
     matches!(flag, Some("1") | Some("true") | Some("TRUE")) && wake_config_valid
 }
 
+/// One atomic switch. A truncated installation cannot silently turn into a
+/// global enable. Old binaries do not recognize the scoped form and stay off.
+fn owner_followup_scope(flag: Option<&str>, wake_config_valid: bool) -> Option<FollowupScope> {
+    if owner_followup_channel_enabled(flag, wake_config_valid) {
+        return Some(FollowupScope::All);
+    }
+    if !wake_config_valid {
+        return None;
+    }
+    let (domain, instance) = flag?.strip_prefix("instance:")?.split_once(':')?;
+    let canonical = |raw: &str| {
+        let id = Uuid::parse_str(raw).ok()?;
+        (!id.is_nil() && id.to_string() == raw).then_some(id)
+    };
+    Some(FollowupScope::Instance {
+        domain_id: canonical(domain)?,
+        workflow_instance_id: canonical(instance)?,
+    })
+}
+
 fn validate_kick_url(value: &str) -> Result<(), &'static str> {
     // Same boundary discipline as the owner wake endpoint: the product-api
     // binds loopback only (the transport boundary), so a non-loopback or
@@ -676,7 +697,7 @@ pub struct ForumClient {
     /// CTR-OF-007 default-off switch, set only on the Owner wake channel
     /// worker when WORKFLOW_OWNER_FOLLOWUP_ENABLED is explicitly on and the
     /// existing Owner wake master config is active.
-    owner_followup_enabled: bool,
+    owner_followup_scope: Option<FollowupScope>,
 }
 
 #[derive(Debug)]
@@ -808,7 +829,7 @@ impl ForumClient {
             token: Mutex::new(None),
             kick_token: Mutex::new(None),
             owner_wake_tokens: tokio::sync::Mutex::new(HashMap::new()),
-            owner_followup_enabled: false,
+            owner_followup_scope: None,
         }
     }
 
@@ -1379,12 +1400,12 @@ pub async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
     if forum.config.wake_channel_active() {
         delivered += drain_channel(pool, forum, "OWNER_ASSISTANCE_WAKE").await;
     }
-    if forum.owner_followup_enabled {
+    if let Some(scope) = forum.owner_followup_scope {
         // CTR-OF-007 default-off paired follow-up: rediscover bounded original
         // Cases in the primary DB, then deliver due rounds without holding any
         // database lock or connection across HTTP I/O. The original
         // OWNER_ASSISTANCE_WAKE outbox path above is untouched.
-        match crate::store::postgres::owner_followup::rediscover_batch(pool).await {
+        match owner_followup::rediscover_batch_in(pool, scope).await {
             Ok(stats) => {
                 if stats.discovered + stats.progressed + stats.frozen > 0 {
                     tracing::info!(
@@ -1399,7 +1420,7 @@ pub async fn run_once(pool: &PgPool, forum: &ForumClient) -> usize {
                 tracing::warn!(error = %error, "owner followup rediscovery batch failed");
             }
         }
-        delivered += drain_owner_followups(pool, forum).await;
+        delivered += drain_owner_followups(pool, forum, scope).await;
     }
     if forum.config.hr_wake_channel_active() {
         delivered += drain_channel(pool, forum, "HR_ESCALATION_WAKE").await;
@@ -2025,7 +2046,7 @@ async fn deliver_owner_followup_round(
     }
 }
 
-async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient) -> usize {
+async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient, scope: FollowupScope) -> usize {
     let config_ready = match &forum.config.owner_assistance_wake {
         Ok(Some(config)) => derive_owner_followup_url(&config.url).is_ok(),
         _ => false,
@@ -2036,9 +2057,10 @@ async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient) -> usize {
         );
         return 0;
     }
-    let batch = match crate::store::postgres::owner_followup::claim_due_followup_rounds(
+    let batch = match owner_followup::claim_due_followup_rounds_in(
         pool,
-        crate::store::postgres::owner_followup::FOLLOWUP_DELIVERY_BATCH_LIMIT,
+        owner_followup::FOLLOWUP_DELIVERY_BATCH_LIMIT,
+        scope,
     )
     .await
     {
@@ -2118,9 +2140,7 @@ async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient) -> usize {
     if batch.invalidated > 0 {
         // Stale rows were invalidated; continue rediscovery immediately so a
         // replacement round/owner can be scheduled without waiting a full tick.
-        if let Err(error) =
-            crate::store::postgres::owner_followup::rediscover_batch(pool).await
-        {
+        if let Err(error) = owner_followup::rediscover_batch_in(pool, scope).await {
             tracing::warn!(error = %error, "owner followup rediscovery after stale invalidation failed");
         }
     }
@@ -2203,13 +2223,12 @@ async fn run_channel_loop(pool: PgPool, channel: &'static str, config: OutboxRec
     // CTR-OF-007 default-off switch. It is honored only on the existing Owner
     // wake channel worker (so it remains subject to the original Owner wake
     // master switch) and only when the dedicated Wake config is valid.
-    let owner_followup_enabled = channel == "OWNER_ASSISTANCE_WAKE"
-        && owner_followup_channel_enabled(
-            std::env::var(OWNER_FOLLOWUP_ENABLED_ENV).ok().as_deref(),
-            matches!(config.owner_assistance_wake, Ok(Some(_))),
-        );
+    let scope = owner_followup_scope(
+        std::env::var(OWNER_FOLLOWUP_ENABLED_ENV).ok().as_deref(),
+        channel == "OWNER_ASSISTANCE_WAKE" && matches!(config.owner_assistance_wake, Ok(Some(_))),
+    );
     let mut client = ForumClient::new(config);
-    client.owner_followup_enabled = owner_followup_enabled;
+    client.owner_followup_scope = scope;
     let forum = std::sync::Arc::new(client);
     let mut ticker = tokio::time::interval(Duration::from_millis(forum.config.poll_interval_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -4379,6 +4398,45 @@ mod owner_followup_tests {
         assert!(owner_followup_channel_enabled(Some("1"), true));
         assert!(owner_followup_channel_enabled(Some("true"), true));
         assert!(owner_followup_channel_enabled(Some("TRUE"), true));
+    }
+
+    #[test]
+    fn scoped_install_matches_one_pair_or_stays_off() {
+        let d = "aaaaaaaa-1111-4444-8555-eeeeeeeeeeee";
+        let i = "bbbbbbbb-1111-4444-8555-eeeeeeeeeeee";
+        let scoped = format!("instance:{d}:{i}");
+        // Rolling back to the legacy flag parser must not expand scope.
+        assert!(!owner_followup_channel_enabled(Some(&scoped), true));
+        assert_eq!(
+            owner_followup_scope(Some(&scoped), true),
+            Some(FollowupScope::Instance {
+                domain_id: d.parse().unwrap(),
+                workflow_instance_id: i.parse().unwrap(),
+            })
+        );
+        assert_eq!(
+            owner_followup_scope(Some("true"), true),
+            Some(FollowupScope::All)
+        );
+        assert_eq!(owner_followup_scope(Some(&scoped), false), None);
+        assert_eq!(owner_followup_scope(None, true), None);
+        for bad in [
+            "".to_owned(),
+            "false".to_owned(),
+            "instance".to_owned(),
+            "instance::".to_owned(),
+            format!("instance:{d}"),
+            format!("instance:{d}:"),
+            format!("instance:{}:{i}", Uuid::nil()),
+            format!("instance:{d}:{}", Uuid::nil()),
+            format!("instance:{}:{i}", d.to_uppercase()),
+            format!("instance:{d}:*"),
+            format!("{scoped}:{i}"),
+            format!("{scoped} "),
+            format!("true:{d}:{i}"),
+        ] {
+            assert_eq!(owner_followup_scope(Some(&bad), true), None, "{bad}");
+        }
     }
 
     #[tokio::test]
