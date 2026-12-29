@@ -124,3 +124,18 @@ counted = z.And(ok, repeat, left <= write, write < cut)
 prove("prefix-failure-sticky", [z.Or(z.Not(prefix), z.Not(next_ok))], z.Not(ok))
 prove("no-unchecked-retry", [counted], z.And(native, ordered, delivered, z.Or(stale, resume)))
 prove("window-end-excluded", [write == cut], z.Not(counted))
+
+# A run_delivered tag alone does not witness a valid delivery. Identity is part of
+# the receipt. Terminal is absorbing for the same attempt, including before L.
+agent, session, terminal, closes, typed = z.Bools("agent session terminal closes strict_integer_fields")
+receipt = z.And(delivered, agent, session)
+eligible = z.And(receipt, typed, z.Not(terminal))
+check_now = z.And(target, eligible)
+next_terminal = z.Or(terminal, closes)
+check_next = z.And(target, receipt, typed, z.Not(next_terminal))
+prove("receipt-identity", [z.Or(z.Not(agent), z.Not(session))], z.Not(z.And(grant, receipt)))
+prove("terminal-absorbing", [terminal], next_terminal)
+prove("no-second-closure", [check_now, closes], z.Not(check_next))
+prove("no-check-after-prior-terminal", [terminal], z.Not(check_now))
+prove("boolean-is-not-a-revision", [z.Not(typed)], z.Not(check_now))
+prove("valid-closure-counts", [eligible, target, closes], check_now)
