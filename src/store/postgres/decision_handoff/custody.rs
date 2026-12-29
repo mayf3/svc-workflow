@@ -20,7 +20,7 @@ struct Offer {
     request_payload_digest: String,
 }
 
-fn conflict() -> ApiError {
+pub(super) fn conflict() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
         "custody_conflict",

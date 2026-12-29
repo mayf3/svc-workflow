@@ -5,6 +5,8 @@ use super::*;
 mod mission;
 #[path = "rollout.rs"]
 mod rollout;
+#[path = "technical.rs"]
+mod technical;
 
 struct Case {
     jwks: common::MockJwksServer,
