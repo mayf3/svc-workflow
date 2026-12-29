@@ -15,8 +15,9 @@ use svc_workflow::domain::ids::{DomainId, PrincipalId};
 use svc_workflow::domain::provisioning::ReplaceOwnerCommand;
 use svc_workflow::domain::workflow_instance::owner_followup::{FollowupReason, FollowupState};
 use svc_workflow::store::postgres::owner_followup::{
-    claim_due_followup_rounds, load_obligation, record_followup_ack, rediscover_batch,
-    FollowupAckOutcome, REDISCOVERY_BATCH_LIMIT, REDISCOVERY_SCAN_LIMIT,
+    claim_due_followup_rounds, claim_due_followup_rounds_in, load_obligation, record_followup_ack,
+    rediscover_batch, rediscover_batch_in, FollowupAckOutcome, FollowupScope,
+    REDISCOVERY_BATCH_LIMIT, REDISCOVERY_SCAN_LIMIT,
 };
 use uuid::Uuid;
 
@@ -184,12 +185,10 @@ async fn change_owner(pool: &PgPool, f: &helpers::Fixture, owner: Uuid) {
     .unwrap();
 }
 
-// All these genuine assistance requests have a still-pending first wake to A.
-async fn pending_prefix(pool: &PgPool, size: i64) -> helpers::Fixture {
+async fn sibling(pool: &PgPool, f: &helpers::Fixture) -> helpers::Fixture {
     use svc_workflow::application::workflow_instance::create::create_workflow_instance;
     use svc_workflow::domain::ids::DefinitionVersionId;
     use svc_workflow::domain::workflow_instance::commands::CreateWorkflowInstanceCommand;
-    let f = setup(pool).await;
     let version: Uuid = sqlx::query_scalar(
         "SELECT definition_version_id FROM workflow_instances WHERE workflow_instance_id=$1",
     )
@@ -197,35 +196,37 @@ async fn pending_prefix(pool: &PgPool, size: i64) -> helpers::Fixture {
     .fetch_one(pool)
     .await
     .unwrap();
+    let next = create_workflow_instance(
+        pool,
+        common::admitting_gate(),
+        CreateWorkflowInstanceCommand {
+            principal_id: PrincipalId::from_uuid(f.agent),
+            idempotency_key: Uuid::new_v4().to_string(),
+            command_schema_version: "v1".into(),
+            execution_class: svc_workflow::domain::enums::WorkflowExecutionClass::Business,
+            domain_id: DomainId::from_uuid(f.domain),
+            definition_version_id: DefinitionVersionId::from_uuid(version),
+            external_reference: None,
+            external_url: None,
+            metadata: serde_json::json!({}),
+            context_payload: serde_json::json!({}),
+        },
+    )
+    .await
+    .unwrap();
+    helpers::Fixture {
+        instance: next.workflow_instance_id,
+        visit: next.current_node_visit_id,
+        ..*f
+    }
+}
+
+// All these genuine assistance requests have a still-pending first wake to A.
+async fn pending_prefix(pool: &PgPool, size: i64) -> helpers::Fixture {
+    let f = setup(pool).await;
     request_case(pool, &f).await;
     for _ in 1..size {
-        let next = create_workflow_instance(
-            pool,
-            common::admitting_gate(),
-            CreateWorkflowInstanceCommand {
-                principal_id: PrincipalId::from_uuid(f.agent),
-                idempotency_key: Uuid::new_v4().to_string(),
-                command_schema_version: "v1".into(),
-                execution_class: svc_workflow::domain::enums::WorkflowExecutionClass::Business,
-                domain_id: DomainId::from_uuid(f.domain),
-                definition_version_id: DefinitionVersionId::from_uuid(version),
-                external_reference: None,
-                external_url: None,
-                metadata: serde_json::json!({}),
-                context_payload: serde_json::json!({}),
-            },
-        )
-        .await
-        .unwrap();
-        request_case(
-            pool,
-            &helpers::Fixture {
-                instance: next.workflow_instance_id,
-                visit: next.current_node_visit_id,
-                ..f
-            },
-        )
-        .await;
+        request_case(pool, &sibling(pool, &f).await).await;
     }
     let mut discovered = 0;
     while discovered < size as u64 {
@@ -321,4 +322,131 @@ async fn returning_owner_still_hands_off_at_round_three_without_new_send(pool: P
         .unwrap()
         .claims
         .is_empty());
+}
+
+fn scope(f: &helpers::Fixture) -> FollowupScope {
+    FollowupScope::Instance {
+        domain_id: f.domain,
+        workflow_instance_id: f.instance,
+    }
+}
+
+async fn outside_snapshot(pool: &PgPool, instance: Uuid) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT to_jsonb(f)::text FROM workflow_owner_followups f WHERE workflow_instance_id <> $1
+         UNION ALL
+         SELECT to_jsonb(r)::text FROM workflow_owner_followup_rounds r WHERE workflow_instance_id <> $1
+         ORDER BY 1",
+    )
+    .bind(instance)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn scoped_install_deadline_uses_original_time_and_excludes_other_instances(pool: PgPool) {
+    let other = setup(&pool).await;
+    let peer = setup(&pool).await;
+    let selected = sibling(&pool, &peer).await;
+    for f in [&other, &peer, &selected] {
+        insert_open_case(&pool, f, f.visit).await;
+    }
+    let expired = worker_clock(&pool, 61).await;
+    let mismatched = FollowupScope::Instance {
+        domain_id: other.domain,
+        workflow_instance_id: selected.instance,
+    };
+    assert_eq!(
+        rediscover_batch_in(&expired, mismatched)
+            .await
+            .unwrap()
+            .discovered,
+        0
+    );
+    let pin = scope(&selected);
+    let pass = rediscover_batch_in(&expired, pin).await.unwrap();
+    assert_eq!((pass.discovered, pass.failed), (1, 0));
+    let on_time: bool = sqlx::query_scalar(
+        "SELECT f.state = 'GOV_REQUIRED' AND f.deadline_at = c.created_at + interval '60 minutes'
+           FROM workflow_owner_followups f JOIN workflow_assistance_cases c USING (assistance_case_id)
+          WHERE f.workflow_instance_id=$1",
+    ).bind(selected.instance).fetch_one(&pool).await.unwrap();
+    assert!(on_time);
+    assert!(claim_due_followup_rounds_in(&expired, 1, mismatched)
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+    let claimed = claim_due_followup_rounds_in(&expired, 1, pin)
+        .await
+        .unwrap();
+    assert_eq!(claimed.claims.len(), 1);
+    assert_eq!(
+        claimed.claims[0].request.workflow_instance_id,
+        selected.instance
+    );
+    assert_eq!(claimed.claims[0].request.reason, FollowupReason::Deadline);
+    assert!(outside_snapshot(&pool, selected.instance).await.is_empty());
+    assert_eq!(
+        rediscover_batch_in(&expired, pin).await.unwrap().discovered,
+        0
+    );
+    assert!(claim_due_followup_rounds_in(&expired, 1, pin)
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+}
+
+#[sqlx::test]
+async fn scoped_install_skips_foreign_due_rows_and_expired_leases_before_limit(pool: PgPool) {
+    let other = setup(&pool).await;
+    let peer = setup(&pool).await;
+    let selected = sibling(&pool, &peer).await;
+    let foreign = insert_open_case(&pool, &other, other.visit).await;
+    insert_open_case(&pool, &peer, peer.visit).await;
+    let id = insert_open_case(&pool, &selected, selected.visit).await;
+    // Pre-existing work from the unrestricted installation. Both older
+    // domain and same-domain rows precede the selected one in the queue.
+    assert_eq!(rediscover_batch(&pool).await.unwrap().discovered, 3);
+    let due = worker_clock(&pool, 16).await;
+    assert_eq!(
+        rediscover_batch_in(&due, scope(&other))
+            .await
+            .unwrap()
+            .progressed,
+        1
+    );
+    let prior = claim_due_followup_rounds_in(&due, 1, scope(&other))
+        .await
+        .unwrap();
+    assert_eq!(prior.claims[0].case_id, foreign);
+    let later = worker_clock(&pool, 17).await;
+    let pre = outside_snapshot(&pool, selected.instance).await;
+    let pin = scope(&selected);
+    assert_eq!(
+        rediscover_batch_in(&later, pin).await.unwrap().progressed,
+        1
+    );
+    assert_eq!(outside_snapshot(&pool, selected.instance).await, pre);
+    assert_eq!(
+        rediscover_batch_in(&due, scope(&peer))
+            .await
+            .unwrap()
+            .progressed,
+        1
+    );
+    let pre = outside_snapshot(&pool, selected.instance).await;
+    assert_eq!(pre.len(), 4);
+    let batch = claim_due_followup_rounds_in(&later, 1, pin).await.unwrap();
+    assert_eq!(batch.claims.len(), 1);
+    assert_eq!(batch.claims[0].case_id, id);
+    assert_eq!(batch.claims[0].request.reason, FollowupReason::Recheck);
+    assert!(claim_due_followup_rounds_in(&later, 20, pin)
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+    assert_eq!(outside_snapshot(&pool, selected.instance).await, pre);
 }
