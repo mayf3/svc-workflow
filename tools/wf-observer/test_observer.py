@@ -24,7 +24,7 @@ PLAN = dict(IDENTITY, kind="attempt_planned", atMs=100, attemptId=ATTEMPT)
 RUN = dict(
     kind="run_delivered",
     nodeVisitId=VISIT,
-    agentId="demo-agent",
+    agentId="agt_demo",
     requestId=ATTEMPT,
     sessionId="demo-session",
     reconciliationHandle="handle",
@@ -64,6 +64,7 @@ def sample(**changes):
         population=[
             dict(rank=row["rank"], template=row["template"], version=row["version"], active=1, outside=0)
         ],
+        history=[],
         visits=[row],
     )
 
@@ -72,7 +73,7 @@ def read(i, result="still_current", version=1):
     e = dict(
         IDENTITY,
         kind="readback_checked",
-        agentId="demo-agent",
+        agentId="agt_demo",
         requestId=ATTEMPT,
         expectedAttemptId=ATTEMPT,
         expectedGeneration=1,
@@ -118,6 +119,7 @@ class TestObserver(unittest.TestCase):
             dict(
                 days=7,
                 cut_us=14 * DAY,
+                history=[],
                 visits=[],
                 active_templates=0,
                 active_instances=0,
@@ -212,7 +214,7 @@ class TestObserver(unittest.TestCase):
             analyze(sample(effect="ADVANCE", nth=2), [])["totals"]["return_reentry_visits"], 0
         )
 
-    def test_same_visit_retry_preserves_both_generations(self):
+    def test_second_plan_with_ids_but_no_predecessor_is_rejected(self):
         second_id = expected_attempt(VISIT, 2)
         retry = dict(
             PLAN, atMs=300, attemptId=second_id, generation=2, retryReason="owner_assistance_resolved"
@@ -227,14 +229,8 @@ class TestObserver(unittest.TestCase):
             requestId=second_id,
         )
         wal = self.rows(PLAN, RUN, read(0), retry, sent, checked)
-        report = analyze(sample(), wal, timelines=True)
-        Draft202012Validator(schema()).validate(report)
-        m = report["totals"]
-        self.assertEqual(
-            (m["plans"], m["retries"], m["owner_resumes"], m["return_reentry_visits"]), (2, 1, 1, 0)
-        )
-        attempts = report["timelines"][0]["visits"][0]["attempts"]
-        self.assertEqual([(a["generation"], a["readbacks"]) for a in attempts], [(1, 1), (2, 1)])
+        with self.assertRaises(ValueError):
+            analyze(sample(), wal, timelines=True)
 
     def test_same_version_is_consecutive_only(self):
         denied = dict(read(2, "unavailable"), reason="free text", nested={"prompt": "unused"})
@@ -252,6 +248,80 @@ class TestObserver(unittest.TestCase):
         wal = self.rows(dict(PLAN, atMs=-10), RUN, read(0))
         m = analyze(d, wal)["totals"]
         self.assertEqual((m["plan_covered_visits"], m["plans"], m["readback_checked"]), (1, 0, 1))
+
+    def test_history_contributes_only_readbacks(self):
+        d = sample(root="new", visit="current", node="current")
+        d["history"] = [
+            sample(
+                start_us=-DAY, end_us=-1, open=False, transitioned=True, help=[[-10000, -1, "RESOLVED"]]
+            )["visits"][0]
+        ]
+        before = analyze(d, [], timelines=True)
+
+        def late(i, written):
+            x = dict(read(i), atMs=written, observedAtMs=-4 + i)
+            x["observationBaseline"]["observedAtMs"] = x["observedAtMs"]
+            return x
+
+        wal = self.rows(
+            dict(PLAN, atMs=-12),
+            dict(RUN, atMs=-11),
+            late(0, -2),
+            late(1, 0),
+            late(2, 1),
+            late(3, 14 * DAY // 1000),
+        )
+        after = analyze(d, wal, timelines=True)
+        self.assertEqual(before["timelines"], after["timelines"])
+        expected = dict(
+            before["totals"],
+            readback_checked=2,
+            still_current=2,
+            same_version_repeat=2,
+            within_help=2,
+            repeat_within_help=2,
+        )
+        self.assertEqual(after["totals"], expected)
+        self.assertEqual(after["templates"][0]["nodes"][1]["metrics"]["task_visits"], 0)
+        wal[3]["ownerPrincipalId"] = "wrong"
+        with self.assertRaises(ValueError):
+            analyze(d, wal)
+
+    def test_historical_readback_must_have_an_open_attempt_and_integer_revision(self):
+        d = sample()
+        d["history"], d["visits"] = d["visits"], []
+        d["population"][0]["outside"] = 1
+        with self.assertRaises(ValueError):
+            analyze(d, self.rows(PLAN, RUN, read(0, "closed"), read(1, "closed")))
+        with self.assertRaises(ValueError):
+            analyze(
+                d,
+                self.rows(
+                    dict(PLAN, atMs=-5),
+                    dict(RUN, atMs=-4),
+                    dict(read(0, "closed"), atMs=-1, observedAtMs=-2),
+                    read(1, "closed"),
+                ),
+            )
+        for key, value in (
+            ("expectedGeneration", True),
+            ("expectedReadbackRevision", False),
+            ("observedAtMs", True),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                analyze(d, self.rows(PLAN, RUN, dict(read(0, "closed"), **{key: value})))
+
+    def test_only_archive_with_late_writes(self):
+        d = sample()
+        d["history"] = d.pop("visits")
+        d["visits"] = []
+        d["population"][0]["outside"] = 1
+        r = analyze(d, self.rows(PLAN, RUN, read(0, "closed")), timelines=True)
+        self.assertEqual(r["timelines"], [])
+        self.assertEqual(
+            (r["totals"]["readback_checked"], r["totals"]["plans"], r["totals"]["task_us"]), (1, 0, 0)
+        )
+        self.assertEqual(r["templates"][0]["metrics"]["active_instances"], 1)
 
     def test_pre_window_visits_do_not_inflate_coverage(self):
         d = sample(start_us=-DAY, end_us=-1, open=False, transitioned=True)

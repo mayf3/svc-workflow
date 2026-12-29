@@ -67,7 +67,8 @@ WITH bounds AS (
       ON history.root = b.root
     GROUP BY t.rank, b.definition_key, b.version
 ), facts AS (
-    SELECT s.rank, s.template, s.version, s.node, s.root, s.visit, s.nth, s.effect, s.recent,
+    SELECT s.ended > lo OR (s.recent AND s.ended = lo) AS in_projection,
+           s.rank, s.template, s.version, s.node, s.root, s.visit, s.nth, s.effect, s.recent,
            s.is_current AND s.cancelled_at IS NULL AND s.archived_at IS NULL AS open,
            s.departed IS NOT NULL AS transitioned,
            s.is_current AND s.cancelled_at >= lo AND s.cancelled_at < hi AS cancelled,
@@ -90,7 +91,6 @@ WITH bounds AS (
     FROM spans s CROSS JOIN bounds
     LEFT JOIN public.workflow_activations a ON a.workflow_instance_id = s.root AND a.node_visit_id = s.visit
     LEFT JOIN public.workflow_activation_closures c USING (activation_id)
-    WHERE s.ended > lo OR (s.recent AND s.ended = lo)
 )
 SELECT jsonb_build_object(
     'days', :'days'::int, 'cut_us', (extract(epoch FROM hi)*1000000)::bigint,
@@ -99,7 +99,12 @@ SELECT jsonb_build_object(
     'selected_instances', (SELECT count(*) FROM activity JOIN top_five USING (def)),
     'population', coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY rank,version)
                             FROM population p), '[]'::jsonb),
-    'visits', coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY rank,version,start_us,visit)
-                         FROM facts f), '[]'::jsonb)
+    -- Do not infer the scope of an old visit from the WAL. Export its join keys
+    -- and case intervals from the same authorized snapshot, never its task content.
+    'history', coalesce((SELECT jsonb_agg(to_jsonb(h) ORDER BY rank,version,visit)
+                           FROM (SELECT rank,version,node,root,visit,intent,owner,paired,help
+                                   FROM facts WHERE NOT in_projection) h), '[]'::jsonb),
+    'visits', coalesce((SELECT jsonb_agg(to_jsonb(f) - 'in_projection' ORDER BY rank,version,start_us,visit)
+                         FROM facts f WHERE in_projection), '[]'::jsonb)
 ) FROM bounds;
 ROLLBACK;

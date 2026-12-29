@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 
 from analytics import analyze, check, grouped
 from ledger import read_ledger
+from replay import ReplayUnavailable
 
 
 def schema():
@@ -103,14 +104,27 @@ def main():
         rows = data["visits"]
         approved = set(args.labels.read_text().splitlines()) if args.labels else set()
         check(all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,79}", k) for k in approved), "LABEL")
-        wal = read_ledger(args.wal, {row["visit"] for row in rows})
+        current = {row["visit"] for row in rows}
+        scope = current | {row["visit"] for row in data["history"]}
+        wal = read_ledger(args.wal, scope)
         links = []
         if args.router:
             check(args.timelines, "ROUTER_REQUIRES_TIMELINES")
-            ids = {e["attemptId"] for e in wal if e["kind"] == "attempt_planned"}
+            ids = {
+                e["attemptId"]
+                for e in wal
+                if e["kind"] == "attempt_planned"
+                and e["nodeVisitId"] in current
+                and e["atMs"] * 1000 < data["cut_us"]
+            }
             links = read_ledger(args.router, ids, router=True)
         report = analyze(data, wal, links, args.timelines)
-        publish(args.output, report, markdown(report, display_names(rows, data["population"], approved)))
+        labels = display_names(
+            rows + [r for r in data["history"] if "counts" in r], data["population"], approved
+        )
+        publish(args.output, report, markdown(report, labels))
+    except ReplayUnavailable:
+        sys.exit("Stopped. Multiple plans require Node and the pinned Core sources in WF_CORE_ROOT.")
     except Exception as error:
         # Validation and parser exceptions may contain raw input.
         sys.exit(f"Stopped ({type(error).__name__}). Check snapshot, ledger and new output directory.")

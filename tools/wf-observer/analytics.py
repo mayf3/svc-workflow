@@ -1,8 +1,11 @@
 """Local, unsealed observations. Only allowlisted measurements leave this module."""
 
 from collections import Counter, defaultdict
+import re
 from hashlib import sha256
 from math import ceil
+
+from replay import verify_retries
 
 FIELDS = """task_us wait_us task_visits return_reentry_visits plans retries owner_resumes
 plan_covered_visits readback_checked same_version_repeat unavailable still_current
@@ -25,28 +28,33 @@ def match(rows, wal, left, cut, deliveries):
     visits = {r["visit"]: r for r in rows}
     gen, rev = Counter(), Counter()
     sent, prev, plan = {}, {}, {}
+    terminal = set()
     stats = defaultdict(Counter)
     attempts = defaultdict(list)
     links = {}
     for d in deliveries:
         check(d["requestId"] not in links, "DUPLICATE_ROUTER")
         links[d["requestId"]] = d
-    for x in wal:
-        v = x.get("nodeVisitId")
-        if v not in visits:
-            continue
+    prefix = [e for e in wal if e.get("nodeVisitId") in visits and e["atMs"] * 1000 < cut]
+    verify_retries(prefix)
+    for x in prefix:
+        v = x["nodeVisitId"]
         r = visits[v]
         kind = x["kind"]
-        if x["atMs"] * 1000 >= cut:
-            continue
         if kind == "attempt_planned":
             gen[v] += 1
+            if gen[v] == 1:
+                check(
+                    not {"previousAttemptId", "retryReason", "assistanceResume"}.intersection(x),
+                    "FIRST_PLAN",
+                )
             check(
                 r["intent"]
                 and r["intent"] == x["dispatchIntentId"]
                 and r["owner"]
                 and r["owner"] == x["ownerPrincipalId"]
                 and x["workflowInstanceId"] == r["root"]
+                and type(x.get("generation", 1)) is int
                 and x.get("generation", 1) == gen[v]
                 and expected_attempt(v, gen[v]) == x["attemptId"],
                 "PLAN_IDENTITY",
@@ -59,7 +67,17 @@ def match(rows, wal, left, cut, deliveries):
                 stats[v]["retries"] += int(gen[v] > 1)
                 stats[v]["owner_resumes"] += int(x.get("retryReason") == "owner_assistance_resolved")
         elif kind == "run_delivered":
-            check(v in plan and v not in sent and plan[v]["attemptId"] == x["requestId"], "RUN_ID")
+            check(
+                v in plan
+                and v not in sent
+                and plan[v]["attemptId"] == x["requestId"]
+                and x.get("attemptId", x["requestId"]) == x["requestId"]
+                and isinstance(x.get("agentId"), str)
+                and re.fullmatch(r"agt_[A-Za-z0-9_-]+", x["agentId"])
+                and isinstance(x.get("sessionId"), str)
+                and x["sessionId"].strip(),
+                "RUN_ID",
+            )
             sent[v] = x
             d = links.get(x["requestId"])
             if d and d["ts"] * 1000 < cut:
@@ -69,12 +87,17 @@ def match(rows, wal, left, cut, deliveries):
                 )
                 if all(x.get(k) and x[k] == d.get(k) for k in fields):
                     attempts[v][-1]["router_match"] = True
+        elif kind == "stale_superseded" or (kind == "reconciled" and x["verdict"] == "SETTLED"):
+            check(v in plan, "ORPHAN_TERMINAL")
+            terminal.add(plan[v]["attemptId"])
         elif kind == "readback_checked":
             check(v in sent, "ORPHAN_CHECK")
             p = plan[v]
             a = p["attemptId"]
             check(
-                x["expectedGeneration"] == gen[v]
+                a not in terminal
+                and type(x["expectedGeneration"]) is int
+                and x["expectedGeneration"] == gen[v]
                 and x["expectedAttemptId"] == x["requestId"] == a == sent[v]["requestId"]
                 and sent[v]["agentId"] == x["agentId"]
                 and all(
@@ -84,10 +107,15 @@ def match(rows, wal, left, cut, deliveries):
                 "LINK",
             )
             check(
-                rev[a] == x["expectedReadbackRevision"] and x["observedAtMs"] <= x["atMs"], "CHECK_ORDER"
+                all(type(x[k]) is int for k in ("expectedReadbackRevision", "observedAtMs", "atMs"))
+                and rev[a] == x["expectedReadbackRevision"]
+                and x["observedAtMs"] <= x["atMs"],
+                "CHECK_ORDER",
             )
             rev[a] += 1
             result = x["result"]
+            if result == "closed":
+                terminal.add(a)
             baseline = x.get("observationBaseline")
             sample = None
             if result == "still_current":
@@ -95,6 +123,8 @@ def match(rows, wal, left, cut, deliveries):
                     baseline
                     and baseline["kind"] == "late_current_read"
                     and baseline["source"] == "target_agent_instance_detail"
+                    and type(baseline["version"]) is int
+                    and type(baseline["observedAtMs"]) is int
                     and baseline["version"] > 0
                     and baseline["observedAtMs"] == x["observedAtMs"],
                     "OBSERVATION",
@@ -214,8 +244,19 @@ def analyze(data, wal, deliveries=(), timelines=False):
     cut, days, rows = data["cut_us"], data["days"], data["visits"]
     check(type(days) is int and 7 <= days <= 14 and type(cut) is int, "WINDOW")
     left = cut - days * 86400 * 1000000
-    check(all(type(r["version"]) is int and type(r["rank"]) is int for r in rows), "BAD_IDENTITY")
-    check(len(rows) == len({r["visit"] for r in rows}), "DUPLICATE_VISIT")
+    # Join by WAL write time even when the visit ended before the window.
+    # These extra visits supply readbacks only. Keep the original rows first so
+    # they retain their node aliases, order and timeline time origin.
+    scope = rows + data["history"]
+    check(all(type(r["version"]) is int and type(r["rank"]) is int for r in scope), "BAD_IDENTITY")
+    check(len(scope) == len({r["visit"] for r in scope}), "DUPLICATE_VISIT")
+    writes = Counter(
+        x["nodeVisitId"]
+        for x in wal
+        if x["kind"] == "readback_checked" and left <= x["atMs"] * 1000 < cut
+    )
+    extra = [r for r in data["history"] if writes[r["visit"]]]
+    selected = rows + extra
     # Event counts include archives of tasks completed before the window.
     # Reconcile each version with its own observed visits and proven prior departures.
     population = defaultdict(dict)
@@ -228,13 +269,21 @@ def analyze(data, wal, deliveries=(), timelines=False):
         versions[p["version"]] = p
     check(sum(p["active"] for p in data["population"]) == data["selected_instances"], "ROOT_COUNT")
     check(sorted(population) == list(range(1, min(data["active_templates"], 5) + 1)), "RANKS")
-    check(all(r["rank"] in population for r in rows), "UNKNOWN_RANK")
-    counters, attempts = match(rows, wal, left, cut, deliveries)
+    check(all(r["rank"] in population for r in selected), "UNKNOWN_RANK")
+    counters, attempts = match(selected, wal, left, cut, deliveries)
+    for r in selected:
+        check(counters[r["visit"]]["readback_checked"] == writes[r["visit"]], "READBACK_COUNT")
     for r in rows:
         measure(r, counters[r["visit"]], attempts[r["visit"]], left, cut)
+    for r in extra:
+        check(r["paired"], "HISTORICAL_VISIT")
+        counts = counters[r["visit"]]
+        for k in ("plans", "retries", "owner_resumes"):
+            counts.pop(k, None)
+        r.update(counts=counts, recent=False, cancelled=False, state="CLOSED", duration=None)
     templates = []
     details = []
-    groups = grouped(rows, "rank")
+    groups = grouped(selected, "rank")
     for rank, cohorts in sorted(population.items()):
         items = groups[rank]
         definition = f"t{rank}"
@@ -263,7 +312,7 @@ def analyze(data, wal, deliveries=(), timelines=False):
                 )
             )
             if timelines:
-                for path in grouped(subset, "root").values():
+                for path in grouped((r for r in subset if "attempts" in r), "root").values():
                     start = min(r["start_us"] for r in path)
                     details.append(
                         dict(
@@ -303,7 +352,7 @@ def analyze(data, wal, deliveries=(), timelines=False):
         active_templates=data["active_templates"],
         active_instances=data["active_instances"],
         evidence=dict(trace="NATIVE_UNSEALED", source_coverage="BEST_EFFORT", complete=False),
-        totals=summarize(rows, active=data["selected_instances"]),
+        totals=summarize(selected, active=data["selected_instances"]),
         templates=templates,
         timelines=details,
     )
