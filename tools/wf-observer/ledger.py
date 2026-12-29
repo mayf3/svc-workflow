@@ -8,13 +8,34 @@ import re
 import stat
 
 
-_KINDS = {"attempt_planned", "run_delivered", "readback_checked"}
 _FIELDS = set(
     "kind workflowInstanceId nodeVisitId dispatchIntentId ownerPrincipalId attemptId "
     "expectedAttemptId expectedGeneration generation requestId atMs agentId category "
-    "sessionId reconciliationHandle retryReason status ts result expectedReadbackRevision observedAtMs observationBaseline".split()
+    "sessionId reconciliationHandle retryReason status ts result expectedReadbackRevision observedAtMs "
+    "observationBaseline deliveryProtocol preDeliveryWorkflowStateVersion workflowStateVersionAtDispatch "
+    "previousAttemptId observedWorkflowStateVersion verdict judgment assistanceResume "
+    "expectedState expectedPhase nextCheckAtMs failures reporterAgentId checkpoint "
+    "expectedRecoveryRevision triggerId ruleRef refusalSchedule authorization code blockedAgentId "
+    "reconciliationAttemptId count".split()
 )
 _OBS = {"kind", "source", "version", "observedAtMs"}
+_OWNER = set(
+    "dispatchIntentId workflowInstanceId nodeVisitId ownerPrincipalId activationState workflowStateVersion "
+    "assistanceCaseId requestEventSequence resolutionEventSequence requesterPrincipalId resolverPrincipalId "
+    "ingress reason lastAttemptId".split()
+)
+_NESTED = {
+    "observationBaseline": _OBS,
+    "assistanceResume": _OWNER,
+    "refusalSchedule": set("ruleRef consumer firstCheckAtMs intervalMs".split()),
+    "authorization": set(
+        "kind ruleRef dispatchIntentId workflowInstanceId nodeVisitId ownerPrincipalId attemptId "
+        "requestId generation triggerId gateEvidence".split()
+    ),
+}
+# Only these reason codes influence Core's state transitions or the observer's categories.
+_CLOSURES = {"node_visit_no_longer_current", "historical_participant", "instance_terminal"}
+_CLOSURE_BYTES = {json.dumps(v).encode() for v in _CLOSURES}
 _SIGNALS = {
     b'"target_identity_unavailable"': "target_identity_unavailable",
     b'"instance_detail_unavailable"': "instance_detail_unavailable",
@@ -60,12 +81,23 @@ def _select(line, selected, router=False):
                 _require(name not in seen and token() == b":")
                 seen.add(name)
                 child = token()
-                nested = _OBS if fields is _FIELDS and name == "observationBaseline" else None
+                nested = _NESTED.get(name) if fields is _FIELDS else None
                 raw = value(child, depth + 1, nested)
-                if fields and name in fields:
+                if fields is _OWNER and name not in _OWNER:
+                    # Never make an open DTO appear closed by dropping an unexpected key.
+                    data["extra"] = b"true"
+                elif fields and name in fields:
                     data[name] = raw
-                elif fields is _FIELDS and name == "reason":
-                    data["signal"] = _SIGNALS.get(child, "other_unavailable")
+                elif fields is _FIELDS and name in ("reason", "authorityRef", "refused"):
+                    # No free text. Preserve only non-emptiness, closure codes and legacy classification.
+                    if child.startswith(b'"') and child != b'""':
+                        data[name] = b'"redacted"'
+                        if name == "reason":
+                            data["signal"] = _SIGNALS.get(child, "other_unavailable")
+                            if child.startswith(b'"resolve_failed:'):
+                                data[name] = b'"resolve_failed:"'
+                            elif child in _CLOSURE_BYTES:
+                                data[name] = child
                 sep = token()
                 if sep == b"}":
                     return data
@@ -87,20 +119,25 @@ def _select(line, selected, router=False):
 
     def scalar(raw):
         _require(isinstance(raw, bytes) and len(raw) <= 512)
-        return json.loads(raw)
+        x = json.loads(raw)
+        _require(type(x) is not int or abs(x) <= 2**53 - 1)
+        return x
+
+    def metadata(obj):
+        return {k: metadata(v) if isinstance(v, dict) else scalar(v) for k, v in obj.items()}
 
     _require(token() == b"{")
     row = value(b"{", 0, _FIELDS)
     _require(not line[offset:].strip(b" \t\r\n") and "kind" in row)
-    kinds, field = ({"deliver"}, "requestId") if router else (_KINDS, "nodeVisitId")
-    if scalar(row["kind"]) not in kinds or field not in row or scalar(row[field]) not in selected:
+    field = "requestId" if router else "nodeVisitId"
+    if (
+        (router and scalar(row["kind"]) != "deliver")
+        or field not in row
+        or scalar(row[field]) not in selected
+    ):
         return None
     signal = row.pop("signal", "other_unavailable")
-    baseline = row.pop("observationBaseline", None)
-    result = {key: scalar(raw) for key, raw in row.items()}
-    if baseline is not None:
-        _require(isinstance(baseline, dict))
-        result["observationBaseline"] = {key: scalar(raw) for key, raw in baseline.items()}
+    result = metadata(row)
     if result.get("result") == "unavailable":
         result["signal"] = signal
     return result
