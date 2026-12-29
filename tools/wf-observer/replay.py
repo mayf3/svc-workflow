@@ -19,8 +19,9 @@ MODULES = (
     "recovery/restart/origin",
     "recovery/review",
     "recovery/continuation",
+    "recovery/original-evidence",
 )
-DIGEST = "156b6bd255afa3d72c7b93d11a1b163ed4b3f5c6c664c532dbe39c53f84c08c3"
+DIGEST = "4c71022efd92b92a94055ec439febcdbe3965527675a463ed8e2432027551543"
 
 
 class ReplayUnavailable(ValueError):

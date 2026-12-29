@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { applyLedgerEvent } from './ledger-events.js'
 import { attemptIdFor, validateIntentIds } from './attempt-identity.js'
 import { staleCreditAt } from './recovery/continuation.js'
+import { validateRunReceipt } from './recovery/original-evidence.js'
 import { reviewDuty } from './recovery/review.js'
 
 function requireFact(ok) {
@@ -40,6 +41,8 @@ for (const e of JSON.parse(readFileSync(0, 'utf8'))) {
       requireFact(previous.delivered && (previous.state === 'ACTIVE' && previous.phase === 'run_delivered' ||
         reviewDuty(previous) === 'verifyRetry'))
     } else if (e.kind === 'run_delivered') {
+      // The historical reducer alone tolerates receipts that live admission rejects.
+      validateRunReceipt(e)
       requireFact(!previous.delivered && previous.attemptId === e.requestId &&
         (previous.deliveryProtocol === undefined || previous.deliveryStartedAtMs !== undefined))
     } else if (e.kind === 'reconciled') {

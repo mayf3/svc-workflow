@@ -11,7 +11,7 @@ import stat
 _FIELDS = set(
     "kind workflowInstanceId nodeVisitId dispatchIntentId ownerPrincipalId attemptId "
     "expectedAttemptId expectedGeneration generation requestId atMs agentId category "
-    "sessionId reconciliationHandle retryReason status ts result expectedReadbackRevision observedAtMs "
+    "sessionId messageId reconciliationHandle retryReason status ts result expectedReadbackRevision observedAtMs "
     "observationBaseline deliveryProtocol preDeliveryWorkflowStateVersion workflowStateVersionAtDispatch "
     "previousAttemptId observedWorkflowStateVersion verdict judgment assistanceResume "
     "expectedState expectedPhase nextCheckAtMs failures reporterAgentId checkpoint "
@@ -87,7 +87,11 @@ def _select(line, selected, router=False):
                     # Never make an open DTO appear closed by dropping an unexpected key.
                     data["extra"] = b"true"
                 elif fields and name in fields:
-                    data[name] = raw
+                    if name in ("checkpoint", "gateEvidence"):
+                        # Validate object shape without copying even a malformed body.
+                        data[name] = {} if child == b"{" else b"null"
+                    else:
+                        data[name] = raw
                 elif fields is _FIELDS and name in ("reason", "authorityRef", "refused"):
                     # No free text. Preserve only non-emptiness, closure codes and legacy classification.
                     if child.startswith(b'"') and child != b'""':

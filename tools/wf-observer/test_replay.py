@@ -152,6 +152,20 @@ class TestReplay(unittest.TestCase):
             with self.subTest(length=len(events)), self.assertRaisesRegex(ValueError, "RETRY_REPLAY"):
                 analyze(snapshot(), self.write(events))
 
+    @unittest.skipUnless(os.getenv("WF_CORE_ROOT"), "set WF_CORE_ROOT to the pinned local Core copy")
+    def test_invalid_receipt_blocks_both_kinds_of_retry(self):
+        for key in ("agentId", "sessionId"):
+            for value in (None, "", "  "):
+                run = dict(FIRST[-1])
+                if value is None:
+                    del run[key]
+                else:
+                    run[key] = value
+                for suffix in (stale(), [ended(1), owner(2, 12)]):
+                    with self.subTest(key=key, value=value, reason=suffix[-1]["retryReason"]):
+                        with self.assertRaisesRegex(ValueError, "RETRY_REPLAY"):
+                            analyze(snapshot(), self.write([*FIRST[:-1], run, *suffix]))
+
     def test_no_publication_after_unsupported_generation(self):
         self.write(FIRST + [stale()[1]])
         dest = self.wal.parent / "out"

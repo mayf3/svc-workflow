@@ -1,6 +1,7 @@
 """Local, unsealed observations. Only allowlisted measurements leave this module."""
 
 from collections import Counter, defaultdict
+import re
 from hashlib import sha256
 from math import ceil
 
@@ -27,6 +28,7 @@ def match(rows, wal, left, cut, deliveries):
     visits = {r["visit"]: r for r in rows}
     gen, rev = Counter(), Counter()
     sent, prev, plan = {}, {}, {}
+    terminal = set()
     stats = defaultdict(Counter)
     attempts = defaultdict(list)
     links = {}
@@ -65,7 +67,17 @@ def match(rows, wal, left, cut, deliveries):
                 stats[v]["retries"] += int(gen[v] > 1)
                 stats[v]["owner_resumes"] += int(x.get("retryReason") == "owner_assistance_resolved")
         elif kind == "run_delivered":
-            check(v in plan and v not in sent and plan[v]["attemptId"] == x["requestId"], "RUN_ID")
+            check(
+                v in plan
+                and v not in sent
+                and plan[v]["attemptId"] == x["requestId"]
+                and x.get("attemptId", x["requestId"]) == x["requestId"]
+                and isinstance(x.get("agentId"), str)
+                and re.fullmatch(r"agt_[A-Za-z0-9_-]+", x["agentId"])
+                and isinstance(x.get("sessionId"), str)
+                and x["sessionId"].strip(),
+                "RUN_ID",
+            )
             sent[v] = x
             d = links.get(x["requestId"])
             if d and d["ts"] * 1000 < cut:
@@ -75,12 +87,17 @@ def match(rows, wal, left, cut, deliveries):
                 )
                 if all(x.get(k) and x[k] == d.get(k) for k in fields):
                     attempts[v][-1]["router_match"] = True
+        elif kind == "stale_superseded" or (kind == "reconciled" and x["verdict"] == "SETTLED"):
+            check(v in plan, "ORPHAN_TERMINAL")
+            terminal.add(plan[v]["attemptId"])
         elif kind == "readback_checked":
             check(v in sent, "ORPHAN_CHECK")
             p = plan[v]
             a = p["attemptId"]
             check(
-                x["expectedGeneration"] == gen[v]
+                a not in terminal
+                and type(x["expectedGeneration"]) is int
+                and x["expectedGeneration"] == gen[v]
                 and x["expectedAttemptId"] == x["requestId"] == a == sent[v]["requestId"]
                 and sent[v]["agentId"] == x["agentId"]
                 and all(
@@ -90,10 +107,15 @@ def match(rows, wal, left, cut, deliveries):
                 "LINK",
             )
             check(
-                rev[a] == x["expectedReadbackRevision"] and x["observedAtMs"] <= x["atMs"], "CHECK_ORDER"
+                all(type(x[k]) is int for k in ("expectedReadbackRevision", "observedAtMs", "atMs"))
+                and rev[a] == x["expectedReadbackRevision"]
+                and x["observedAtMs"] <= x["atMs"],
+                "CHECK_ORDER",
             )
             rev[a] += 1
             result = x["result"]
+            if result == "closed":
+                terminal.add(a)
             baseline = x.get("observationBaseline")
             sample = None
             if result == "still_current":
@@ -101,6 +123,8 @@ def match(rows, wal, left, cut, deliveries):
                     baseline
                     and baseline["kind"] == "late_current_read"
                     and baseline["source"] == "target_agent_instance_detail"
+                    and type(baseline["version"]) is int
+                    and type(baseline["observedAtMs"]) is int
                     and baseline["version"] > 0
                     and baseline["observedAtMs"] == x["observedAtMs"],
                     "OBSERVATION",

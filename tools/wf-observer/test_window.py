@@ -19,7 +19,9 @@ OLD, NEW, ROOT, OWNER, INTENT, NEXT, DOMAIN = (str(UUID(int=i, version=4)) for i
 
 
 def ledger():
-    identity = dict(nodeVisitId=OLD, workflowInstanceId=ROOT, ownerPrincipalId=OWNER, dispatchIntentId=INTENT)
+    identity = dict(
+        nodeVisitId=OLD, workflowInstanceId=ROOT, ownerPrincipalId=OWNER, dispatchIntentId=INTENT
+    )
     attempt = expected_attempt(OLD, 1)
     yield dict(
         identity,

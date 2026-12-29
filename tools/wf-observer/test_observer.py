@@ -24,7 +24,7 @@ PLAN = dict(IDENTITY, kind="attempt_planned", atMs=100, attemptId=ATTEMPT)
 RUN = dict(
     kind="run_delivered",
     nodeVisitId=VISIT,
-    agentId="demo-agent",
+    agentId="agt_demo",
     requestId=ATTEMPT,
     sessionId="demo-session",
     reconciliationHandle="handle",
@@ -73,7 +73,7 @@ def read(i, result="still_current", version=1):
     e = dict(
         IDENTITY,
         kind="readback_checked",
-        agentId="demo-agent",
+        agentId="agt_demo",
         requestId=ATTEMPT,
         expectedAttemptId=ATTEMPT,
         expectedGeneration=1,
@@ -286,6 +286,30 @@ class TestObserver(unittest.TestCase):
         wal[3]["ownerPrincipalId"] = "wrong"
         with self.assertRaises(ValueError):
             analyze(d, wal)
+
+    def test_historical_readback_must_have_an_open_attempt_and_integer_revision(self):
+        d = sample()
+        d["history"], d["visits"] = d["visits"], []
+        d["population"][0]["outside"] = 1
+        with self.assertRaises(ValueError):
+            analyze(d, self.rows(PLAN, RUN, read(0, "closed"), read(1, "closed")))
+        with self.assertRaises(ValueError):
+            analyze(
+                d,
+                self.rows(
+                    dict(PLAN, atMs=-5),
+                    dict(RUN, atMs=-4),
+                    dict(read(0, "closed"), atMs=-1, observedAtMs=-2),
+                    read(1, "closed"),
+                ),
+            )
+        for key, value in (
+            ("expectedGeneration", True),
+            ("expectedReadbackRevision", False),
+            ("observedAtMs", True),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                analyze(d, self.rows(PLAN, RUN, dict(read(0, "closed"), **{key: value})))
 
     def test_only_archive_with_late_writes(self):
         d = sample()
