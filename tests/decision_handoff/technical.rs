@@ -137,4 +137,68 @@ async fn revoked_and_restored_owner_does_not_revive_a_stale_technical_offer() {
     assert_eq!(row["decisionRevision"], 1);
     assert_eq!(row["custodyState"], "PENDING_HANDOFF");
     assert!(row["custodyReceiptRef"].is_null());
+    accept_renewal(&c).await;
+}
+
+async fn accept_renewal(c: &Case) {
+    let key = Uuid::new_v4();
+    assert_eq!(propose(c, 1, c.owner, "fresh-self").await.0, StatusCode::OK);
+    let row = c.read().await;
+    assert_eq!(row["custodyState"], "PENDING_HANDOFF");
+    assert!(row["custodyReceiptRef"].is_null());
+    assert_eq!(
+        c.record(1, key, &c.owner_token, "ACCEPTED", "prior")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let after = c
+        .record(2, Uuid::new_v4(), &c.owner_token, "ACCEPTED", "fresh")
+        .await;
+    assert_eq!(after.0, StatusCode::OK);
+    assert_one(c, 2, c.owner).await;
+}
+
+#[tokio::test]
+async fn upgrade_49_preserves_pending_without_backfill_or_silent_acceptance() {
+    let pool = pool_through(49).await;
+    let c = Case::on(pool.clone()).await;
+    assert_eq!(
+        propose(&c, 0, c.owner, "before-upgrade").await.0,
+        StatusCode::OK
+    );
+    let migrator = sqlx::migrate::Migrator::new(std::path::Path::new("migrations"))
+        .await
+        .unwrap();
+    migrator.run(&pool).await.unwrap();
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT technical_offer_epoch IS NULL FROM workflow_decision_routings WHERE assistance_case_id=$1 AND decision_revision=1")
+        .bind(c.id).fetch_one(&pool).await.unwrap());
+    assert_eq!(
+        c.record(1, Uuid::new_v4(), &c.owner_token, "ACCEPTED", "legacy")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    accept_renewal(&c).await;
+}
+
+#[tokio::test]
+async fn new_owner_can_offer_without_inheriting_an_old_acceptance() {
+    let mut c = Case::new().await;
+    assert_eq!(propose(&c, 0, c.owner, "old-owner").await.0, StatusCode::OK);
+    replace_owner(&c).await;
+    assert!(!propose(&c, 1, c.owner, "old-owner-late")
+        .await
+        .0
+        .is_success());
+    c.owner = c.fixture.replacement_owner;
+    c.owner_token = common::v1_token(
+        c.owner,
+        "workflow.execute workflow.read",
+        "next-owner-client",
+        300,
+        &c.jwks.key_pair,
+    );
+    accept_renewal(&c).await;
 }

@@ -16,6 +16,7 @@ DECLARE
     prior workflow_decision_routings%ROWTYPE;
     current_epoch bigint;
     original_domain uuid;
+    original_command uuid;
     target text;
 BEGIN
     IF issuing THEN
@@ -33,7 +34,8 @@ BEGIN
         IF prior.classification <> 'TECHNICAL' THEN RETURN NEW; END IF;
     END IF;
 
-    SELECT w.domain_id, e.eligibility_epoch INTO original_domain, current_epoch
+    SELECT w.domain_id, e.eligibility_epoch, c.request_command_id
+      INTO original_domain, current_epoch, original_command
       FROM workflow_assistance_cases c
       JOIN workflow_instances w USING (workflow_instance_id)
       JOIN workflow_m5_epochs e USING (domain_id)
@@ -51,11 +53,39 @@ BEGIN
     IF issuing THEN
         IF NEW.domain_id <> original_domain
            OR NEW.decision_revision <> coalesce(prior.decision_revision, 0) + 1
-           OR (prior.technical_offer_epoch IS NOT NULL AND prior.technical_offer_epoch <> current_epoch)
         THEN
             RAISE EXCEPTION 'stale technical proposal' USING ERRCODE = 'P5H01';
         END IF;
         target := NEW.disposition->>'responsiblePrincipalId';
+        -- Old offers never gain authority retroactively. On an epoch change
+        -- (including A -> B -> A), or when upgrading an unversioned offer,
+        -- only the current Owner may make a fresh, fully bound SELF proposal.
+        -- A separate acceptance on this new revision is still mandatory.
+        IF prior.classification = 'TECHNICAL'
+           AND prior.technical_offer_epoch IS DISTINCT FROM current_epoch
+           AND NOT coalesce(
+               ((prior.custody_state = 'PENDING_HANDOFF'
+                 AND prior.custody_responsible_principal_id IS NULL
+                 AND prior.custody_receipt_ref IS NULL)
+                OR (prior.custody_state = 'ACCEPTED'
+                    AND prior.publication_key_hash IS NULL
+                    AND prior.custody_responsible_principal_id = NEW.created_by_principal_id))
+               AND NEW.disposition->>'kind' IN ('TECHNICAL','REPAIR')
+               AND NEW.disposition->>'sourceAuthorityRef' IN
+                   (NEW.assistance_case_id::text, 'case:' || NEW.assistance_case_id::text)
+               AND NEW.disposition->>'originalOperationRef' = original_command::text
+               AND target = NEW.created_by_principal_id::text
+               AND EXISTS (
+                   SELECT FROM domain_role_bindings b
+                     JOIN principals p USING (principal_id)
+                     JOIN domains d USING (domain_id)
+                    WHERE b.domain_id = original_domain AND b.role_key = 'DOMAIN_OWNER'
+                      AND b.principal_id = NEW.created_by_principal_id
+                      AND b.enabled AND p.enabled AND d.enabled
+               ), false)
+        THEN
+            RAISE EXCEPTION 'technical offer needs a fresh owner' USING ERRCODE = 'P5H01';
+        END IF;
         NEW.technical_offer_epoch := current_epoch;
     ELSE
         IF prior.domain_id <> original_domain OR prior.technical_offer_epoch IS DISTINCT FROM current_epoch THEN

@@ -276,6 +276,10 @@ async fn conflicting_acceptances_serialize_and_one_receipt_survives_restart() {
 }
 
 async fn legacy_pool() -> sqlx::PgPool {
+    pool_through(43).await
+}
+
+async fn pool_through(version: i64) -> sqlx::PgPool {
     let base = common::create_pool().await;
     let schema = format!("legacy_{}", Uuid::new_v4().simple());
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
@@ -306,7 +310,7 @@ async fn legacy_pool() -> sqlx::PgPool {
         .unwrap();
     let migrations = std::path::Path::new("migrations");
     let mut previous = sqlx::migrate::Migrator::new(migrations).await.unwrap();
-    previous.migrations.to_mut().retain(|m| m.version <= 43);
+    previous.migrations.to_mut().retain(|m| m.version <= version);
     previous.run(&legacy).await.unwrap();
     legacy
 }
