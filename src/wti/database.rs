@@ -157,7 +157,9 @@ impl Db {
         let ver: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
             .fetch_one(&admin)
             .await?;
-        ensure!(ver == 49, "unreviewed storage version");
+        // 0050 adds a grant generation to technical routing, outside the
+        // isolated producer set. Keep an independent, fail-closed version pin.
+        ensure!(ver == 50, "unreviewed storage version");
         let mut tx = admin.begin().await?;
         let domain = Uuid::new_v4();
         let version = Uuid::new_v4();

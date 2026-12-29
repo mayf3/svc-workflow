@@ -296,6 +296,9 @@ pub fn validate_options(options: &[DecisionOption]) -> Result<(), &'static str> 
 }
 
 fn storage_err(e: sqlx::Error) -> ApiError {
+    if e.as_database_error().and_then(|db| db.code()).as_deref() == Some("P5H01") {
+        return custody::conflict();
+    }
     tracing::error!(error = %e, "decision handoff storage error");
     ApiError::new(
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,

@@ -227,6 +227,14 @@ pub async fn operation_fixture_return(
     p: &PgPool,
     with_return: bool,
 ) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
+    operation_fixture_with_cohort(p, with_return, false).await
+}
+
+pub async fn operation_fixture_with_cohort(
+    p: &PgPool,
+    with_return: bool,
+    managed_cohort: bool,
+) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
     let (owner, domain) = seed(p).await;
     let pm = actor(p).await;
     let (supplier, terminal) = version(p, domain, owner, json!({"type":"object"})).await;
@@ -265,6 +273,11 @@ pub async fn operation_fixture_return(
     )
     .await
     .unwrap();
+    if managed_cohort {
+        svc_workflow::store::postgres::decision_handoff::set_domain_cohort(p, domain, true, owner)
+            .await
+            .unwrap();
+    }
     request(p, owner, s.workflow_instance_id, s.current_node_visit_id).await;
     svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_pending(p,pm,crate::common::admitting_gate()).await.unwrap();
     let managed: Uuid = sqlx::query_scalar(
