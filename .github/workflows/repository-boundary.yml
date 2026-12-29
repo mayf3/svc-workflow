@@ -1,0 +1,84 @@
+# Scan source, tests, continuity code, the environment template and Compose.
+# Exclude the compressed fixture and external deployment state, including local env files.
+# The checker skips declared dependency directories. Both checkouts omit *.lean.
+name: Repository boundary
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  repository-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GOV: e7663b406bbac1457a7790129947e8d9d5b24df9
+    steps:
+      - name: Read the proposed merge without running candidate code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.lean
+            !/vendor/
+            !/formal/unattended/fixtures/fixed.tsv.gz
+      - name: Read the independent main snapshot
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.lean
+            !/vendor/
+            !/formal/unattended/fixtures/fixed.tsv.gz
+      - name: Read only the pinned tool and distribution manifest
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: mayf3/agent-development-governance
+          ref: ${{ env.GOV }}
+          path: upstream
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.agents/tools/check_repository_boundary.py
+            /distribution/manifest.json
+      - name: Verify provenance and reject new bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD^1)" = "$BASE"
+          test "$(git -C candidate rev-parse HEAD^2)" = "$HEAD_SHA"
+          test "$(git -C base rev-parse HEAD)" = "$BASE"
+          test "$(git -C upstream rev-parse HEAD)" = "$GOV"
+          sha256sum --check --strict <<'DIGESTS'
+          2d8ec9850ba1d1204648776064b66fdd90b3dfedf7f0665ed596d401d175d6ae  upstream/distribution/manifest.json
+          0a109781d4bf1ff29d80345a520ad13200b04da72b927f557c104b0af5a27ca8  upstream/.agents/tools/check_repository_boundary.py
+          DIGESTS
+
+          policy=.agents/local/repository-boundary.json
+          job=.github/workflows/repository-boundary.yml
+          if git -C base cat-file -e "HEAD:$policy" 2>/dev/null; then
+            # An ordinary change cannot substitute a different check.
+            git -C candidate diff --quiet --no-ext-diff "$BASE" HEAD -- "$job"
+          else
+            # Bootstrap only the reviewed pair, without changing any source.
+            test ! -e "base/$job"
+            test ! -L "base/$job"
+            git -C candidate diff --quiet --no-ext-diff "$BASE" HEAD -- . ":(exclude)$policy" ":(exclude)$job"
+            git -C candidate show "HEAD:$policy" > "base/$policy"
+            echo "33149aceecea705c955c36db51fcf9e69033d94b296fdc38e3ad1367b06b2aa0  base/$policy" | sha256sum --check --strict
+          fi
+
+          python3 -ISB upstream/.agents/tools/check_repository_boundary.py candidate --base base --require-boundary
