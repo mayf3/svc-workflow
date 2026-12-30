@@ -70,6 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let m5 = http::m5_channel::configured().await?;
+    let work_item = http::work_item_channel::configured().await?;
     let app = http::router(state, &config);
 
     // CTR-WTE-008: shadow observation runs even when all delivery channels
@@ -97,13 +98,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protected = app.clone();
     tokio::spawn(http::m5_channel::expire_audits(pool.clone()));
     let ordinary = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    if let Some((private, tls)) = m5 {
-        tokio::select! {
-            result = std::future::IntoFuture::into_future(ordinary) => result?,
-            result = http::m5_channel::serve(private, protected, pool.clone(), tls) => result?,
+    let m5_app = protected.clone();
+    let serve_m5 = async move {
+        if let Some((private, tls)) = m5 {
+            http::m5_channel::serve(private, m5_app, pool, tls).await
+        } else {
+            std::future::pending().await
         }
-    } else {
-        ordinary.await?;
+    };
+    tokio::select! {
+        result = std::future::IntoFuture::into_future(ordinary) => result?,
+        result = serve_m5 => result?,
+        result = http::work_item_channel::serve(work_item, protected) => result?,
     }
 
     Ok(())
