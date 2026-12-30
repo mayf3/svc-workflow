@@ -1,0 +1,73 @@
+# Every direct child of a declared scope root must belong to a declared
+# responsibility, a document home, or registered legacy debt. The checker is
+# read from the pinned governance commit only; the digest check refuses a
+# substituted tool and an ordinary change cannot replace this job.
+name: Repository scope
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  repository-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GOV: f5ec02df7085e9d381c0395e25418c29795ae301
+    steps:
+      - name: Read the proposed merge without running candidate code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read the independent main snapshot
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - name: Read only the pinned tool and distribution manifest
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: mayf3/agent-development-governance
+          ref: ${{ env.GOV }}
+          path: upstream
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.agents/tools/check_repository_scope.py
+            /distribution/manifest.json
+      - name: Verify provenance and reject new debt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD^1)" = "$BASE"
+          test "$(git -C candidate rev-parse HEAD^2)" = "$HEAD_SHA"
+          test "$(git -C base rev-parse HEAD)" = "$BASE"
+          test "$(git -C upstream rev-parse HEAD)" = "$GOV"
+          sha256sum --check --strict <<'DIGESTS'
+          9d550ba6042ee981c0119241c257248eaa1ffa16168aa209d3c8f80d8de36dc9  upstream/distribution/manifest.json
+          64785de691112f9872214a3d8f6d8c20d7dd132cbd6299c103bd447467698eac  upstream/.agents/tools/check_repository_scope.py
+          DIGESTS
+
+          policy=.agents/local/repository-scope.json
+          job=.github/workflows/repository-scope.yml
+          if git -C base cat-file -e "HEAD:$policy" 2>/dev/null; then
+            # An ordinary change cannot substitute a different check.
+            git -C candidate diff --quiet --no-ext-diff "$BASE" HEAD -- "$job"
+          else
+            # Bootstrap only the reviewed pair, without changing any source.
+            test ! -e "base/$job"
+            test ! -L "base/$job"
+            git -C candidate diff --quiet --no-ext-diff "$BASE" HEAD -- . ":(exclude)$policy" ":(exclude)$job"
+            git -C candidate show "HEAD:$policy" > "base/$policy"
+            echo "a70b4b2a85feea190b154dae99b9c524325c52d134cdff8ab73f2199f8383c35  base/$policy" | sha256sum --check --strict
+          fi
+
+          python3 -ISB upstream/.agents/tools/check_repository_scope.py candidate --base base --require-scope
