@@ -17,6 +17,9 @@
 #[path = "common/mod.rs"]
 mod common;
 
+#[allow(dead_code)]
+#[path = "m5_assistance/source.rs"]
+mod work_item_evidence;
 #[path = "visit_activation_v1/human_work_items.rs"]
 mod human_work_items;
 #[path = "visit_activation_v1/wake_receipts.rs"]
@@ -155,6 +158,17 @@ async fn seed_v1_with_edges(
     agent_id: Uuid,
     options: Option<Value>,
 ) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
+    seed_v1_configured(pool, domain_id, agent_id, options, None, None).await
+}
+
+async fn seed_v1_configured(
+    pool: &PgPool,
+    domain_id: Uuid,
+    agent_id: Uuid,
+    options: Option<Value>,
+    context_schema: Option<Value>,
+    terminal_schema: Option<Value>,
+) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
     let def_id = Uuid::new_v4();
     let ver_id = Uuid::new_v4();
     let def_key = format!("v1-test-{}", &Uuid::new_v4().to_string()[..8]);
@@ -210,6 +224,14 @@ async fn seed_v1_with_edges(
     sqlx::query("UPDATE workflow_node_definitions SET primary_advance_transition_id = $1 WHERE node_id = $2")
         .bind(t2).bind(work_id).execute(pool).await.expect("primary work");
 
+    if let Some(schema) = context_schema {
+        sqlx::query("UPDATE workflow_definition_versions SET context_schema=$2 WHERE definition_version_id=$1")
+            .bind(ver_id).bind(schema).execute(pool).await.unwrap();
+    }
+    if let Some(schema) = terminal_schema {
+        sqlx::query("UPDATE workflow_transition_definitions SET submission_schema=$2 WHERE transition_id=$1")
+            .bind(t2).bind(schema).execute(pool).await.unwrap();
+    }
     if let Some(metadata) = options {
         sqlx::query(
             "UPDATE workflow_transition_definitions SET metadata=$2 WHERE definition_version_id=$1",

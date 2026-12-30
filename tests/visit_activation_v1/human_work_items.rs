@@ -402,15 +402,20 @@ async fn two_writers_one_closure_and_no_cross_command_or_cross_domain_replay() {
     let s2 = c.choice(&item, "ADVANCE");
     let (x, y) = tokio::join!(c.post(&s1), c.post(&s2));
     assert!(matches!((x.0, y.0), (200, 409) | (409, 200)), "{x:?} {y:?}");
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM workflow_human_work_item_commands WHERE activation_id=$1",
+    let n: (i64,i64) = sqlx::query_as(
+        "SELECT count(*),count(successful_activation_id) FROM workflow_human_work_item_commands WHERE activation_id=$1",
     )
     .bind(next)
     .fetch_one(&c.pool)
     .await
     .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(n, (2, 1));
     let token = c.token(READ);
+    for (req, reply) in [(&s1, x), (&s2, y)] {
+        // Successful lookup is distinct from an accepted command.
+        assert_eq!(reply.1["status"], reply.0);
+        assert_eq!(c.request(&c.app, req, &token, true).await, (200, reply.1));
+    }
     sqlx::query("UPDATE domain_role_bindings SET enabled=false WHERE principal_id=$1 AND role_key='workflow.work_item.read:test-client'")
         .bind(c.actor).execute(&c.pool).await.unwrap();
     assert_eq!(c.request(&c.app, &s, &token, true).await.0, 403);
@@ -434,6 +439,25 @@ async fn return_reentry_cannot_reuse_a_signature_or_escape_the_native_budget() {
         let expected = 1 + 2 * i + i32::from(i == 3);
         assert_eq!(result["workflowStateVersion"], expected, "{result}");
         assert_eq!(result["eventSequence"], expected);
+        let event: (Uuid, String, i32) = sqlx::query_as(
+            "SELECT event_id,event_type::text,new_workflow_state_version FROM workflow_events
+            WHERE workflow_instance_id=$1 AND event_sequence=$2",
+        )
+        .bind(wf)
+        .bind(expected)
+        .fetch_one(&c.pool)
+        .await
+        .unwrap();
+        assert_eq!(uuid(&result["eventId"]), event.0);
+        assert_eq!(
+            event.1,
+            if i == 3 {
+                "ASSISTANCE_REQUESTED"
+            } else {
+                "WORKFLOW_TRANSITION_COMMITTED"
+            }
+        );
+        assert_eq!(event.2, expected);
         assert_eq!(result["assistanceCaseId"].is_string(), i == 3);
         assert_eq!(
             c.request(&c.app, &s, &c.token(READ), true).await,
@@ -488,6 +512,16 @@ async fn return_reentry_cannot_reuse_a_signature_or_escape_the_native_budget() {
     let (status, rejected) = c.post(&attempt).await;
     assert_eq!(status, 409, "{rejected}");
     assert_eq!(rejected["error"]["code"], "return_policy_exhausted");
+    assert_eq!(c.post(&attempt).await, (409, rejected.clone()));
+    assert_eq!(
+        c.request(&c.app, &attempt, &c.token(READ), true).await,
+        (200, rejected)
+    );
+    attempt.proof["jti"] = json!(Uuid::new_v4());
+    assert_eq!(
+        c.post(&attempt).await.1["error"]["code"],
+        "work_item_conflict"
+    );
     assert_eq!(c.item(terminal_choice).await, next);
     assert_eq!(
         c.request(&c.app, &same_key, &c.token(READ), true).await,
@@ -749,7 +783,25 @@ async fn current_material_is_not_a_lock_and_a_changed_revision_preserves_the_tas
     ]))
     .unwrap();
     assert_eq!(s.body["action_digest"], expected_digest);
-    assert_eq!(c.post(&s).await.0, 422);
+    let refusal = c.post(&s).await;
+    assert_eq!(refusal.0, 422);
+    assert_eq!(c.post(&s).await, refusal);
+    assert_eq!(refusal.1["status"], 422);
+    assert_eq!(
+        c.request(&c.app, &s, &c.token(READ), true).await,
+        (200, refusal.1.clone())
+    );
+    s.proof["material_lock_id"] = json!(lock);
+    assert_eq!(c.post(&s).await.0, 409);
+    assert_eq!(
+        c.request(&c.app, &s, &c.token(READ), true).await,
+        (200, refusal.1)
+    );
+    // A different key must also have its own independent confirmation.
+    s.key = Uuid::new_v4().to_string();
+    s.proof["idempotency_key"] = json!(s.key);
+    assert_eq!(c.post(&s).await.0, 409);
+    s = c.choice(&item, "ADVANCE");
     s.proof["material_lock_id"] = json!(lock);
     // A point-in-time "current" read never substitutes for a hold.
     assert_eq!(c.post(&s).await.0, 503);
@@ -833,4 +885,171 @@ async fn human_choice_creates_one_eligible_machine_successor_and_never_reissues_
     let kicks:i64=sqlx::query_scalar("SELECT count(*) FROM workflow_outbox WHERE outbox_kind='EXECUTION_KICK' AND workflow_instance_id=$1")
        .bind(wf).fetch_one(&c.pool).await.unwrap();
     assert_eq!(kicks, 1);
+}
+
+#[tokio::test]
+async fn only_a_bound_human_terminal_submission_can_release_the_dependent() {
+    let c = Case::new().await;
+    let fixed = json!({"selected":true});
+    let (version, _, _, _, _, _, edge, _) = seed_v1_configured(
+        &c.pool,
+        c.domain,
+        c.actor,
+        Some(json!({"humanWorkItem":{"material":"none","submission":fixed}})),
+        None,
+        Some(json!({"type":"object","required":["selected"]})),
+    )
+    .await;
+    let (source, visit, _) =
+        create_with_context(&c.pool, c.actor, c.domain, version, json!({})).await;
+    let schema = json!({"type":"object","x-workflow-prerequisite-v1":true,
+       "required":["workflowPrerequisite"],
+       "properties":{"workflowPrerequisite":svc_workflow::domain::definition::prerequisite::property_schema()}});
+    let (dv, ..) = seed_v1_configured(&c.pool, c.domain, c.actor, None, Some(schema), None).await;
+    let (dependent, _, _) = create_with_context(
+        &c.pool,
+        c.actor,
+        c.domain,
+        dv,
+        json!({"workflowPrerequisite":{"kind":"TERMINAL_SUBMISSION",
+         "workflowInstanceId":source,"definitionVersionId":version,"transitionId":edge}}),
+    )
+    .await;
+    let path = format!("/internal/v1/workflow-instances/{dependent}/readiness");
+    let token = direct_token(c.actor, "workflow.read", &c.jwks.key_pair);
+    let read = || do_get(c.app.clone(), &path, &token);
+    let (code, initial) = read().await;
+    assert_eq!(code, 200, "{initial}");
+    assert_eq!(initial["prerequisiteReadiness"]["status"], "WAITING");
+    let (_, first) = c.success(c.activation(visit).await, "ADVANCE").await;
+    assert_eq!(read().await, (200, initial));
+    let id = c
+        .activation(uuid(&first["result"]["nextNodeVisitId"]))
+        .await;
+    let (s, terminal) = c.success(id, "ADVANCE").await;
+    assert_eq!(terminal["result"]["nextNodeVisitId"], Value::Null);
+    let (code, ready) = read().await;
+    let proof = &ready["prerequisiteReadiness"];
+    assert_eq!(code, 200, "{ready}");
+    assert_eq!(proof["status"], "READY", "{ready}");
+    assert_eq!(proof["eventId"], terminal["result"]["eventId"]);
+    assert_eq!(proof["submissionId"], terminal["result"]["submissionId"]);
+    assert_eq!(proof["submissionSha256"], s.proof["submission_digest"]);
+    // Deliberately break the binding in the private test database. An event
+    // and a command name alone are never enough to release the dependent.
+    let damaged = sqlx::query(
+        "UPDATE workflow_human_work_item_commands
+       SET successful_activation_id=NULL WHERE successful_activation_id=$1",
+    )
+    .bind(id)
+    .execute(&c.pool)
+    .await
+    .unwrap();
+    assert_eq!(damaged.rows_affected(), 1);
+    let (code, unknown) = read().await;
+    assert_eq!(code, 200);
+    assert_eq!(unknown["prerequisiteReadiness"]["status"], "UNKNOWN");
+    assert_eq!(
+        unknown["prerequisiteReadiness"]["reason"],
+        "LINEAGE_INCONSISTENT"
+    );
+    assert!(unknown["prerequisiteReadiness"]
+        .get("submissionId")
+        .is_none());
+    assert_eq!(c.request(&c.app, &s, &c.token(READ), true).await.0, 503);
+}
+
+#[tokio::test]
+async fn independently_resolved_question_requires_neither_a_fabricated_answer_nor_a_link() {
+    use svc_workflow::application::workflow_instance::assistance as actions;
+    use svc_workflow::domain::workflow_instance::assistance::{
+        AssistancePayload, EscalateAssistanceCommand, RequestAssistanceCommand,
+        ResolveAssistanceCommand,
+    };
+    use svc_workflow::store::postgres::decision_handoff as decisions;
+    let mut c = Case::new().await;
+    let designated = Uuid::new_v4();
+    decisions::set_domain_cohort(&c.pool, c.domain, true, c.actor)
+        .await
+        .unwrap();
+    decisions::set_human_designation(&c.pool, c.domain, designated, true, c.actor)
+        .await
+        .unwrap();
+    let (wf, id) = c.start().await;
+    let visit = c.item(id).await["node_visit_id"].clone();
+    let principal = PrincipalId::from_uuid(c.actor);
+    let req = actions::request_assistance(
+        &c.pool,
+        RequestAssistanceCommand {
+            principal_id: principal,
+            idempotency_key: Uuid::new_v4().to_string(),
+            command_schema_version: "v1".into(),
+            workflow_instance_id: WorkflowInstanceId::from_uuid(wf),
+            current_node_visit_id: NodeVisitId::from_uuid(uuid(&visit)),
+            expected_workflow_state_version: 1,
+            request: AssistancePayload {
+                message: "selection required".into(),
+                supporting_payload: None,
+            },
+        },
+        5,
+    )
+    .await
+    .unwrap();
+    let case = req.assistance_case_id;
+    let route=decisions::put_decision_routing(&c.pool,c.actor,case,serde_json::from_value(json!({
+        "expectedWorkflowStateVersion":2,"expectedDecisionRevision":0,"classification":"PERSONAL_DECISION",
+        "evidenceRefs":[{"sourceType":"acceptance","id":"proof-a"}],
+        "disposition":{"kind":"PERSONAL_DECISION","responsiblePrincipalId":designated},
+        "questionDraft":{"recipientDesignationRef":designated,"prompt":"Confirm choice?",
+            "options":[{"optionId":"option_a","label":"Accept","consequence":"Continue"},
+                       {"optionId":"DECLINE","label":"Decline","consequence":"Hold"}]}
+    })).unwrap()).await.unwrap();
+    work_item_evidence::attest(&c.pool, case, "acceptance", "proof-a", None).await;
+    let reference = AssistanceCaseId::from_uuid(case);
+    let escalation=actions::escalate_assistance_to_human(&c.pool,EscalateAssistanceCommand{
+        principal_id:principal,idempotency_key:Uuid::new_v4().to_string(),command_schema_version:"v1".into(),
+        assistance_case_id:reference,expected_workflow_state_version:2,
+        escalation:AssistancePayload{message:"verify".into(),supporting_payload:Some(json!({
+            "decisionRouting":{"decisionRevision":route.decision_revision,"questionDraftDigest":route.question_draft_digest}
+        }))}
+    }).await.unwrap();
+    assert_eq!(escalation.workflow_state_version, 3);
+    c.epoch =
+        sqlx::query_scalar("SELECT eligibility_epoch FROM workflow_m5_epochs WHERE domain_id=$1")
+            .bind(c.domain)
+            .fetch_one(&c.pool)
+            .await
+            .unwrap();
+    assert_eq!(c.item(id).await["options"], json!([]));
+    actions::resolve_assistance(
+        &c.pool,
+        ResolveAssistanceCommand {
+            principal_id: principal,
+            idempotency_key: Uuid::new_v4().to_string(),
+            command_schema_version: "v1".into(),
+            assistance_case_id: reference,
+            expected_workflow_state_version: 3,
+            resolution: AssistancePayload {
+                message: "independent owner action".into(),
+                supporting_payload: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let (_, out) = c.success(id, "ADVANCE").await;
+    assert_eq!(out["result"]["workflowStateVersion"], 5);
+    let facts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*),count(a.verification_receipt_id),count(l.resolve_event_id)
+         FROM workflow_decision_questions q
+         LEFT JOIN workflow_decision_answers a USING(question_id)
+         LEFT JOIN workflow_decision_resolution_links l USING(question_id)
+         WHERE q.assistance_case_id=$1",
+    )
+    .bind(case)
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
+    assert_eq!(facts, (1, 0, 0));
 }

@@ -155,11 +155,37 @@ impl Task {
         if blocked {
             return Ok(false);
         }
-        let rows: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-            "SELECT c.assistance_case_id,q.question_id,a.verification_receipt_id
+        // CTR-ADH-005: a question by itself says nothing about how the case
+        // was resolved. Accept the original, independent owner receipt only
+        // with its exact committed event. A linked answer has its own proof.
+        let rows: Vec<(Uuid,Uuid,Option<Uuid>,bool)> = sqlx::query_as(
+            "SELECT c.assistance_case_id,q.question_id,l.verification_receipt_id,
+                    EXISTS (
+                      SELECT FROM workflow_command_receipts r
+                      JOIN workflow_events e USING(command_id)
+                      JOIN workflow_instances w ON w.workflow_instance_id=e.workflow_instance_id
+                      WHERE r.command_id=c.resolution_command_id AND c.status='RESOLVED'
+                        AND r.command_type='RESOLVE_WORKFLOW_ASSISTANCE'
+                        AND r.receipt_status='COMPLETED' AND r.response_status=200
+                        AND r.principal_id=c.resolved_by_principal_id
+                        AND e.actor_principal_id=r.principal_id AND e.event_type='ASSISTANCE_RESOLVED'
+                        AND e.workflow_instance_id=c.workflow_instance_id AND w.domain_id=q.domain_id
+                        AND e.source_node_visit_id=c.node_visit_id AND e.target_node_visit_id=c.node_visit_id
+                        AND q.node_visit_id=c.node_visit_id AND q.workflow_instance_id=c.workflow_instance_id
+                        AND e.event_sequence=e.new_workflow_state_version AND e.event_sequence<=w.workflow_state_version
+                        AND e.event_data->>'assistanceCaseId'=c.assistance_case_id::text
+                        AND e.event_data->>'newStatus'='RESOLVED'
+                        AND NOT (r.response_body ? 'humanGateResolutionLink')
+                        AND r.response_body->>'status'='RESOLVED'
+                        AND r.response_body->>'assistanceCaseId'=c.assistance_case_id::text
+                        AND r.response_body->>'workflowInstanceId'=c.workflow_instance_id::text
+                        AND r.response_body->>'nodeVisitId'=c.node_visit_id::text
+                        AND r.response_body->>'workflowStateVersion'=e.new_workflow_state_version::text
+                        AND r.response_body->>'eventSequence'=e.event_sequence::text
+                    ) AS independently_resolved
                FROM workflow_assistance_cases c JOIN workflow_decision_questions q
                  ON q.assistance_case_id=c.assistance_case_id
-               LEFT JOIN workflow_decision_answers a ON a.question_id=q.question_id
+               LEFT JOIN workflow_decision_resolution_links l ON l.question_id=q.question_id
               WHERE c.node_visit_id=$1 AND c.workflow_instance_id=$2",
         )
         .bind(self.node_visit_id)
@@ -167,8 +193,13 @@ impl Task {
         .fetch_all(&mut **tx)
         .await
         .map_err(storage)?;
-        for (case, question, receipt) in rows {
-            let Some(id) = receipt else { return Ok(false) };
+        for (case, question, receipt, independent) in rows {
+            let Some(id) = receipt else {
+                if independent {
+                    continue;
+                }
+                return Ok(false);
+            };
             if decision_handoff::load_resolution_link(tx, case, question, id, None)
                 .await?
                 .is_none()
