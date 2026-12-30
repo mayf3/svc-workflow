@@ -79,9 +79,26 @@ struct Edge {
     target_metadata: Option<Value>,
 }
 
+// The issuer consults the same projection without manufacturing a token
+// or a signed Actor. This coordinate alone never authorizes a write.
+pub(super) struct Subject {
+    pub principal: Uuid,
+    pub domain: Uuid,
+    pub epoch: i64,
+}
+impl From<&Actor> for Subject {
+    fn from(a: &Actor) -> Self {
+        Self {
+            principal: a.principal,
+            domain: a.domain,
+            epoch: a.epoch,
+        }
+    }
+}
+
 pub(super) async fn tasks(
     tx: &mut Tx<'_>,
-    actor: &Actor,
+    actor: &Subject,
     activation: Option<Uuid>,
 ) -> Result<Vec<Task>, ApiError> {
     sqlx::query_as(
@@ -242,7 +259,7 @@ impl Task {
     async fn choice(
         &self,
         tx: &mut Tx<'_>,
-        actor: &Actor,
+        actor: &Subject,
         e: Edge,
         max_returns: u32,
         writing: bool,
@@ -346,7 +363,7 @@ impl Task {
     async fn view(
         &self,
         tx: &mut Tx<'_>,
-        actor: &Actor,
+        actor: &Subject,
         max: u32,
         authority: &MaterialAuthority,
     ) -> Result<Item, ApiError> {
@@ -387,6 +404,31 @@ impl Task {
         })
     }
 
+    pub(super) async fn grant_option(
+        &self,
+        tx: &mut Tx<'_>,
+        subject: &Subject,
+        selected: Uuid,
+        max: u32,
+        authority: &MaterialAuthority,
+    ) -> Result<Value, ApiError> {
+        let item = self.view(tx, subject, max, authority).await?;
+        let option = item
+            .options
+            .iter()
+            .find(|o| o.transition_id == selected)
+            .ok_or_else(missing)?;
+        let m = option.material.as_ref();
+        Ok(
+            json!({"activationId":item.activation_id,"transitionId":selected,
+            "instanceId":item.workflow_instance_id,"definitionVersionId":item.definition_version_id,
+            "visitId":item.node_visit_id,"stateVersion":item.workflow_state_version,"effect":option.effect,
+            "entityId":m.map(|x|&x.entity_id),"revision":m.map(|x|&x.revision),
+            "sha256":m.map(|x|&x.sha256),"submissionDigest":option.submission_digest,
+            "questionSha256":digest(&json!(item))?}),
+        )
+    }
+
     pub(super) async fn confirmed(
         &self,
         tx: &mut Tx<'_>,
@@ -412,7 +454,7 @@ impl Task {
             .pop()
             .ok_or_else(super::conflict)?;
         let s = self
-            .choice(tx, actor, edge, max, true)
+            .choice(tx, &actor.into(), edge, max, true)
             .await?
             .ok_or_else(super::reject)?;
         if c.action_digest != s.view.action_digest
@@ -473,8 +515,8 @@ pub(crate) async fn list(
         ));
     }
     let mut items = Vec::new();
-    for task in tasks(&mut tx, actor, None).await? {
-        items.push(task.view(&mut tx, actor, max, authority).await?);
+    for task in tasks(&mut tx, &actor.into(), None).await? {
+        items.push(task.view(&mut tx, &actor.into(), max, authority).await?);
     }
     if items
         .windows(2)
@@ -522,11 +564,11 @@ pub(crate) async fn one(
     authority: &MaterialAuthority,
 ) -> Result<Value, ApiError> {
     let mut tx = read_tx(pool, actor).await?;
-    let task = tasks(&mut tx, actor, Some(id))
+    let task = tasks(&mut tx, &actor.into(), Some(id))
         .await?
         .pop()
         .ok_or_else(missing)?;
-    let item = task.view(&mut tx, actor, max, authority).await?;
+    let item = task.view(&mut tx, &actor.into(), max, authority).await?;
     super::authorize(&mut tx, actor, false).await?;
     tx.commit().await.map_err(storage)?;
     Ok(json!(item))

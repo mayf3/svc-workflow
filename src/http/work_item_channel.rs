@@ -100,19 +100,19 @@ pub async fn serve(listener: Option<Listener>, app: Router) -> io::Result<()> {
 }
 
 pub async fn configured() -> io::Result<Option<Listener>> {
-    if std::env::var_os("WORKFLOW_WORK_ITEM_MTLS_BIND").is_none() {
+    pinned_listener("WORKFLOW_WORK_ITEM_MTLS").await
+}
+
+async fn pinned_listener(prefix: &str) -> io::Result<Option<Listener>> {
+    if std::env::var_os(format!("{prefix}_BIND")).is_none() {
         return Ok(None);
     }
-    let setting = |key| std::env::var(key).map_err(io::Error::other);
-    let address: SocketAddr = setting("WORKFLOW_WORK_ITEM_MTLS_BIND")?
-        .parse()
-        .map_err(io::Error::other)?;
-    let client = setting("WORKFLOW_WORK_ITEM_MTLS_CLIENT_ID")?;
-    let domain = setting("WORKFLOW_WORK_ITEM_MTLS_DOMAIN_ID")?;
-    let expires: i64 = setting("WORKFLOW_WORK_ITEM_MTLS_EXPIRES_AT")?
-        .parse()
-        .map_err(io::Error::other)?;
-    let leaf_sha256 = setting("WORKFLOW_WORK_ITEM_MTLS_CLIENT_SHA256")?;
+    let setting = |key: &str| std::env::var(format!("{prefix}_{key}")).map_err(io::Error::other);
+    let address: SocketAddr = setting("BIND")?.parse().map_err(io::Error::other)?;
+    let client = setting("CLIENT_ID")?;
+    let domain = setting("DOMAIN_ID")?;
+    let expires: i64 = setting("EXPIRES_AT")?.parse().map_err(io::Error::other)?;
+    let leaf_sha256 = setting("CLIENT_SHA256")?;
     let id = Uuid::parse_str(&domain).map_err(io::Error::other)?;
     if !address.ip().is_loopback()
         || address.port() == 0
@@ -133,9 +133,9 @@ pub async fn configured() -> io::Result<Option<Listener>> {
         ));
     }
     let tls = TlsConfig::tls13_from_pem(
-        &std::fs::read(setting("WORKFLOW_WORK_ITEM_MTLS_CERT")?)?,
-        &std::fs::read(setting("WORKFLOW_WORK_ITEM_MTLS_KEY")?)?,
-        &std::fs::read(setting("WORKFLOW_WORK_ITEM_MTLS_CLIENT_CA")?)?,
+        &std::fs::read(setting("CERT")?)?,
+        &std::fs::read(setting("KEY")?)?,
+        &std::fs::read(setting("CLIENT_CA")?)?,
     )?;
     Ok(Some(Listener {
         socket: TcpListener::bind(address).await?,
@@ -148,6 +148,9 @@ pub async fn configured() -> io::Result<Option<Listener>> {
         },
     }))
 }
+
+mod issuer;
+pub use issuer::{configured_issuer, serve_issuer, IssuerListener};
 
 #[cfg(test)]
 mod tests {

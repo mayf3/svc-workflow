@@ -33,6 +33,7 @@ pub mod revise_transaction;
 pub mod revise_validation;
 pub mod row_types;
 pub(crate) mod human_work_items;
+pub use human_work_items::run_installed_job as run_work_item_grant_job;
 mod transition_checks;
 pub mod transition_helpers;
 pub mod transition_receipt;
