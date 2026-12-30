@@ -22,7 +22,16 @@ struct Submission {
     body: Value,
 }
 
+fn channel(domain: Uuid) -> axum::Extension<http::work_item_channel::ClientBinding> {
+    axum::Extension(http::work_item_channel::ClientBinding {
+        client: "test-client".to_owned(),
+        domain,
+        expires: chrono::Utc::now().timestamp() + 600,
+    })
+}
+
 fn paired(
+    domain: Uuid,
     pool: &PgPool,
     jwks: &str,
     client: Option<&str>,
@@ -31,15 +40,27 @@ fn paired(
     let cfg = app_config(jwks, vec![], true);
     let state =
         AppState::with_work_item_pairing(pool.clone(), &cfg, client.map(str::to_string), socket);
-    http::router(state, &cfg)
+    http::router(state, &cfg).layer(channel(domain))
+}
+
+async fn work_item_get(app: axum::Router, path: &str, token: &str) -> (u16, Value) {
+    let req = Request::builder()
+        .uri(path)
+        .header("work-item-attestation", token)
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let status = resp.status().as_u16();
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(json!({})))
 }
 
 impl Case {
     async fn new() -> Self {
         let pool = common::create_pool().await;
         let jwks = common::MockJwksServer::start().await;
-        let app = paired(&pool, &jwks.url, Some("test-client"), None);
         let (actor, domain) = common::seed_principal_domain_with_owner(&pool).await;
+        let app = paired(domain, &pool, &jwks.url, Some("test-client"), None);
         for scope in ["read", "submit"] {
             sqlx::query(
                 "INSERT INTO domain_role_bindings
@@ -83,9 +104,9 @@ impl Case {
     fn claims(&self) -> Value {
         let now = chrono::Utc::now().timestamp();
         json!({"iss":"auth-service","aud":"svc-workflow","sub":self.actor,"client_id":"test-client",
-              "principal_type":"human","token_use":"workflow_work_item_human","type":"access",
+              "principal_type":"human","token_use":"workflow_work_item_human","type":"work_item_attestation",
               "domain_id":self.domain,"grant_epoch":self.epoch,"jti":Uuid::new_v4(),
-              "version":"v1","iat":now,"nbf":now,"exp":now+60})
+              "version":"hwi/1","iat":now,"nbf":now,"exp":now+60})
     }
     fn token(&self, scope: &str) -> String {
         let mut c = self.claims();
@@ -115,7 +136,7 @@ impl Case {
     }
     async fn item(&self, id: Uuid) -> Value {
         let (code, item) =
-            do_get(self.app.clone(), &format!("{ROOT}/{id}"), &self.token(READ)).await;
+            work_item_get(self.app.clone(), &format!("{ROOT}/{id}"), &self.token(READ)).await;
         assert_eq!(code, 200, "{item}");
         assert!(!item.to_string().contains("never_return_context"));
         assert_eq!(item["item_key"], format!("work-item:{id}"));
@@ -158,8 +179,20 @@ impl Case {
             body,
         }
     }
+    fn paired_claims(&self, s: &Submission, scope: &str) -> Value {
+        let mut claims = self.claims();
+        for field in ["iat", "nbf", "exp"] {
+            claims[field] = s.proof[field].clone();
+        }
+        claims["scope"] = json!(scope);
+        claims
+    }
+    fn paired_token(&self, s: &Submission, scope: &str) -> String {
+        self.sign(&self.paired_claims(s, scope))
+    }
     async fn post(&self, s: &Submission) -> (u16, Value) {
-        self.request(&self.app, s, &self.token(WRITE), false).await
+        self.request(&self.app, s, &self.paired_token(s, WRITE), false)
+            .await
     }
     async fn request(
         &self,
@@ -170,7 +203,7 @@ impl Case {
     ) -> (u16, Value) {
         let path = format!("{ROOT}/{}/submissions", s.id);
         let r = Request::builder()
-            .header("authorization", format!("Bearer {token}"))
+            .header("work-item-attestation", token)
             .header("idempotency-key", &s.key);
         let r = if get {
             r.uri(format!("{path}/receipt")).body(Body::empty())
@@ -213,7 +246,7 @@ async fn signed_advance_lost_response_and_identical_replay() {
     );
     assert_eq!(c.post(&s).await, (200, out.clone()));
     assert_eq!(
-        do_get(c.app.clone(), &format!("{ROOT}/{id}"), &c.token(READ))
+        work_item_get(c.app.clone(), &format!("{ROOT}/{id}"), &c.token(READ))
             .await
             .0,
         404
@@ -237,13 +270,81 @@ async fn signed_advance_lost_response_and_identical_replay() {
 }
 
 #[tokio::test]
+async fn only_one_dedicated_header_and_no_bearer_fallback() {
+    let c = Case::new().await;
+    let (_, id) = c.start().await;
+    let path = format!("{ROOT}/{id}");
+    let token = c.token(READ);
+    let ordinary = app_with_writes(c.pool.clone(), &c.jwks.url, vec![], true);
+    let spoof = Request::builder()
+        .uri(&path)
+        .header("work-item-attestation", &token)
+        .header("x-forwarded-client-cert", "test-client")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(ordinary.clone().oneshot(spoof).await.unwrap().status(), 401);
+    let mut revoked = channel(c.domain);
+    revoked.0.expires = chrono::Utc::now().timestamp() + 1;
+    let mut other_client = channel(c.domain);
+    other_client.0.client = "other".to_string();
+    for binding in [revoked, other_client, channel(Uuid::new_v4())] {
+        assert_eq!(
+            work_item_get(ordinary.clone().layer(binding), &path, &token)
+                .await
+                .0,
+            403
+        );
+    }
+    assert_eq!(
+        work_item_get(
+            c.app.clone(),
+            &path,
+            &c.token("workflow.work_item.submit workflow.work_item.read")
+        )
+        .await
+        .0,
+        403
+    );
+    let old = direct_token(c.actor, "workflow.execute", &c.jwks.key_pair);
+    for bearer in [&token, &old] {
+        assert_eq!(do_get(c.app.clone(), &path, bearer).await.0, 401);
+    }
+    for (name, value) in [
+        ("work-item-attestation", token.clone()),
+        ("authorization", format!("Bearer {old}")),
+    ] {
+        let req = Request::builder()
+            .uri(&path)
+            .header("work-item-attestation", &token)
+            .header(name, value)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            c.app.clone().oneshot(req).await.unwrap().status().as_u16(),
+            401
+        );
+    }
+    let mut legacy = c.claims();
+    legacy["version"] = json!("v1");
+    legacy["type"] = json!("access");
+    legacy["scope"] = json!(READ);
+    assert_eq!(
+        work_item_get(c.app.clone(), &path, &c.sign(&legacy))
+            .await
+            .0,
+        401
+    );
+    assert_eq!(work_item_get(c.app.clone(), &path, &token).await.0, 200);
+}
+
+#[tokio::test]
 async fn dedicated_scope_and_snapshot_are_current_and_complete() {
     let c = Case::new().await;
     let (_, id) = c.start().await;
     let (_, pending) = c.seed(None, json!({}), c.actor).await;
     let path = format!("{ROOT}?domainId={}&limit=1", c.domain);
     let token = c.token(READ);
-    let (code, first) = do_get(c.app.clone(), &path, &token).await;
+    let (code, first) = work_item_get(c.app.clone(), &path, &token).await;
     assert_eq!(code, 200, "{first}");
     assert_eq!(first["total_items"], 2);
     assert_eq!(first["next_offset"], 1);
@@ -251,7 +352,7 @@ async fn dedicated_scope_and_snapshot_are_current_and_complete() {
         "{path}&offset=1&snapshotId={}",
         first["snapshot_id"].as_str().unwrap()
     );
-    let (code, second) = do_get(c.app.clone(), &page, &token).await;
+    let (code, second) = work_item_get(c.app.clone(), &page, &token).await;
     assert_eq!(code, 200, "{second}");
     assert_eq!(first["snapshot_id"], second["snapshot_id"]);
     assert!(second["next_offset"].is_null());
@@ -268,34 +369,39 @@ async fn dedicated_scope_and_snapshot_are_current_and_complete() {
     assert_eq!(item["requires_verification"], true);
     assert_eq!(item["options"], json!([]));
     assert_eq!(
-        do_get(c.app.clone(), &format!("{path}&offset=1"), &token)
+        work_item_get(c.app.clone(), &format!("{path}&offset=1"), &token)
             .await
             .0,
         409
     );
     let other = Uuid::new_v4();
     assert_eq!(
-        do_get(c.app.clone(), &format!("{ROOT}?domainId={other}"), &token)
+        work_item_get(c.app.clone(), &format!("{ROOT}?domainId={other}"), &token)
             .await
             .0,
         404
     );
     assert_eq!(
-        do_get(c.app.clone(), &format!("{ROOT}/{other}"), &token)
+        work_item_get(c.app.clone(), &format!("{ROOT}/{other}"), &token)
             .await
             .0,
         404
     );
     assert_eq!(
-        do_get(c.app.clone(), &path, &c.token("workflow.execute"))
+        work_item_get(c.app.clone(), &path, &c.token("workflow.execute"))
             .await
             .0,
         403
     );
     let old = direct_token(c.actor, "workflow.execute", &c.jwks.key_pair);
-    assert_eq!(do_get(c.app.clone(), &path, &old).await.0, 401);
+    assert_eq!(work_item_get(c.app.clone(), &path, &old).await.0, 401);
     for (field, value) in [
         ("token_use", json!("workflow_decision_human")),
+        ("version", json!("v1")),
+        ("type", json!("access")),
+        ("nbf", json!(chrono::Utc::now().timestamp() - 5)),
+        ("exp", json!(chrono::Utc::now().timestamp() + 90)),
+        ("grant_epoch", json!(9_007_199_254_740_992_i64)),
         ("principal_type", json!("agent")),
         ("client_id", json!("wrong")),
         ("aud", json!(["svc-workflow", "unrelated"])),
@@ -306,11 +412,44 @@ async fn dedicated_scope_and_snapshot_are_current_and_complete() {
         let mut claims = c.claims();
         claims["scope"] = json!(READ);
         claims[field] = value;
-        let code = do_get(c.app.clone(), &path, &c.sign(&claims)).await.0;
+        let code = work_item_get(c.app.clone(), &path, &c.sign(&claims))
+            .await
+            .0;
         assert!(matches!(code, 401 | 403), "{field} {code}");
     }
     c.success(id, "ADVANCE").await;
-    assert_eq!(do_get(c.app.clone(), &page, &token).await.0, 409);
+    assert_eq!(work_item_get(c.app.clone(), &page, &token).await.0, 409);
+}
+
+#[tokio::test]
+async fn paired_claims_must_agree_with_distinct_ids_before_the_first_write() {
+    let c = Case::new().await;
+    let (_, id) = c.start().await;
+    let item = c.item(id).await;
+    let mut s = c.choice(&item, "ADVANCE");
+    let now = chrono::Utc::now().timestamp();
+    s.proof["exp"] = json!(now + 42);
+    for field in ["iat", "exp", "jti"] {
+        let mut claims = c.paired_claims(&s, WRITE);
+        match field {
+            "iat" => {
+                claims["iat"] = json!(now - 2);
+                claims["nbf"] = json!(now - 2);
+            }
+            "exp" => claims["exp"] = json!(now + 41),
+            _ => claims["jti"] = s.proof["jti"].clone(),
+        }
+        assert_eq!(
+            c.request(&c.app, &s, &c.sign(&claims), false).await.0,
+            401,
+            "{field}"
+        );
+        assert_eq!(c.request(&c.app, &s, &c.token(READ), true).await.0, 404);
+    }
+    assert_eq!(c.item(id).await, item);
+    let created = c.post(&s).await;
+    assert_eq!(created.0, 200);
+    assert_eq!(c.request(&c.app, &s, &c.token(READ), true).await, created);
 }
 
 #[tokio::test]
@@ -319,10 +458,17 @@ async fn proof_binds_every_choice_and_original_key_without_becoming_a_bearer() {
     let (_, id) = c.start().await;
     let item = c.item(id).await;
     let valid = c.choice(&item, "ADVANCE");
-    let ro = app_with_writes(c.pool.clone(), &c.jwks.url, vec![], false);
-    assert_eq!(c.request(&ro, &valid, &c.token(WRITE), false).await.0, 403);
+    let ro = app_with_writes(c.pool.clone(), &c.jwks.url, vec![], false).layer(channel(c.domain));
     assert_eq!(
-        c.request(&c.app, &valid, &c.token(READ), false).await.0,
+        c.request(&ro, &valid, &c.paired_token(&valid, WRITE), false)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        c.request(&c.app, &valid, &c.paired_token(&valid, READ), false)
+            .await
+            .0,
         403
     );
     assert_eq!(
@@ -333,6 +479,9 @@ async fn proof_binds_every_choice_and_original_key_without_becoming_a_bearer() {
     );
     for (field, value) in [
         ("idempotency_key", json!(Uuid::new_v4())),
+        ("version", json!("v1")),
+        ("type", json!("work_item_attestation")),
+        ("nbf", json!(chrono::Utc::now().timestamp() - 5)),
         ("jti", json!("")),
         ("grant_epoch", json!(c.epoch + 1)),
         ("activation_id", json!(Uuid::new_v4())),
@@ -535,9 +684,11 @@ async fn rollback_allows_receipt_reads_and_refuses_new_confirmations() {
     let (_, id) = c.start().await;
     let item = c.item(id).await;
     let s = c.choice(&item, "ADVANCE");
-    let disabled = paired(&c.pool, &c.jwks.url, None, None);
+    let disabled = paired(c.domain, &c.pool, &c.jwks.url, None, None);
     assert_eq!(
-        c.request(&disabled, &s, &c.token(WRITE), false).await.0,
+        c.request(&disabled, &s, &c.paired_token(&s, WRITE), false)
+            .await
+            .0,
         403
     );
     assert_eq!(c.request(&disabled, &s, &c.token(READ), true).await.0, 404);
@@ -545,7 +696,11 @@ async fn rollback_allows_receipt_reads_and_refuses_new_confirmations() {
     let out = c.post(&s).await;
     assert_eq!(out.0, 200);
     assert_eq!(c.request(&disabled, &s, &c.token(READ), true).await, out);
-    assert_eq!(c.request(&disabled, &s, &c.token(READ), false).await, out);
+    assert_eq!(
+        c.request(&disabled, &s, &c.paired_token(&s, READ), false)
+            .await,
+        out
+    );
     // A real second read grant for the same subject does not move the receipt.
     let (_, different) = common::seed_principal_domain_with_owner(&c.pool).await;
     sqlx::query("INSERT INTO domain_role_bindings
@@ -562,9 +717,11 @@ async fn rollback_allows_receipt_reads_and_refuses_new_confirmations() {
     current["domain_id"] = json!(different);
     current["grant_epoch"] = json!(epoch);
     let other = c.sign(&current);
+    assert_eq!(c.request(&c.app, &s, &other, true).await.0, 403);
+    let outside = paired(different, &c.pool, &c.jwks.url, Some("test-client"), None);
     assert_eq!(
-        do_get(
-            c.app.clone(),
+        work_item_get(
+            outside.clone(),
             &format!("{ROOT}?domainId={different}"),
             &other
         )
@@ -572,7 +729,7 @@ async fn rollback_allows_receipt_reads_and_refuses_new_confirmations() {
         .0,
         200
     );
-    assert_eq!(c.request(&c.app, &s, &other, true).await.0, 404);
+    assert_eq!(c.request(&outside, &s, &other, true).await.0, 404);
 }
 
 #[tokio::test]
@@ -673,8 +830,10 @@ async fn escalation_insert_failure_rolls_back_activation_command_and_event() {
         .connect(&common::test_database_url())
         .await
         .unwrap();
-    let restricted = paired(&isolated, &c.jwks.url, Some("test-client"), None);
-    let (status, body) = c.request(&restricted, &s, &c.token(WRITE), false).await;
+    let restricted = paired(c.domain, &isolated, &c.jwks.url, Some("test-client"), None);
+    let (status, body) = c
+        .request(&restricted, &s, &c.paired_token(&s, WRITE), false)
+        .await;
     isolated.close().await;
     assert_eq!(status, 503, "{body}");
     assert_eq!(c.item(id).await, item);
@@ -753,6 +912,7 @@ async fn current_material_is_not_a_lock_and_a_changed_revision_preserves_the_tas
     );
     let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     c.app = paired(
+        c.domain,
         &c.pool,
         &c.jwks.url,
         Some("test-client"),
@@ -872,7 +1032,7 @@ async fn human_choice_creates_one_eligible_machine_successor_and_never_reissues_
     );
     let machine_activation = c.activation(next).await;
     assert_eq!(
-        do_get(
+        work_item_get(
             c.app.clone(),
             &format!("{ROOT}/{machine_activation}"),
             &c.token(READ)

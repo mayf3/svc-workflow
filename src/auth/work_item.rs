@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Access {
+struct Attestation {
     iss: String,
     aud: String,
     sub: String,
@@ -33,6 +33,8 @@ pub(crate) struct Actor {
     pub epoch: i64,
     pub submit: bool,
     pub expires: i64,
+    issued: i64,
+    attestation_id: String,
     issuer: String,
     audience: String,
 }
@@ -82,7 +84,7 @@ fn valid_id(s: &str) -> bool {
 
 fn valid_times(iat: i64, nbf: i64, exp: i64) -> bool {
     let now = Utc::now().timestamp();
-    0 < iat && iat <= now && nbf > 0 && nbf <= now && now < exp
+    0 < iat && iat == nbf && iat <= now && now < exp && exp.saturating_sub(iat) <= 60
 }
 
 impl JwksVerifier {
@@ -91,13 +93,13 @@ impl JwksVerifier {
         token: &str,
         config: &AuthV1CanaryConfig,
     ) -> Result<Actor, ApiError> {
-        let c: Access =
+        let c: Attestation =
             serde_json::from_value(self.verify_rs256_value(token).await?).map_err(|_| invalid())?;
         let principal = Uuid::parse_str(&c.sub).map_err(|_| invalid())?;
         if c.token_use != "workflow_work_item_human"
             || c.principal_type != "human"
-            || c.r#type != "access"
-            || c.version != "v1"
+            || c.r#type != "work_item_attestation"
+            || c.version != "hwi/1"
             || !valid_id(&c.jti)
             || c.client_id.is_empty()
             || c.client_id.len() > 96
@@ -106,7 +108,9 @@ impl JwksVerifier {
             || c.iss.len() > 256
             || c.aud.is_empty()
             || c.sub != principal.to_string()
-            || c.grant_epoch < 1
+            || principal.is_nil()
+            || c.domain_id.is_nil()
+            || !(1..=9_007_199_254_740_991).contains(&c.grant_epoch)
             || !valid_times(c.iat, c.nbf, c.exp)
         {
             return Err(invalid());
@@ -118,8 +122,7 @@ impl JwksVerifier {
         }
         let submit = match c.scope.as_str() {
             "workflow.work_item.read" => false,
-            "workflow.work_item.read workflow.work_item.submit"
-            | "workflow.work_item.submit workflow.work_item.read" => true,
+            "workflow.work_item.read workflow.work_item.submit" => true,
             _ => return Err(ApiError::forbidden()),
         };
         Ok(Actor {
@@ -131,6 +134,8 @@ impl JwksVerifier {
             audience: c.aud,
             submit,
             expires: c.exp,
+            issued: c.iat,
+            attestation_id: c.jti,
         })
     }
 
@@ -147,13 +152,15 @@ impl JwksVerifier {
             || c.client_id != actor.client
             || c.domain_id != actor.domain
             || c.grant_epoch != actor.epoch
+            || c.iat != actor.issued
+            || c.exp != actor.expires
+            || c.jti == actor.attestation_id
             || c.token_use != "work_item_confirmation"
             || c.r#type != "work_item_confirmation"
-            || c.version != "v1"
+            || c.version != "hwi/1"
             || c.principal_type != "human"
             || !valid_id(&c.jti)
             || !valid_times(c.iat, c.nbf, c.exp)
-            || c.exp.saturating_sub(c.iat) > 60
         {
             return Err(invalid());
         }

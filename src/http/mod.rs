@@ -9,6 +9,7 @@ pub mod error;
 mod handlers;
 mod m5;
 pub mod m5_channel;
+pub mod work_item_channel;
 mod state;
 
 use std::time::Duration;

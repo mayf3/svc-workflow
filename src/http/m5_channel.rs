@@ -39,7 +39,63 @@ pub struct TlsConfig {
 }
 
 impl TlsConfig {
+    pub(super) async fn accept_peer(
+        &self,
+        stream: TcpStream,
+    ) -> io::Result<(
+        tokio_rustls::server::TlsStream<TcpStream>,
+        String,
+        SystemTime,
+    )> {
+        let stream = self.acceptor.accept(stream).await?;
+        let chain = stream
+            .get_ref()
+            .1
+            .peer_certificates()
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let (leaf, intermediates) = chain.split_first().ok_or(io::ErrorKind::PermissionDenied)?;
+        // The handshake verified the chain at admission. Require the same chain
+        // to remain valid for the entire maximum lifetime of a possible snapshot.
+        let end = SystemTime::now() + Duration::from_secs(61);
+        self.verifier
+            .verify_client_cert(
+                leaf,
+                intermediates,
+                UnixTime::since_unix_epoch(
+                    end.duration_since(SystemTime::UNIX_EPOCH)
+                        .map_err(io::Error::other)?,
+                ),
+            )
+            .map_err(io::Error::other)?;
+        let fingerprint = hex::encode(Sha256::digest(leaf.as_ref()));
+        Ok((stream, fingerprint, end))
+    }
     pub fn from_pem(cert_chain: &[u8], key: &[u8], client_ca: &[u8]) -> io::Result<Self> {
+        Self::with_versions(
+            cert_chain,
+            key,
+            client_ca,
+            tokio_rustls::rustls::DEFAULT_VERSIONS,
+        )
+    }
+    pub(super) fn tls13_from_pem(
+        cert_chain: &[u8],
+        key: &[u8],
+        client_ca: &[u8],
+    ) -> io::Result<Self> {
+        Self::with_versions(
+            cert_chain,
+            key,
+            client_ca,
+            &[&tokio_rustls::rustls::version::TLS13],
+        )
+    }
+    fn with_versions(
+        cert_chain: &[u8],
+        key: &[u8],
+        client_ca: &[u8],
+        versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+    ) -> io::Result<Self> {
         let certs = |pem: &[u8]| {
             CertificateDer::pem_slice_iter(pem)
                 .collect::<Result<Vec<_>, _>>()
@@ -55,7 +111,7 @@ impl TlsConfig {
                 .build()
                 .map_err(io::Error::other)?;
         let mut config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(versions)
             .map_err(io::Error::other)?
             .with_client_cert_verifier(verifier.clone())
             .with_single_cert(
@@ -274,27 +330,7 @@ async fn connection(
     pool: PgPool,
     tls: TlsConfig,
 ) -> io::Result<()> {
-    let stream = tls.acceptor.accept(stream).await?;
-    let chain = stream
-        .get_ref()
-        .1
-        .peer_certificates()
-        .ok_or(io::ErrorKind::PermissionDenied)?;
-    let (leaf, intermediates) = chain.split_first().ok_or(io::ErrorKind::PermissionDenied)?;
-    // The handshake verified the chain at admission. Require the same chain
-    // to remain valid for the entire maximum lifetime of a possible snapshot.
-    let end = SystemTime::now() + Duration::from_secs(61);
-    tls.verifier
-        .verify_client_cert(
-            leaf,
-            intermediates,
-            UnixTime::since_unix_epoch(
-                end.duration_since(SystemTime::UNIX_EPOCH)
-                    .map_err(io::Error::other)?,
-            ),
-        )
-        .map_err(io::Error::other)?;
-    let fingerprint = hex::encode(Sha256::digest(leaf.as_ref()));
+    let (stream, fingerprint, end) = tls.accept_peer(stream).await?;
     let guard: Guard = Arc::new(OnceLock::new());
     let held = guard.clone();
     let service = service_fn(move |req| {
