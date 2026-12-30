@@ -91,6 +91,8 @@ pub(super) fn record(error: &AdmissionError) {
         AdmissionError::Unavailable => "unavailable",
     };
     tracing::warn!(
+        // The DEBUG transport span can contain the unredacted request URI.
+        parent: None,
         request_id = id.as_ref().map(tracing::field::display),
         route = route.as_ref().map(MatchedPath::as_str),
         admission_reason = reason,
@@ -135,6 +137,7 @@ mod tests {
         let log = Buffer::default();
         let writer = log.clone();
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
             .with_writer(move || writer.clone())
             .without_time()
             .with_ansi(false)
@@ -160,7 +163,11 @@ mod tests {
                     ApiError::from_transition(ExecuteWorkflowTransitionError::AdmissionFailed(err))
                 }),
             )
-            .layer(axum::middleware::from_fn(correlate));
+            .layer(axum::middleware::from_fn(correlate))
+            .layer(
+                tower_http::trace::TraceLayer::new_for_http()
+                    .make_span_with(crate::http::request_span),
+            );
         let request_id = Uuid::new_v4().to_string();
         for (path, id, code) in [
             (
@@ -202,12 +209,12 @@ mod tests {
         });
         record(&AdmissionError::Config("private_config".into()));
         let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        assert!(!text.contains("private_"));
         let lines: Vec<_> = text
             .lines()
             .filter(|s| s.contains("workflow admission failed"))
             .collect();
         assert_eq!(lines.len(), 5);
+        assert!(lines.iter().all(|line| !line.contains("private_")));
         for value in [
             request_id.as_str(),
             "/apply/{item}",
