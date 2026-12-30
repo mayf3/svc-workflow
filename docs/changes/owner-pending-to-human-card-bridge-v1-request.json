@@ -1,0 +1,25 @@
+{
+  "request_id": "cto-wb-req-owner-pending-to-human-card-bridge-v1-20261224",
+  "assignee": "agt_cto-agent",
+  "spec_ref": "formal/OwnerPendingToHumanDecisionCard.lean",
+  "workbench_name": "svc-workflow-owner-pending-human-card-bridge",
+  "display_name": "OWNER_PENDING 域主主动升级 + 超时兜底 -> personal HUMAN_REQUIRED 决策卡闭环",
+  "target_repo_path": "~/workspace/project/svc-workflow",
+  "repo_mode": "existing",
+  "core_problem": "当前 svc-workflow 的 assistance_case 进入 OWNER_PENDING 后，域主 Agent（如 agt_hr-agent）在意识到自己无法解决时，缺少显式的 escalate_to_human（request_human_decision）动作把单子转成 HUMAN_REQUIRED（PERSONAL_DECISION）并交由 personal 项目投影为网页与飞书 JSON 2.0 决策卡；同时缺少超 SLA 无人响应时的兜底升级机制，导致单子在 OWNER_PENDING 静默挂起。",
+  "formal_proof_ref": "formal/OwnerPendingToHumanDecisionCard.lean (Module 22 v2, 6 theorems, 0 sorry)",
+  "required_subtasks": [
+    "主路径（Agent 主动意识升级）：在 ~/workspace/project/svc-workflow（基于线上分支独立 git worktree）为 OWNER_PENDING 协助单提供显式官方动作 `escalate-to-human`（与 `resolve` 同级），并补齐域主 Agent 唤醒/工具指令契约：当域主 Agent 研判自身无法解决（缺主人专有信息、需业务拍板或越权）时，必须主动调用 `escalate-to-human` 提交问题摘要、无法自解原因及结构化 CHOOSE/DECLINE 选项，将单子转为 `HUMAN_REQUIRED (PERSONAL_DECISION)` 并标记 `escalationOrigin = OWNER_AGENT_EXPLICIT`",
+    "兜底路径（超时安全网）：仅当域主 Agent 长时间未采取任何动作（NO_ACTION_YET）且 `ageMinutes >= slaMinutes`（默认 240 分钟可配置）时，svc-workflow 自动触发兜底升级转为 `HUMAN_REQUIRED (PERSONAL_DECISION)`，显式标记 `escalationOrigin = SLA_TIMEOUT_BACKSTOP` 并生成带默认处置选项的兜底问题；SLA 内严禁抢夺域主 Agent 自主权提前自动升级",
+    "端到端联调与门禁验证：核验与 ~/workspace/project/personal（personal_agent/assistance_decisions.py & feishu_cards.py，CTR-ADH-001..007）无缝对接，确认两种 escalationOrigin 均能正确投影为工作台与飞书 JSON 2.0 卡片（含 5 阶段诚实进度条、同 sourceRevision 单卡幂等、RS256 decision_confirmation 回执自动解案恢复），补充单元测试覆盖 Module 22 v2 全部 6 条定理并确保 check_owner_pending_card_gate.py 全绿"
+  ],
+  "mandatory_7_gates": [
+    "主路径必须是域主 Agent 主动调用 escalate-to-human（OWNER_AGENT_EXPLICIT），SLA 内严禁未经 Agent 研判就盲目自动升级",
+    "超时自动升级仅作为 NO_ACTION_YET 且 ageMinutes >= slaMinutes 时的安全网，且卡片必须明确标注 SLA_TIMEOUT_BACKSTOP 以便区分",
+    "严守 CTR-ADH-001..007 契约，不绕过 workflow_decision_human 作用域与 RS256 decision_confirmation 校验",
+    "同一 (questionId, sourceRevision) 严格单卡幂等，禁止重复推送飞书或工作台卡片",
+    "所有升级生成的 PERSONAL_DECISION 必须携带明确 options 与摘要，禁止空选项卡片",
+    "在独立 git worktree 开发与测试，严禁直接热改线上运行检区或直写生产 DB",
+    "Module 22 formal/OwnerPendingToHumanDecisionCard.lean 保持 Lean 4.19 编译 0 error / 0 sorry，全量单测与门禁脚本 PASS"
+  ]
+}
