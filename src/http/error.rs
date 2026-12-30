@@ -455,10 +455,10 @@ impl ApiError {
             // Sanitized `admission_*` family (CTR-CIR-003): the label and
             // status come from the wrapped admission error; internal details
             // (endpoints, response bodies, secrets) are never surfaced.
-            DGError::AdmissionFailed(error) => (
-                error.sanitized_code(),
-                "definition publish was not admitted",
-            ),
+            DGError::AdmissionFailed(error) => {
+                super::admission_diagnostic::record(error);
+                (error.sanitized_code(), "definition publish was not admitted")
+            }
             DGError::StorageError(_) => ("service_unavailable", "storage is unavailable"),
         };
         let mut api_error = Self::new(
@@ -696,6 +696,7 @@ fn not_found(code: &'static str, message: &'static str) -> ApiError {
 /// repository's `service_unavailable` convention. Internal details (endpoints,
 /// response bodies, secrets) are never surfaced.
 fn from_admission(error: AdmissionError) -> ApiError {
+    super::admission_diagnostic::record(&error);
     let status = StatusCode::from_u16(error.sanitized_status() as u16)
         .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     ApiError::new(

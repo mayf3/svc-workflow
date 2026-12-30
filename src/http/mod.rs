@@ -10,6 +10,7 @@ mod handlers;
 mod m5;
 pub mod m5_channel;
 pub mod work_item_channel;
+mod admission_diagnostic;
 mod state;
 
 use std::time::Duration;
@@ -503,6 +504,7 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
                 "method not allowed",
             )
         })
+        .layer(middleware::from_fn(admission_diagnostic::correlate))
         .layer(PropagateRequestIdLayer::new(request_id.clone()))
         .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
         .layer(

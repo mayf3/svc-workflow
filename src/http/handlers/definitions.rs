@@ -683,6 +683,7 @@ fn map_definition_error(e: DefinitionError, _domain_id: Option<Uuid>) -> ApiErro
             "invalid lifecycle status transition",
         ),
         E::AdmissionFailed(error) => {
+            crate::http::admission_diagnostic::record(&error);
             // Sanitized `admission_*` family (CTR-CIR-003); never surfaces
             // internal endpoint/body details.
             let status = axum::http::StatusCode::from_u16(error.sanitized_status() as u16)
