@@ -56,7 +56,7 @@ pub(super) async fn load_verified_answer_by_receipt(
 // An independent resolution may legitimately have no link. A recorded link
 // that fails its receipt/Event joins is an evidence error, not a pending case.
 // Only the writer can supply its own still-processing command before commit.
-pub(super) async fn load_resolution_link(
+pub(crate) async fn load_resolution_link(
     tx: &mut Transaction<'_, Postgres>,
     case: Uuid,
     question: Uuid,

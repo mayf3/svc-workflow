@@ -456,7 +456,7 @@ impl JwksVerifier {
 
     /// Decode and verify RS256 signature, issuer, audience, and single-string `aud`
     /// using the cached JWKS keyring. Shared by decision-human and confirmation verifiers.
-    async fn verify_rs256_value(&self, token: &str) -> Result<serde_json::Value, ApiError> {
+    pub(super) async fn verify_rs256_value(&self, token: &str) -> Result<serde_json::Value, ApiError> {
         if !self.config.enabled {
             return Err(ApiError::unauthorized(
                 "auth_v1_disabled",

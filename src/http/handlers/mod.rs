@@ -12,6 +12,7 @@ pub(crate) mod execution_receipt;
 pub(crate) mod execution_unrunnable;
 pub(crate) mod health;
 pub(crate) mod human_inbox;
+pub(crate) mod human_work_items;
 pub(crate) mod instances;
 pub(crate) mod provisioning;
 pub(crate) mod responsibility;

@@ -29,7 +29,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 50;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 51;
 
 const TIMER_PATH: &str = "/internal/v1/workflow-execution/timers";
 const UNRUNNABLE_PATH: &str = "/internal/v1/workflow-execution/execution-unrunnable";
@@ -142,6 +142,18 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/internal/v1/assistance-cases/decision-questions",
             get(handlers::decision_handoff::list_decision_questions),
+        )
+        .route("/internal/v1/human-work-items", get(handlers::human_work_items::list))
+        .route("/internal/v1/human-work-items/{activationId}", get(handlers::human_work_items::one))
+        .route(
+            "/internal/v1/human-work-items/{activationId}/submissions",
+            post(handlers::human_work_items::submit).layer(middleware::from_fn_with_state(
+                state.clone(), canary_guard::canary_write_guard,
+            )),
+        )
+        .route(
+            "/internal/v1/human-work-items/{activationId}/submissions/receipt",
+            get(handlers::human_work_items::receipt),
         )
         .route(
             "/internal/v1/human-inbox/actionable-items",

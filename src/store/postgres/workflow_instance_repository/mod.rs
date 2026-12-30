@@ -32,6 +32,7 @@ pub mod repair_transaction;
 pub mod revise_transaction;
 pub mod revise_validation;
 pub mod row_types;
+pub(crate) mod human_work_items;
 mod transition_checks;
 pub mod transition_helpers;
 pub mod transition_receipt;

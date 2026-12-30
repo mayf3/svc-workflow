@@ -118,6 +118,8 @@ where
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) work_item_authority:
+        crate::store::postgres::workflow_instance_repository::human_work_items::MaterialAuthority,
     pub(crate) pool: PgPool,
     pub workflow_policy_actor_principal_id: Option<uuid::Uuid>,
     pub(crate) query_service: WorkflowQueryService,
@@ -136,6 +138,23 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(pool: PgPool, config: &HttpConfig) -> Self {
+        Self::with_work_item_pairing(
+            pool,
+            config,
+            std::env::var("WORKFLOW_WORK_ITEM_SUBMIT_CLIENT").ok(),
+            std::env::var_os("WORKFLOW_WORK_ITEM_AUTHORITY_SOCKET").map(Into::into),
+        )
+    }
+
+    /// Explicit installation bindings. No paired client means read and receipt
+    /// lookup only. A missing socket always prevents artifact-backed choices.
+    pub fn with_work_item_pairing(
+        pool: PgPool,
+        config: &HttpConfig,
+        client: Option<String>,
+        socket: Option<std::path::PathBuf>,
+    ) -> Self {
+        use crate::store::postgres::workflow_instance_repository::human_work_items::MaterialAuthority;
         let auth_verifier = JwksVerifier::new(&config.jwks_config, &config.auth_v1_canary_config);
         let admission_client = if config.admission.enabled {
             match AdmissionClient::new(config.admission.clone()) {
@@ -153,6 +172,7 @@ impl AppState {
                     s.parse()
                         .expect("WORKFLOW_POLICY_ACTOR_PRINCIPAL_ID must be UUID")
                 }),
+            work_item_authority: MaterialAuthority::paired(client, socket),
             query_service: WorkflowQueryService::new(pool.clone()),
             auth_verifier,
             provisioning_config: config.provisioning_config.clone(),

@@ -9,6 +9,7 @@ mod canary;
 mod claims;
 mod jwks_verifier;
 mod principal;
+pub(crate) mod work_item;
 
 pub mod admission;
 

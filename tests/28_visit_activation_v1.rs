@@ -17,6 +17,8 @@
 #[path = "common/mod.rs"]
 mod common;
 
+#[path = "visit_activation_v1/human_work_items.rs"]
+mod human_work_items;
 #[path = "visit_activation_v1/wake_receipts.rs"]
 mod wake_receipts;
 #[path = "wpb_b2/responsibility_chain.rs"]
@@ -47,7 +49,12 @@ fn build_app(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>) -> axum::
 }
 
 fn app_with_writes(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>, write_enabled: bool) -> axum::Router {
-    let config = HttpConfig {
+    let config = app_config(jwks_url, admin_ids, write_enabled);
+    http::router(AppState::new(pool, &config), &config)
+}
+
+fn app_config(jwks_url: &str, admin_ids: Vec<Uuid>, write_enabled: bool) -> HttpConfig {
+    HttpConfig {
         admission: crate::common::admitting_config(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         request_body_max_bytes: 2_097_152,
@@ -85,8 +92,7 @@ fn app_with_writes(pool: sqlx::PgPool, jwks_url: &str, admin_ids: Vec<Uuid>, wri
             max_stale_secs: 600,
             clock_skew_seconds: 60,
         },
-    };
-    http::router(AppState::new(pool, &config), &config)
+    }
 }
 
 fn direct_token(subject: Uuid, scope: &str, key_pair: &common::RsaTestKeyPair) -> String {
@@ -139,6 +145,15 @@ async fn seed_v1_definition(
     pool: &PgPool,
     domain_id: Uuid,
     agent_id: Uuid,
+) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
+    seed_v1_with_edges(pool, domain_id, agent_id, None).await
+}
+
+async fn seed_v1_with_edges(
+    pool: &PgPool,
+    domain_id: Uuid,
+    agent_id: Uuid,
+    options: Option<Value>,
 ) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
     let def_id = Uuid::new_v4();
     let ver_id = Uuid::new_v4();
@@ -195,6 +210,16 @@ async fn seed_v1_definition(
     sqlx::query("UPDATE workflow_node_definitions SET primary_advance_transition_id = $1 WHERE node_id = $2")
         .bind(t2).bind(work_id).execute(pool).await.expect("primary work");
 
+    if let Some(metadata) = options {
+        sqlx::query(
+            "UPDATE workflow_transition_definitions SET metadata=$2 WHERE definition_version_id=$1",
+        )
+        .bind(ver_id)
+        .bind(metadata)
+        .execute(pool)
+        .await
+        .expect("set fixed edge options");
+    }
     sqlx::query("UPDATE workflow_definition_versions SET version_status = 'PUBLISHED' WHERE definition_version_id = $1")
         .bind(ver_id).execute(pool).await.expect("publish");
 
@@ -241,6 +266,16 @@ async fn create_v1_instance(
     domain_id: Uuid,
     ver_id: Uuid,
 ) -> (Uuid, Uuid, i32) {
+    create_with_context(pool, creator_id, domain_id, ver_id, json!({"title":"v1"})).await
+}
+
+async fn create_with_context(
+    pool: &PgPool,
+    creator_id: Uuid,
+    domain_id: Uuid,
+    ver_id: Uuid,
+    context_payload: Value,
+) -> (Uuid, Uuid, i32) {
     let result = svc_workflow::application::workflow_instance::create::create_workflow_instance(
         pool,
         crate::common::admitting_gate(),
@@ -254,7 +289,7 @@ async fn create_v1_instance(
             external_reference: None,
             external_url: None,
             metadata: serde_json::json!({}),
-            context_payload: serde_json::json!({ "title": "v1" }),
+            context_payload,
         },
     )
     .await
