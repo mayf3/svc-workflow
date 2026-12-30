@@ -36,6 +36,14 @@ SVC_WORKFLOW_ARCHITECTURE_V0_4_12
 
 # === Active Governing Implementation & Refinement Authorities ===
 
+SVC_WORKFLOW_HUMAN_WORK_ITEM_GRANT_V1
+  path: docs/specs/SVC_WORKFLOW_HUMAN_WORK_ITEM_GRANT_V1.md
+  kind: implementation_spec
+  status: accepted (effective on main only)
+  implementation_authority: contracts
+  production_apply_authority: none
+  accepted_proposal_head: 81645f04722daf0be82014d50a1e262e5ec528a1
+
 SVC_WORKFLOW_HUMAN_WORK_ITEM_RECEIPTS_V1
   path: docs/specs/SVC_WORKFLOW_HUMAN_WORK_ITEM_RECEIPTS_V1.md
   kind: implementation_spec

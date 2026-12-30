@@ -1,7 +1,14 @@
 ---
 spec_id: SVC_WORKFLOW_HUMAN_WORK_ITEM_GRANT_V1
 title: 已有真人主体的专用办理资格
-status: proposed
+status: accepted
+accepted_by: "Codex Root under owner delegation limited to the dedicated human work item protocol and restricted client pairing"
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-30T22:09:31+00:00"
+accepted_proposal_head: 81645f04722daf0be82014d50a1e262e5ec528a1
+accepted_proposal_spec_sha256: 927ba1ea6c10cf0909bb0d1fddb5a4e6ec1587550135e5a03e1fe1ce2c068dcc
+integration_base: de4cff5d95c4dffdb088948777b52d271f8588e5
+acceptance_scope: "Effective only on main after independent final-head review and passing checks. No production migration, grants, deployment or human decision."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
