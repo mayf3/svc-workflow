@@ -738,6 +738,7 @@ mod actionable;
 mod human_gate;
 pub use actionable::{get_decision_question, list_decision_questions};
 pub(crate) use actionable::inbox_questions;
+pub(crate) use human_gate::load_resolution_link;
 use human_gate::{incomplete_gate, load_verified_answer_by_receipt};
 
 /// CTR-ADH-002 & `QuestionRevision.lean`: Owner supersedes current revision `v -> v + 1`,
