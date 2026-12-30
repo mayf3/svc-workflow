@@ -93,22 +93,19 @@ fn archive_allowed(result: Result<(), ArchiveError>) -> Result<bool, WorkflowQue
     }
 }
 
-async fn transition_identity_state(
+pub(super) async fn transition_identity_state(
     tx: &mut Transaction<'_, Postgres>,
-    base: &QueryBaseRow,
+    instance_id: Uuid,
+    domain_id: Uuid,
+    context: Option<&serde_json::Value>,
     actor: Uuid,
     transition_id: Uuid,
     max_returns: u32,
-) -> Result<(), TransitionError> {
+) -> Result<Option<Uuid>, TransitionError> {
     use transition_validation as v;
-    let instance = v::read_instance(tx, base.workflow_instance_id, false).await?;
+    let instance = v::read_instance(tx, instance_id, false).await?;
     transition_checks::validate_not_cancelled(instance.cancelled)?;
-    let visit = v::read_current_visit(
-        tx,
-        base.workflow_instance_id,
-        instance.current_node_visit_id,
-    )
-    .await?;
+    let visit = v::read_current_visit(tx, instance_id, instance.current_node_visit_id).await?;
     transition_checks::validate_nonterminal_source(visit.node_type_enum())?;
     if let Some(error) = v::validate_principal_enabled(tx, actor).await? {
         return Err(error);
@@ -146,7 +143,7 @@ async fn transition_identity_state(
     )?;
     transition_checks::return_budget(
         tx,
-        base.workflow_instance_id,
+        instance_id,
         transition_id,
         &transition.transition_effect,
         max_returns,
@@ -156,7 +153,7 @@ async fn transition_identity_state(
     super::owner_obligation::guards::evaluate_transition_identity_state(
         tx,
         actor,
-        base.workflow_instance_id,
+        instance_id,
         target.node_id,
         &transition.transition_effect,
     )
@@ -173,8 +170,8 @@ async fn transition_identity_state(
         tx,
         &target,
         &instance,
-        base.domain_id,
-        base.context_payload.as_ref(),
+        domain_id,
+        context,
         historical_return,
     )
     .await?;
@@ -184,7 +181,7 @@ async fn transition_identity_state(
         if let Some(original) = target_assignee {
             let target = crate::store::postgres::admission_gate::resolve_historical_target_on_tx(
                 tx,
-                base.workflow_instance_id,
+                instance_id,
                 target.node_id,
                 original,
             )
@@ -214,20 +211,16 @@ async fn transition_identity_state(
                 .map_err(|e| TransitionError::StorageError(e.to_string()))?
                 .map_err(TransitionError::AssigneeResolutionFailed)?;
         }
-        if !activation_facts::validate_current_activation(
-            tx,
-            base.workflow_instance_id,
-            visit.node_visit_id,
-        )
-        .await
-        .map_err(|e| TransitionError::StorageError(e.to_string()))?
+        if !activation_facts::validate_current_activation(tx, instance_id, visit.node_visit_id)
+            .await
+            .map_err(|e| TransitionError::StorageError(e.to_string()))?
         {
             return Err(TransitionError::InternalConsistency(
                 "VISIT_ACTIVATION_V1 source visit has no active activation to close".to_string(),
             ));
         }
     }
-    Ok(())
+    Ok(target_assignee)
 }
 
 async fn collect(
@@ -245,7 +238,17 @@ async fn collect(
     transitions.sort_by_key(|t| t.transition_id);
     for t in transitions {
         if transition_allowed(
-            transition_identity_state(tx, base, actor, t.transition_id, max_returns).await,
+            transition_identity_state(
+                tx,
+                base.workflow_instance_id,
+                base.domain_id,
+                base.context_payload.as_ref(),
+                actor,
+                t.transition_id,
+                max_returns,
+            )
+            .await
+            .map(|_| ()),
         )? {
             actions.push(AuthorizedAction::Transition {
                 transition_id: t.transition_id,

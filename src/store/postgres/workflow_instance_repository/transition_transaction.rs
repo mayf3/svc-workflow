@@ -60,14 +60,8 @@ pub(crate) async fn execute_workflow_transition_atomically(
         .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
 
     let principal_uuid = cmd.principal_id.into_uuid();
-    let instance_uuid = cmd.workflow_instance_id.into_uuid();
-    let transition_uuid = cmd.transition_definition_id.into_uuid();
     let command_id = Uuid::new_v4();
-    let new_node_visit_id = Uuid::new_v4();
-    let event_id = Uuid::new_v4();
-    let submission_id = Uuid::new_v4();
     let audit_id = Uuid::new_v4();
-    let target_activation_id = Uuid::new_v4();
     // ---------------------------------------------------------------
     // Step 1: Insert command receipt (idempotency gate)
     // ---------------------------------------------------------------
@@ -125,6 +119,37 @@ pub(crate) async fn execute_workflow_transition_atomically(
             }
         }
     };
+
+    finish_reserved_transition(
+        tx,
+        admission,
+        cmd,
+        max_returns_per_edge,
+        context_payload,
+        _actual_command_id,
+        None,
+    )
+    .await
+}
+
+/// Same native transaction for both ingress paths. The dedicated human caller
+/// has already reserved the receipt, locked the instance and verified its choice.
+pub(super) async fn finish_reserved_transition(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    admission: AdmissionGate<'_>,
+    cmd: ExecuteWorkflowTransitionCommand,
+    max_returns_per_edge: u32,
+    context_payload: Option<&serde_json::Value>,
+    _actual_command_id: Uuid,
+    human_deadline: Option<i64>,
+) -> Result<TransitionOutcome, ExecuteWorkflowTransitionError> {
+    let principal_uuid = cmd.principal_id.into_uuid();
+    let instance_uuid = cmd.workflow_instance_id.into_uuid();
+    let transition_uuid = cmd.transition_definition_id.into_uuid();
+    let new_node_visit_id = Uuid::new_v4();
+    let event_id = Uuid::new_v4();
+    let submission_id = Uuid::new_v4();
+    let target_activation_id = Uuid::new_v4();
 
     // Every deterministic check below runs before the first runtime fact write.
     macro_rules! deterministic_failure {
@@ -262,6 +287,31 @@ pub(crate) async fn execute_workflow_transition_atomically(
     );
     let is_minimal = semantic_model_version == 2;
     let is_visit_activation = semantic_model_version == 3;
+
+    // One ingress per Visit. An opt-in TASK is either assigned to a machine,
+    // or all of its choices require the dedicated human command. The ordinary
+    // path cannot select a sibling edge to avoid this requirement.
+    if is_visit_activation && human_deadline.is_none() {
+        let dedicated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT FROM workflow_activations a
+               WHERE a.node_visit_id=$1 AND a.activation_kind='HUMAN_WORK_ITEM'
+                 AND EXISTS (SELECT FROM workflow_transition_definitions t
+                   WHERE t.source_node_id=$2 AND t.definition_version_id=$3
+                     AND t.metadata ? 'humanWorkItem'))",
+        )
+        .bind(current_visit.node_visit_id)
+        .bind(current_visit.node_id)
+        .bind(instance.definition_version_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+        if dedicated {
+            deterministic_failure!(ExecuteWorkflowTransitionError::TransitionNotApplicable(
+                "current activation requires a confirmed human submission".into()
+            ));
+        }
+    }
 
     // ---------------------------------------------------------------
     // Step 9: Read source node definition (for primary check)
@@ -1126,7 +1176,26 @@ pub(crate) async fn execute_workflow_transition_atomically(
     )
     .await?;
 
-    // ---------------------------------------------------------------
+    if let Some(expires) = human_deadline {
+        // A confirmed command must close its own source activation. A losing
+        // contender, missing closure, or expired confirmation rolls it all back.
+        let linked = sqlx::query(
+            "UPDATE workflow_human_work_item_commands h SET successful_activation_id=h.activation_id
+               FROM workflow_activation_closures c
+              WHERE h.command_id=$1 AND c.activation_id=h.activation_id
+                AND c.command_id=h.command_id AND c.closure_reason='TRANSITIONED'
+                AND extract(epoch FROM clock_timestamp()) < $2::bigint",
+        )
+        .bind(_actual_command_id).bind(expires)
+        .execute(&mut *tx).await
+        .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+        if linked.rows_affected() != 1 {
+            return Err(ExecuteWorkflowTransitionError::StorageError(
+                "work item confirmation expired or closure inconsistent".into(),
+            ));
+        }
+    }
+
     // Step 19: Commit
     // ---------------------------------------------------------------
     // CTR-CIR-003: total admission-through-commit is bounded to 5 seconds —

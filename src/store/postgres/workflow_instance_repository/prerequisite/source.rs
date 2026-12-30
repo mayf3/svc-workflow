@@ -57,7 +57,28 @@ pub(super) async fn evaluate(
  JOIN workflow_context_revisions cr ON cr.context_revision_id=e.context_revision_id AND cr.workflow_instance_id=wi.workflow_instance_id
  JOIN workflow_transition_definitions t ON t.transition_id::text=e.event_data->>'transition_definition_id' AND t.definition_version_id=wi.definition_version_id AND t.source_node_id=sv.node_id AND t.target_node_id=tv.node_id AND t.transition_effect::text=e.transition_effect::text
  JOIN workflow_submissions s ON s.submission_id=e.submission_id AND s.workflow_instance_id=wi.workflow_instance_id AND s.source_node_visit_id=sv.node_visit_id AND s.context_revision_id=cr.context_revision_id AND s.author_principal_id=e.actor_principal_id AND s.transition_id=t.transition_id
- JOIN workflow_command_receipts receipt ON receipt.command_id=e.command_id AND receipt.principal_id=e.actor_principal_id AND receipt.receipt_status='COMPLETED' AND receipt.response_status BETWEEN 200 AND 299 AND ((e.event_type='WORKFLOW_TRANSITION_COMMITTED' AND receipt.command_type='EXECUTE_WORKFLOW_TRANSITION') OR (e.event_type='WORKFLOW_CONTEXT_REVISED_AND_TRANSITION_COMMITTED' AND receipt.command_type='REVISE_CONTEXT_AND_TRANSITION'))
+ JOIN workflow_command_receipts receipt ON receipt.command_id=e.command_id AND receipt.principal_id=e.actor_principal_id AND receipt.receipt_status='COMPLETED' AND receipt.response_status BETWEEN 200 AND 299 AND (
+    (e.event_type='WORKFLOW_TRANSITION_COMMITTED' AND (
+      receipt.command_type='EXECUTE_WORKFLOW_TRANSITION' OR (
+       receipt.command_type='SUBMIT_HUMAN_WORK_ITEM' AND EXISTS (
+        SELECT FROM workflow_human_work_item_commands h
+        JOIN workflow_activations a ON a.activation_id=h.successful_activation_id
+        JOIN workflow_activation_closures ac ON ac.activation_id=a.activation_id
+        WHERE h.command_id=receipt.command_id AND h.domain_id=wi.domain_id
+          AND h.activation_id=a.activation_id AND h.transition_id=t.transition_id
+          AND a.activation_kind='HUMAN_WORK_ITEM' AND a.workflow_instance_id=wi.workflow_instance_id
+          AND a.node_visit_id=sv.node_visit_id AND a.owner_principal_id=receipt.principal_id
+          AND ac.command_id=receipt.command_id AND ac.closure_reason='TRANSITIONED'
+          AND ac.event_id=e.event_id AND receipt.response_body->>'submissionId'=s.submission_id::text
+          AND receipt.response_body->>'sourceNodeVisitId'=sv.node_visit_id::text
+          AND receipt.response_body->>'currentNodeVisitId'=tv.node_visit_id::text
+          AND receipt.response_body->>'workflowInstanceId'=wi.workflow_instance_id::text
+          AND receipt.response_body->>'eventSequence'=e.event_sequence::text
+          AND receipt.response_body->>'workflowStateVersion'=e.new_workflow_state_version::text
+       )
+      )
+    )) OR (e.event_type='WORKFLOW_CONTEXT_REVISED_AND_TRANSITION_COMMITTED' AND receipt.command_type='REVISE_CONTEXT_AND_TRANSITION')
+ )
  WHERE wi.workflow_instance_id=$1 AND wi.definition_version_id=$2 AND t.transition_id=$3 AND e.event_type IN ('WORKFLOW_TRANSITION_COMMITTED','WORKFLOW_CONTEXT_REVISED_AND_TRANSITION_COMMITTED') AND sv.assignee_principal_id=e.actor_principal_id AND e.from_node_id=sv.node_id AND e.to_node_id=tv.node_id AND tv.entered_by_transition_id=t.transition_id").bind(r.workflow_instance_id).bind(r.definition_version_id).bind(r.transition_id).fetch_all(&mut **tx).await.map_err(storage)?;
     if proofs.len() == 1 {
         let p = &proofs[0];
