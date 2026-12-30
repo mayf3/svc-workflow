@@ -16,6 +16,27 @@ CREATE TABLE workflow_human_work_item_grants (
             AND expires_at BETWEEN 1 AND 9007199254740991)),
     UNIQUE (domain_id, principal_id, client_id, previous_epoch)
 );
+-- The retired issuer used the domain eligibility epoch as the grant epoch.
+-- 0037 preserves the high-water mark even across domain deletion. Under the
+-- publication barrier, fence off the entire old namespace before first use.
+DO $$
+DECLARE old_max bigint;
+BEGIN
+    PERFORM workflow_m5_writer(NULL::uuid);
+    IF EXISTS (SELECT FROM domain_role_bindings
+               WHERE starts_with(role_key, 'workflow.work_item.read:')
+                  OR starts_with(role_key, 'workflow.work_item.submit:')) THEN
+        RAISE EXCEPTION 'retired work item roles remain';
+    END IF;
+    SELECT COALESCE(max(eligibility_epoch), 1) INTO old_max FROM workflow_m5_epochs;
+    IF old_max >= 9007199254740991 THEN
+        RAISE EXCEPTION 'work item authority epoch exhausted';
+    END IF;
+    PERFORM setval(pg_get_serial_sequence('workflow_human_work_item_grants','grant_epoch'),
+                   old_max, true);
+END
+$$;
+
 CREATE INDEX workflow_human_work_item_grants_current
     ON workflow_human_work_item_grants(domain_id, principal_id, client_id, grant_epoch DESC);
 

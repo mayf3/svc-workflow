@@ -172,7 +172,9 @@ impl Job {
 
 // This job requires the protected Unix primary profile. The shared TCP suite
 // must never grant its application database user access to pg_control_system.
-#[tokio::test]
+// CLI calls block the test thread. The pool must be free to finish the
+// asynchronous rollback of the previous denied HTTP view concurrently.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the isolated primary Unix socket"]
 async fn installed_cli_primary_cas_and_original_key() {
     let options = common::test_database_url()
@@ -231,7 +233,26 @@ async fn installed_cli_primary_cas_and_original_key() {
         bad[field] = val;
         assert!(job.run(&bad, true).is_none());
     }
+    let jwks = common::MockJwksServer::start().await;
+    let app = paired(domain, &pool, &jwks.url, Some("test-client"), None);
+    let mut c = Case {
+        pool: pool.clone(),
+        jwks,
+        app,
+        actor: recipient,
+        domain,
+        epoch: 1,
+    };
+    let list = format!("{ROOT}?domainId={domain}&limit=1");
+    let legacy = c.token(WRITE);
     let first = job.run(&req, true).expect("approved CLI grant");
+    c.epoch = first["grantEpoch"].as_i64().unwrap();
+    assert!(c.epoch > 1);
+    assert_eq!(work_item_get(c.app.clone(), &list, &legacy).await.0, 403);
+    assert_eq!(
+        work_item_get(c.app.clone(), &list, &c.token(WRITE)).await.0,
+        200
+    );
     assert_eq!(Some(first.clone()), job.run(&req, true));
     let mut other = req.clone();
     other["permission"] = json!("read");
@@ -265,7 +286,40 @@ async fn installed_cli_primary_cas_and_original_key() {
         .await
         .unwrap();
     assert!(job.run(&new("submit", epoch), true).is_none());
-    assert!(job.run(&new("read", revoked), true).is_some());
+    let mut short = new("read", revoked);
+    let expires = chrono::Utc::now().timestamp() + 4;
+    short["expiresAt"] = json!(expires);
+    let active = job.run(&short, true).unwrap();
+    let expiring = active["grantEpoch"].as_i64().unwrap();
+    c.epoch = expiring;
+    let mut claims = c.claims();
+    claims["exp"] = json!(expires);
+    claims["scope"] = json!(READ);
+    let old = c.sign(&claims);
+    assert_eq!(work_item_get(c.app.clone(), &list, &old).await.0, 200);
+    while chrono::Utc::now().timestamp() < expires {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(work_item_get(c.app.clone(), &list, &old).await.0, 401);
+    let expired_epoch = c.token(READ);
+    assert_eq!(
+        work_item_get(c.app.clone(), &list, &expired_epoch).await.0,
+        403
+    );
+    assert_eq!(job.run(&short, true), Some(active));
+    assert!(job.run(&new("read", revoked), true).is_none());
+    c.epoch = job.run(&new("read", expiring), true).unwrap()["grantEpoch"]
+        .as_i64()
+        .unwrap();
+    assert!(c.epoch > expiring);
+    assert_eq!(
+        work_item_get(c.app.clone(), &list, &expired_epoch).await.0,
+        403
+    );
+    assert_eq!(
+        work_item_get(c.app.clone(), &list, &c.token(READ)).await.0,
+        200
+    );
     let after: (i64, i64, i64) = sqlx::query_as(
         "SELECT
         (SELECT count(*) FROM domain_role_bindings WHERE principal_id=$1),
@@ -277,7 +331,7 @@ async fn installed_cli_primary_cas_and_original_key() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(after, (0, 4, 4));
+    assert_eq!(after, (0, 5, 5));
     assert!(
         sqlx::query("DELETE FROM workflow_human_work_item_grants WHERE principal_id=$1")
             .bind(recipient)
