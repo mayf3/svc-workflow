@@ -1,7 +1,14 @@
 ---
 spec_id: SVC_WORKFLOW_HUMAN_WORK_ITEM_RECEIPTS_V1
 title: 真人任务的本人读取、一次提交与原键查回
-status: proposed
+status: accepted
+accepted_by: "mayf3"
+accepted_date: "2026-12-30"
+accepted_at: "2026-12-30T05:41:06+00:00"
+accepted_proposal_head: 0496f8e540883ffc4e7761da81ae6d825aa172a3
+accepted_proposal_spec_sha256: db658b77f7255fd7eb08ab65e10af19668b9406bc125c5ba741910a57056dc5c
+integration_base: 4dd2ff8d896aa82cb431f1c851c8f0d7c81401fa
+acceptance_scope: "Effective only on main after independent final-head review and passing CI. No deployment or external dispatch."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
