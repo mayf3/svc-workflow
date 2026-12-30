@@ -14,6 +14,17 @@ type PgPool = sqlx::PgPool;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A protected maintenance job must never load an ambient .env, run
+    // migrations, spawn workers, or start either network listener.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("work-item-grant")) {
+        use svc_workflow::store::postgres::workflow_instance_repository::run_work_item_grant_job;
+        if std::env::args_os().count() != 2 {
+            return Err("unexpected grant arguments".into());
+        }
+        let result = run_work_item_grant_job().await?;
+        println!("{result}");
+        return Ok(());
+    }
     dotenvy::dotenv().ok();
 
     tracing_subscriber::fmt()
@@ -71,6 +82,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let m5 = http::m5_channel::configured().await?;
     let work_item = http::work_item_channel::configured().await?;
+    let issuer = http::work_item_channel::configured_issuer(work_item.as_ref()).await?;
+    let proof_state = state.clone();
     let app = http::router(state, &config);
 
     // CTR-WTE-008: shadow observation runs even when all delivery channels
@@ -110,6 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         result = std::future::IntoFuture::into_future(ordinary) => result?,
         result = serve_m5 => result?,
         result = http::work_item_channel::serve(work_item, protected) => result?,
+        result = http::work_item_channel::serve_issuer(issuer, proof_state) => result?,
     }
 
     Ok(())

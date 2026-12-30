@@ -1,5 +1,11 @@
 //! CTR-HWI-001..005 through the HTTP router, JWKS and migrated primary.
 use super::*;
+#[cfg(unix)]
+#[path = "human_grant.rs"]
+mod grants;
+#[cfg(unix)]
+#[path = "human_issuer.rs"]
+mod issuer;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 
 const ROOT: &str = "/internal/v1/human-work-items";
@@ -55,32 +61,48 @@ async fn work_item_get(app: axum::Router, path: &str, token: &str) -> (u16, Valu
     (status, serde_json::from_slice(&bytes).unwrap_or(json!({})))
 }
 
+// Seed the same immutable authority rows the maintenance job writes.
+// The real protected CLI is exercised separately on a Unix-socket primary.
+async fn grant_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+    principal: Uuid,
+    permission: &str,
+) -> i64 {
+    let cmd = Uuid::new_v4();
+    sqlx::query("INSERT INTO workflow_command_receipts
+        (command_id,principal_id,idempotency_key,command_type,request_hash,receipt_status,response_status,response_body,response_digest)
+        VALUES ($1,$2,$1::uuid::text,'MANAGE_HUMAN_WORK_ITEM_GRANT',repeat('a',64),'COMPLETED',200,'{}',repeat('b',64))")
+        .bind(cmd).bind(principal).execute(&mut **tx).await.unwrap();
+    sqlx::query("SELECT workflow_m5_writer($1)")
+        .bind(domain)
+        .execute(&mut **tx)
+        .await
+        .unwrap();
+    sqlx::query_scalar("INSERT INTO workflow_human_work_item_grants
+           (command_id,domain_id,principal_id,client_id,previous_epoch,eligibility_epoch,permission,expires_at)
+           SELECT $1,$2,$3,'test-client',
+               COALESCE((SELECT max(grant_epoch) FROM workflow_human_work_item_grants
+                   WHERE domain_id=$2 AND principal_id=$3 AND client_id='test-client'),0),
+               eligibility_epoch,$4,CASE WHEN $4='revoke' THEN NULL ELSE $5::bigint END
+           FROM workflow_m5_epochs WHERE domain_id=$2 RETURNING grant_epoch")
+        .bind(cmd).bind(domain).bind(principal).bind(permission)
+        .bind(chrono::Utc::now().timestamp()+900).fetch_one(&mut **tx).await.unwrap()
+}
+async fn grant(pool: &PgPool, domain: Uuid, principal: Uuid, permission: &str) -> i64 {
+    let mut tx = pool.begin().await.unwrap();
+    let epoch = grant_tx(&mut tx, domain, principal, permission).await;
+    tx.commit().await.unwrap();
+    epoch
+}
+
 impl Case {
     async fn new() -> Self {
         let pool = common::create_pool().await;
         let jwks = common::MockJwksServer::start().await;
         let (actor, domain) = common::seed_principal_domain_with_owner(&pool).await;
         let app = paired(domain, &pool, &jwks.url, Some("test-client"), None);
-        for scope in ["read", "submit"] {
-            sqlx::query(
-                "INSERT INTO domain_role_bindings
-                 (binding_id,domain_id,principal_id,role_key,enabled) VALUES ($1,$2,$3,$4,true)",
-            )
-            .bind(Uuid::new_v4())
-            .bind(domain)
-            .bind(actor)
-            .bind(format!("workflow.work_item.{scope}:test-client"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        let epoch = sqlx::query_scalar(
-            "SELECT eligibility_epoch FROM workflow_m5_epochs WHERE domain_id=$1",
-        )
-        .bind(domain)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let epoch = grant(&pool, domain, actor, "submit").await;
         Self {
             pool,
             jwks,
@@ -565,11 +587,9 @@ async fn two_writers_one_closure_and_no_cross_command_or_cross_domain_replay() {
         assert_eq!(reply.1["status"], reply.0);
         assert_eq!(c.request(&c.app, req, &token, true).await, (200, reply.1));
     }
-    sqlx::query("UPDATE domain_role_bindings SET enabled=false WHERE principal_id=$1 AND role_key='workflow.work_item.read:test-client'")
-        .bind(c.actor).execute(&c.pool).await.unwrap();
+    grant(&c.pool, c.domain, c.actor, "revoke").await;
     assert_eq!(c.request(&c.app, &s, &token, true).await.0, 403);
-    sqlx::query("UPDATE domain_role_bindings SET enabled=true WHERE principal_id=$1 AND role_key='workflow.work_item.read:test-client'")
-        .bind(c.actor).execute(&c.pool).await.unwrap();
+    grant(&c.pool, c.domain, c.actor, "read").await;
     assert_eq!(c.request(&c.app, &s, &token, true).await.0, 403);
 }
 
@@ -703,15 +723,7 @@ async fn rollback_allows_receipt_reads_and_refuses_new_confirmations() {
     );
     // A real second read grant for the same subject does not move the receipt.
     let (_, different) = common::seed_principal_domain_with_owner(&c.pool).await;
-    sqlx::query("INSERT INTO domain_role_bindings
-         (binding_id,domain_id,principal_id,role_key,enabled) VALUES ($1,$2,$3,'workflow.work_item.read:test-client',true)")
-        .bind(Uuid::new_v4()).bind(different).bind(c.actor).execute(&c.pool).await.unwrap();
-    let epoch: i64 =
-        sqlx::query_scalar("SELECT eligibility_epoch FROM workflow_m5_epochs WHERE domain_id=$1")
-            .bind(different)
-            .fetch_one(&c.pool)
-            .await
-            .unwrap();
+    let epoch = grant(&c.pool, different, c.actor, "read").await;
     let mut current = c.claims();
     current["scope"] = json!(READ);
     current["domain_id"] = json!(different);
@@ -780,8 +792,7 @@ async fn grant_change_serializes_before_submission_and_processing_is_never_taken
     assert_eq!(c.item(id).await, item);
     let other = c.choice(&item, "ADVANCE");
     let mut revoke = c.pool.begin().await.unwrap();
-    sqlx::query("UPDATE domain_role_bindings SET enabled=false WHERE principal_id=$1 AND role_key='workflow.work_item.submit:test-client'")
-        .bind(c.actor).execute(&mut *revoke).await.unwrap();
+    grant_tx(&mut revoke, c.domain, c.actor, "read").await;
     let fut = c.post(&other);
     tokio::pin!(fut);
     assert!(
@@ -1011,12 +1022,7 @@ async fn human_choice_creates_one_eligible_machine_successor_and_never_reissues_
     let mut c = Case::new().await;
     let agent = seed_agent(&c.pool).await;
     seed_domain_member(&c.pool, c.domain, agent).await;
-    c.epoch =
-        sqlx::query_scalar("SELECT eligibility_epoch FROM workflow_m5_epochs WHERE domain_id=$1")
-            .bind(c.domain)
-            .fetch_one(&c.pool)
-            .await
-            .unwrap();
+    c.epoch = grant(&c.pool, c.domain, c.actor, "submit").await;
     let (wf, id) = c
         .seed(
             Some(json!({"humanWorkItem":{"material":"none","submission":null}})),
@@ -1175,12 +1181,7 @@ async fn independently_resolved_question_requires_neither_a_fabricated_answer_no
         }))}
     }).await.unwrap();
     assert_eq!(escalation.workflow_state_version, 3);
-    c.epoch =
-        sqlx::query_scalar("SELECT eligibility_epoch FROM workflow_m5_epochs WHERE domain_id=$1")
-            .bind(c.domain)
-            .fetch_one(&c.pool)
-            .await
-            .unwrap();
+    c.epoch = grant(&c.pool, c.domain, c.actor, "submit").await;
     assert_eq!(c.item(id).await["options"], json!([]));
     actions::resolve_assistance(
         &c.pool,

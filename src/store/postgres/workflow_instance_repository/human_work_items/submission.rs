@@ -258,7 +258,7 @@ pub(crate) async fn submit(
     }
     let expires = actor.expires.min(c.exp);
     let selected = async {
-        let task = projection::tasks(&mut tx, actor, Some(id))
+        let task = projection::tasks(&mut tx, &actor.into(), Some(id))
             .await?
             .pop()
             .ok_or_else(conflict)?;
