@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "project": "通用工作流引擎：定义、版本、实例与节点流转，任务交接、恢复、事件及幂等回执；不定义工作台的业务步骤，不绑定部署端点、实例身份或凭据。",
+  "responsibilities": [
+    {
+      "id": "engine",
+      "statement": "Rust 工作流引擎：定义、版本、实例、节点流转、交接与恢复"
+    },
+    {
+      "id": "sdk",
+      "statement": "供上层工作台调用的 TypeScript SDK 及其构建配置"
+    },
+    {
+      "id": "contracts",
+      "statement": "引擎对外的契约、数据库迁移与连续性保障代码"
+    },
+    {
+      "id": "verification",
+      "statement": "引擎的测试与形式化模型"
+    },
+    {
+      "id": "operations",
+      "statement": "发布、金丝雀与治理校验脚本；只读或只写经授权的运行状态，不承载业务流程定义"
+    },
+    {
+      "id": "records",
+      "statement": "本仓的 Spec、变更记录、架构、证据与报告"
+    },
+    {
+      "id": "governance",
+      "statement": "本仓采用的治理分发与本地声明"
+    },
+    {
+      "id": "community",
+      "statement": "社区健康文件与 CI"
+    },
+    {
+      "id": "entrypoints",
+      "statement": "入口、边界说明、构建清单与版本锁文件"
+    }
+  ],
+  "non_goals": [
+    "定义工作台的业务步骤或替工作台验收产物",
+    "指定部署端点、实例身份或凭据"
+  ],
+  "scope_roots": [
+    {
+      "path": ".",
+      "kind": "units"
+    },
+    {
+      "path": "docs",
+      "kind": "docs"
+    }
+  ],
+  "entrypoint_owner": "entrypoints",
+  "units": [
+    {
+      "path": ".agents",
+      "owner": "governance"
+    },
+    {
+      "path": ".env.example",
+      "owner": "entrypoints"
+    },
+    {
+      "path": ".github",
+      "owner": "community"
+    },
+    {
+      "path": ".gitignore",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "AGENTS.md",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "Cargo.lock",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "Cargo.toml",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "PRODUCT-BOUNDARY.md",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "README.md",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "build.rs",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "continuity",
+      "owner": "contracts"
+    },
+    {
+      "path": "contracts",
+      "owner": "contracts"
+    },
+    {
+      "path": "docker-compose.yml",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "docs",
+      "owner": "records"
+    },
+    {
+      "path": "formal",
+      "owner": "verification"
+    },
+    {
+      "path": "migrations",
+      "owner": "contracts"
+    },
+    {
+      "path": "package-lock.json",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "package.json",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "scripts",
+      "owner": "operations"
+    },
+    {
+      "path": "sdk",
+      "owner": "sdk"
+    },
+    {
+      "path": "src",
+      "owner": "engine"
+    },
+    {
+      "path": "tests",
+      "owner": "verification"
+    },
+    {
+      "path": "tools",
+      "owner": "operations"
+    },
+    {
+      "path": "tsconfig.sdk.json",
+      "owner": "entrypoints"
+    },
+    {
+      "path": "docs/architecture",
+      "owner": "architecture"
+    },
+    {
+      "path": "docs/archive",
+      "owner": "archive"
+    },
+    {
+      "path": "docs/changes",
+      "owner": "change"
+    },
+    {
+      "path": "docs/contracts",
+      "owner": "contract"
+    },
+    {
+      "path": "docs/evidence",
+      "owner": "evidence"
+    },
+    {
+      "path": "docs/investigations",
+      "owner": "investigation"
+    },
+    {
+      "path": "docs/product",
+      "owner": "product"
+    },
+    {
+      "path": "docs/reports",
+      "owner": "assurance"
+    },
+    {
+      "path": "docs/runbooks",
+      "owner": "guide"
+    },
+    {
+      "path": "docs/specs",
+      "owner": "authority"
+    }
+  ],
+  "legacy": [
+    {
+      "path": "BRIEF-1359-OUTBOX.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "BRIEF-H06-MANIFEST.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "BRIEF-H06-TIER2-R2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "BRIEF-H06-TIER2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "PREFLIGHT-H06-MANIFEST-R2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "PREFLIGHT-H06-TIER2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "RECEIPT-1359-OUTBOX.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "RECEIPT-H06-MANIFEST-R2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "REVIEW-1359-OUTBOX.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "REVIEW-H06-TIER2-R2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "REVIEW-H06-TIER2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "STOPPED-1359-OUTBOX.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "STOPPED-H06-TIER2-R2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "STOPPED-H06-TIER2.md",
+      "reason": "交付记录（BRIEF/REVIEW/STOPPED/PREFLIGHT）散落在仓根；应进 docs/changes 家，待归档或迁移后删除本条"
+    },
+    {
+      "path": "SVC-INTEGRATION-RECEIPT.md",
+      "reason": "说明或报告散落在仓根；应进 docs/ 对应的家，待迁移后删除本条"
+    },
+    {
+      "path": "WORKFLOW_AGENT_DOMAIN_DISCOVERY_INVESTIGATION_V1_REPORT.md",
+      "reason": "说明或报告散落在仓根；应进 docs/ 对应的家，待迁移后删除本条"
+    },
+    {
+      "path": "docs/DIAGNOSIS_RETURN_422_INVALID_RETURN_REFERENCES.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/R131_LEGACY_SUCCESSOR_HANDOFF.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/R131_V7_CANDIDATE_DESIGN.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-PHASE0-FAILURE-RESPONSIBILITY-BLUEPRINT-V1.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-STAGE2A-PREADOPTION-AUDIT-V1.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-STAGE2B-E2E-READINESS-V1.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-STAGE3-CUTOVER-RECEIPT-FINAL.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-STAGE3-CUTOVER-RUNBOOK-V1.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/WPBC-T7-DOUBLE-ENFORCEMENT-LIVE-PILOT-RECEIPT-20261204.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    },
+    {
+      "path": "docs/deployment",
+      "reason": "操作指南的第二个家：与 docs/runbooks 同为 guide；合并进 runbooks 后删除本条"
+    },
+    {
+      "path": "docs/migration",
+      "reason": "操作指南的第二个家：与 docs/runbooks 同为 guide；合并进 runbooks 后删除本条"
+    },
+    {
+      "path": "docs/return-schema-preflight.md",
+      "reason": "文档散落在 docs/ 顶层、不在任何家中；应按种类迁入对应的家后删除本条"
+    }
+  ],
+  "ignore": []
+}
