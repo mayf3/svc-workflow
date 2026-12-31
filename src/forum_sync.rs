@@ -393,7 +393,11 @@ fn owner_followup_scope(flag: Option<&str>, wake_config_valid: bool) -> Option<F
     if !wake_config_valid {
         return None;
     }
-    let (domain, instance) = flag?.strip_prefix("instance:")?.split_once(':')?;
+    let flag = flag?;
+    if flag.starts_with("technical:") {
+        return FollowupScope::technical(flag);
+    }
+    let (domain, instance) = flag.strip_prefix("instance:")?.split_once(':')?;
     let canonical = |raw: &str| {
         let id = Uuid::parse_str(raw).ok()?;
         (!id.is_nil() && id.to_string() == raw).then_some(id)
@@ -1994,6 +1998,15 @@ async fn deliver_owner_followup_round(
     let body = request.to_json_bytes().map_err(|error| {
         FollowupAttemptFailure::DeterministicStop(error.to_string())
     })?;
+    // A queued batch or token fetch can cross the installation expiry.
+    if forum
+        .owner_followup_scope
+        .is_some_and(|scope| !scope.live_for_send(request.owner_principal_id, chrono::Utc::now()))
+    {
+        return Err(FollowupAttemptFailure::DeterministicStop(
+            "Owner followup installation is no longer eligible".into(),
+        ));
+    }
     let response = forum
         .owner_wake_http
         .post(&url)
@@ -4441,6 +4454,42 @@ mod owner_followup_tests {
         assert!(owner_followup_channel_enabled(Some("1"), true));
         assert!(owner_followup_channel_enabled(Some("true"), true));
         assert!(owner_followup_channel_enabled(Some("TRUE"), true));
+    }
+
+    #[test]
+    fn owner_followup_scope_rejects_incomplete_or_ambiguous_bindings() {
+        let (domain, version, node, owner, scheduler) = (
+            Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(),
+        );
+        let prefix = format!("technical:{domain}:{version}:{node}:{owner}:{scheduler}");
+        let raw = format!("{prefix}:11:1000:2000");
+        assert!(!owner_followup_channel_enabled(Some(&raw), true));
+        assert_eq!(owner_followup_scope(Some(&raw), false), None);
+        let pin = owner_followup_scope(Some(&raw), true).unwrap();
+        assert!(matches!(pin, FollowupScope::Technical(_)));
+        let at = |ms| chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        assert!(!pin.live_for_send(owner, at(999)));
+        assert!(pin.live_for_send(owner, at(1000)));
+        assert!(!pin.live_for_send(scheduler, at(1001)));
+        assert!(!pin.live_for_send(owner, at(2000)));
+        for bad in [
+            prefix.to_string(),
+            raw.replace(&scheduler.to_string(), &owner.to_string()),
+            raw.replace(&domain.to_string(), &Uuid::nil().to_string()),
+            raw.replace(&version.to_string(), &version.simple().to_string()),
+            raw.replace(&node.to_string(), ""),
+            format!("{raw}:"),
+            format!("{prefix}:11:2000:2000"),
+            format!("{prefix}:0:1000:2000"),
+            format!("{prefix}:11:-1:2000"),
+            format!("{prefix}:9007199254740992:10:20"),
+            format!("{prefix}:11:01000:2000"),
+            format!("{prefix}:11:1000:253402300800000"),
+            format!(" {raw}"),
+            format!("{raw}\n"),
+        ] {
+            assert_eq!(owner_followup_scope(Some(&bad), true), None, "{bad}");
+        }
     }
 
     #[test]

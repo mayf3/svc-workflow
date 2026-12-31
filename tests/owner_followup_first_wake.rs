@@ -9,7 +9,7 @@ mod helpers;
 use std::time::Duration;
 
 use helpers::{insert_open_case, request_case, setup};
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::PgPool;
 use svc_workflow::application::provisioning::replace_owner;
 use svc_workflow::domain::ids::{DomainId, PrincipalId};
 use svc_workflow::domain::provisioning::ReplaceOwnerCommand;
@@ -21,38 +21,9 @@ use svc_workflow::store::postgres::owner_followup::{
 };
 use uuid::Uuid;
 
-// Offset only the worker's database clock in this fresh SQLx database. The
-// Case timestamps and immutable follow-up records remain untouched.
-async fn worker_clock(pool: &PgPool, minutes: i32) -> PgPool {
-    sqlx::raw_sql(
-        "CREATE SCHEMA IF NOT EXISTS test_clock;
-         CREATE OR REPLACE FUNCTION test_clock.clock_timestamp()
-         RETURNS timestamptz VOLATILE LANGUAGE SQL AS $$
-           SELECT pg_catalog.clock_timestamp()
-                + current_setting('test_clock.offset_minutes')::int * interval '1 minute'
-         $$;",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
-    PgPoolOptions::new()
-        .max_connections(1)
-        .after_connect(move |conn, _| {
-            Box::pin(async move {
-                sqlx::query(
-                    "SELECT set_config('search_path','test_clock,pg_catalog,public',false),
-                                 set_config('test_clock.offset_minutes',$1,false)",
-                )
-                .bind(minutes.to_string())
-                .execute(conn)
-                .await?;
-                Ok(())
-            })
-        })
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .unwrap()
-}
+#[path = "common/followup_clock.rs"]
+mod followup_clock;
+use followup_clock::worker_clock;
 
 #[sqlx::test]
 async fn first_wake_in_flight_does_not_block_handoff_or_spend_a_round(pool: PgPool) {

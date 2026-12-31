@@ -13,14 +13,14 @@ use tokio::sync::{mpsc, Notify};
 
 /// Only owner wakes can be sent. The receiver reads the first complete request
 /// but withholds its response past the real sender timeout.
-async fn receiver() -> (
+pub(super) async fn receiver(hold_first: bool) -> (
     String,
     mpsc::UnboundedReceiver<Value>,
     tokio::task::JoinHandle<()>,
 ) {
     let (capture, observed) = mpsc::unbounded_channel();
     let release = Arc::new(Notify::new());
-    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(hold_first));
     let app = Router::new()
         .route(
             "/oauth/token",
@@ -59,7 +59,7 @@ async fn receiver() -> (
     (base, observed, server)
 }
 
-fn wake_client(base: &str) -> ForumClient {
+pub(super) fn wake_client(base: &str) -> ForumClient {
     let config = OutboxReconcilerConfig {
         forum: None,
         kick: None,
@@ -211,7 +211,7 @@ async fn lost_escalation_reply_keeps_one_owner_wake() {
             "workflowStateVersion": 2, "eventSequence": 2
         })
     );
-    let (base, mut observed, receiver_task) = receiver().await;
+    let (base, mut observed, receiver_task) = receiver(true).await;
     // Cut 2. The receiver observed the exact committed payload. Without an
     // ACK the durable wake remains pending even though the command succeeded.
     let client = wake_client(&base);

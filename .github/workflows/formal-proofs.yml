@@ -92,6 +92,15 @@ jobs:
           cargo test --locked --lib -- workflow_instance_repository::sealed_wake:: --test-threads=1
           cargo test --locked --test 49_assistance_decision_handoff_v1 -- \
             end_to_end_assistance_decision_handoff_v1_contract --exact --test-threads=1
+          cargo test --locked --lib -- forum_sync::owner_followup_tests:: --test-threads=1
+          DATABASE_URL="$TEST_DATABASE_URL" cargo test --locked --test owner_followup_first_wake -- --test-threads=1
+          DATABASE_URL="$TEST_DATABASE_URL" cargo test --locked --test 36_execution_control_v1 -- \
+            bound_followup:: --test-threads=1 | tee "$root/followup.log"
+          for case_name in future_cases_use_one_binding_and_recheck_each_named_revision \
+            authority_is_bounded_on_each_pass_and_before_claim \
+            copying_policy_support_does_not_turn_a_voluntary_request_into_exhaustion; do
+            grep -Fq "test bound_followup::$case_name ... ok" "$root/followup.log"
+          done
           case_name='escalation_receipt::lost_escalation_reply_keeps_one_owner_wake'
           cargo test --locked --test 36_execution_control_v1 -- "$case_name" --exact --test-threads=1 | tee "$root/receipt.log"
           grep -Fq "test $case_name ... ok" "$root/receipt.log"
