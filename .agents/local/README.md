@@ -36,6 +36,14 @@ SVC_WORKFLOW_ARCHITECTURE_V0_4_13
 
 # === Active Governing Implementation & Refinement Authorities ===
 
+SVC_WORKFLOW_TRANSITION_INPUT_ADMISSION_V1
+  path: docs/specs/SVC_WORKFLOW_TRANSITION_INPUT_ADMISSION_V1.md
+  kind: implementation_spec
+  status: accepted (effective on main only)
+  implementation_authority: contracts
+  production_apply_authority: none
+  accepted_proposal_head: c1348c747b897996a1275556aaab6c6ac3566a11
+
 SVC_WORKFLOW_SEALED_WAKE_V1
   path: docs/specs/SVC_WORKFLOW_SEALED_WAKE_V1.md
   kind: implementation_spec

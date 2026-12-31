@@ -1,7 +1,13 @@
 ---
 spec_id: SVC_WORKFLOW_TRANSITION_INPUT_ADMISSION_V1
 title: Ordinary transition input validation before durable command admission
-status: proposed
+status: accepted
+accepted_by: "Root under delegated repository maintenance authority from mayf3"
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-31T13:17:32+00:00"
+accepted_proposal_head: c1348c747b897996a1275556aaab6c6ac3566a11
+accepted_proposal_spec_sha256: 52bd25501eabcc9c7cad2af98cf534278c80f92978f797076b3b8949fe64d01a
+acceptance_scope: "Effective only after independent final-head clearance, passing checks and merge to main. No production activation or historical changes."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
