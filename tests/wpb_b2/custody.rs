@@ -279,3 +279,214 @@ async fn closed_write_gate_observes_without_taking_over_or_spending() {
     assert_eq!(budget(&pool, r.workflow_instance_id).await, 1);
     assert_eq!(budget(&pool, w.workflow_instance_id).await, 1);
 }
+
+use svc_workflow::store::postgres::human_inbox::{list_actionable_human_items, Reader};
+
+async fn spent_gate(
+    gate: serde_json::Value,
+    effect: EffectEvidence,
+) -> (PgPool, ResponsibilityRegistration, Uuid, Uuid, Uuid) {
+    let pool = common::create_pool().await;
+    let (_, domain) = common::seed_principal_domain_with_owner(&pool).await;
+    let creator = seed_agent(&pool).await;
+    seed_domain_member(&pool, domain, creator).await;
+    let definition = seed_v1_entry(&pool, domain, creator, None, None, None, Some(gate)).await;
+    let (id, visit, _) = create_v1_instance(&pool, creator, domain, definition.0).await;
+    let activation: Uuid = sqlx::query_scalar(
+        "SELECT activation_id FROM workflow_activations
+         WHERE workflow_instance_id=$1 AND node_visit_id=$2 AND activation_kind='DISPATCH_INTENT'",
+    )
+    .bind(id)
+    .bind(visit)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut first = registration(id, visit, EffectEvidence::TrustedNotExecuted);
+    first.dispatch_intent_id = Some(activation);
+    let record = insert(&pool, &first).await;
+    for _ in 0..2 {
+        assert!(responsibility_chain::rewind_original_eligibility(
+            &pool,
+            record,
+            "caller",
+            Uuid::new_v4()
+        )
+        .await
+        .unwrap());
+    }
+    assert_eq!(budget(&pool, id).await, 0);
+    // A distinct outstanding operation. Exhaustion on its own is not a deadline.
+    let mut second = registration(id, visit, effect);
+    second.original_op_key = format!("op:{}", Uuid::new_v4());
+    second.dispatch_intent_id = Some(activation);
+    let pending = insert(&pool, &second).await;
+    (pool, second, pending, creator, domain)
+}
+
+fn gate_metadata(enabled: Value) -> Value {
+    serde_json::json!({"human_gate":enabled, "surface":"personal_workbench"})
+}
+
+#[tokio::test]
+async fn exhausted_visit_reuses_only_its_published_creator_gate() {
+    let (pool, r, pending, actor, domain) = spent_gate(
+        gate_metadata(Value::Bool(true)),
+        EffectEvidence::TrustedNotExecuted,
+    )
+    .await;
+    let id = r.workflow_instance_id;
+    let reader = Reader::Agent {
+        actor,
+        domain: Some(domain),
+    };
+    let before_due = responsibility_worker::tick_with_gate(&pool, false).await;
+    let page = list_actionable_human_items(&pool, reader, 10, 0, None)
+        .await
+        .unwrap();
+    assert_eq!(page.total_items, 1);
+    let item = &page.items[0];
+    assert_eq!(
+        item.item_key,
+        format!("human-gate:{}", r.node_visit_id.unwrap())
+    );
+    assert!(!before_due.exhaustion_routes.unwrap().contains(item));
+    expire(&pool, pending).await;
+    let before = state(&pool, pending).await;
+    let (a, b) = tokio::join!(
+        responsibility_worker::tick_with_gate(&pool, false),
+        responsibility_worker::tick_with_gate(&pool, true)
+    );
+    for result in [a, b] {
+        assert_eq!(result.errors, 0);
+        assert!(result.exhaustion_routes.unwrap().contains(item));
+    }
+    let page2 = list_actionable_human_items(&pool, reader, 10, 0, None)
+        .await
+        .unwrap();
+    assert_eq!(page2.total_items, 1);
+    assert_eq!(page2.snapshot_id, page.snapshot_id);
+    assert_eq!(state(&pool, pending).await, before);
+    assert_eq!(budget(&pool, id).await, 0);
+    assert!(wake_keys(&pool, id).await.is_empty());
+    assert_eq!(holder(&pool, id).await.3, "RECOVERY_EXHAUSTED");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM workflow_assistance_cases WHERE workflow_instance_id=$1"
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    // The projection confers no authority to a different reader, nor to a stale one.
+    let other = seed_agent(&pool).await;
+    let wrong = Reader::Agent {
+        actor: other,
+        domain: Some(domain),
+    };
+    assert_eq!(
+        list_actionable_human_items(&pool, wrong, 10, 0, None)
+            .await
+            .unwrap()
+            .total_items,
+        0
+    );
+    common::set_principal_enabled(&pool, actor, false).await;
+    assert!(list_actionable_human_items(&pool, reader, 10, 0, None)
+        .await
+        .is_err());
+    assert!(!responsibility_worker::tick_with_gate(&pool, false)
+        .await
+        .exhaustion_routes
+        .unwrap()
+        .contains(item));
+}
+
+#[tokio::test]
+async fn exhausted_without_a_declared_gate_retains_responsibility() {
+    let (pool, r, pending, actor, domain) = spent_gate(
+        gate_metadata(Value::String("true".to_owned())),
+        EffectEvidence::TrustedNotExecuted,
+    )
+    .await;
+    let reader = Reader::Agent {
+        actor,
+        domain: Some(domain),
+    };
+    let before = responsibility_worker::tick_with_gate(&pool, false)
+        .await
+        .exhaustion_routes
+        .unwrap();
+    expire(&pool, pending).await;
+    let held = state(&pool, pending).await;
+    let after = responsibility_worker::tick_with_gate(&pool, false)
+        .await
+        .exhaustion_routes
+        .unwrap();
+    assert_eq!(after.missing_gate, before.missing_gate + 1);
+    assert_eq!(
+        list_actionable_human_items(&pool, reader, 10, 0, None)
+            .await
+            .unwrap()
+            .total_items,
+        0
+    );
+    assert_eq!(state(&pool, pending).await, held);
+    assert_eq!(
+        holder(&pool, r.workflow_instance_id).await.3,
+        "RECOVERY_EXHAUSTED"
+    );
+}
+
+#[tokio::test]
+async fn zero_credit_is_not_proof_of_exhaustion_or_permission() {
+    for legacy in [true, false] {
+        let evidence = if legacy {
+            EffectEvidence::TrustedNotExecuted
+        } else {
+            EffectEvidence::EffectUnknown
+        };
+        let (pool, r, pending, actor, domain) =
+            spent_gate(gate_metadata(Value::Bool(true)), evidence).await;
+        let id = r.workflow_instance_id;
+        if legacy {
+            sqlx::query("DELETE FROM workflow_custody_credit WHERE workflow_instance_id=$1")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let reader = Reader::Agent {
+            actor,
+            domain: Some(domain),
+        };
+        let before = responsibility_worker::tick_with_gate(&pool, false)
+            .await
+            .exhaustion_routes
+            .unwrap();
+        expire(&pool, pending).await;
+        let routes = responsibility_worker::tick_with_gate(&pool, false)
+            .await
+            .exhaustion_routes
+            .unwrap();
+        let page = list_actionable_human_items(&pool, reader, 10, 0, None)
+            .await
+            .unwrap();
+        assert_eq!(page.total_items, 1);
+        assert!(!routes.contains(&page.items[0]));
+        assert_eq!(
+            holder(&pool, id).await.3,
+            if legacy {
+                "RECOVERY_EXHAUSTED"
+            } else {
+                "RECONCILE"
+            }
+        );
+        assert_eq!(
+            routes.missing_credit,
+            before.missing_credit + i64::from(legacy)
+        );
+        assert_eq!(budget(&pool, id).await, 0);
+    }
+}

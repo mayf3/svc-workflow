@@ -15,7 +15,7 @@ const VISIT: &str = "
        AND n.node_type <> 'TERMINAL' AND NOT w.cancelled AND w.archived_at IS NULL";
 
 #[derive(sqlx::FromRow)]
-struct Gate {
+pub(super) struct Gate {
     domain_id: Uuid,
     workflow_instance_id: Uuid,
     workflow_state_version: i32,
@@ -23,6 +23,47 @@ struct Gate {
     display_name: String,
     instructions: Option<String>,
     options: sqlx::types::Json<Vec<ActionableOptionView>>,
+}
+
+// The inbox and recovery worker resolve exactly the same published obligation.
+// The reader still supplies its authenticated actor and optional domain.
+pub(super) fn creator_select() -> String {
+    format!(
+        "SELECT w.domain_id, w.definition_version_id, w.workflow_instance_id, w.workflow_state_version,
+                v.node_visit_id, n.display_name, n.instructions,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                     'option_id', t.transition_key, 'label', t.display_name,
+                     'consequence', format('执行工作流转换 %s (%s)', t.transition_key, t.transition_effect),
+                     'transition_definition_id', t.transition_id, 'transition_effect', t.transition_effect)
+                     ORDER BY t.transition_key COLLATE \"C\")
+                   FROM workflow_transition_definitions t
+                   JOIN workflow_node_definitions dest ON dest.node_id=t.target_node_id
+                        AND dest.definition_version_id=t.definition_version_id
+                  WHERE t.source_node_id=n.node_id AND t.definition_version_id=w.definition_version_id),
+                  '[]'::jsonb) AS options
+         {VISIT}
+         JOIN principals creator ON creator.principal_id=w.created_by_principal_id
+           AND creator.principal_type='AGENT' AND creator.enabled
+         WHERE w.created_by_principal_id=v.assignee_principal_id
+           AND n.assignee_ref_type='WORKFLOW_CREATOR'
+           AND n.metadata->'human_gate'='true'::jsonb
+           AND n.metadata->>'surface'='personal_workbench'"
+    )
+}
+
+impl Gate {
+    pub(super) fn key(&self) -> Result<String, ApiError> {
+        if self.display_name.trim().is_empty()
+            || self.options.is_empty()
+            || self
+                .options
+                .iter()
+                .any(|o| o.label.trim().is_empty() || o.option_id.trim().is_empty())
+        {
+            return Err(incomplete());
+        }
+        Ok(format!("human-gate:{}", self.node_visit_id))
+    }
 }
 
 pub(super) async fn creator(
@@ -40,38 +81,18 @@ pub(super) async fn creator(
     .map_err(storage)?
     .ok_or_else(ApiError::forbidden)?;
     let gates = sqlx::query_as::<_, Gate>(&format!(
-        "SELECT w.domain_id, w.workflow_instance_id, w.workflow_state_version,
-                v.node_visit_id, n.display_name, n.instructions,
-                COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                     'option_id', t.transition_key, 'label', t.display_name,
-                     'consequence', format('执行工作流转换 %s (%s)', t.transition_key, t.transition_effect),
-                     'transition_definition_id', t.transition_id, 'transition_effect', t.transition_effect)
-                     ORDER BY t.transition_key COLLATE \"C\")
-                   FROM workflow_transition_definitions t
-                   JOIN workflow_node_definitions dest ON dest.node_id=t.target_node_id
-                        AND dest.definition_version_id=t.definition_version_id
-                  WHERE t.source_node_id=n.node_id AND t.definition_version_id=w.definition_version_id),
-                  '[]'::jsonb) AS options
-         {VISIT}
-         WHERE w.created_by_principal_id=$1 AND v.assignee_principal_id=$1
-           AND ($2::uuid IS NULL OR w.domain_id=$2)
-           AND n.assignee_ref_type='WORKFLOW_CREATOR'
-           AND n.metadata->'human_gate'='true'::jsonb
-           AND n.metadata->>'surface'='personal_workbench'"
-    )).bind(actor).bind(domain).fetch_all(&mut **tx).await.map_err(storage)?;
+        "{} AND w.created_by_principal_id=$1 AND ($2::uuid IS NULL OR w.domain_id=$2)",
+        creator_select()
+    ))
+    .bind(actor)
+    .bind(domain)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(storage)?;
     let mut items = Vec::with_capacity(gates.len());
     for gate in gates {
-        if gate.display_name.trim().is_empty()
-            || gate.options.is_empty()
-            || gate
-                .options
-                .iter()
-                .any(|o| o.label.trim().is_empty() || o.option_id.trim().is_empty())
-        {
-            return Err(incomplete());
-        }
         items.push(ActionableHumanItem {
-            item_key: format!("human-gate:{}", gate.node_visit_id),
+            item_key: gate.key()?,
             admission: "creator",
             kind: "HUMAN_GATE",
             domain_id: gate.domain_id,

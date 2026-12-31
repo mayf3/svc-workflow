@@ -13,6 +13,7 @@ use super::timers::{register_timer, TimerKind, TimerRegistration};
 use crate::http::error::ApiError;
 
 mod projection;
+pub(super) mod recovery;
 
 pub const VISIT_STEP_SLA_PREFIX: &str = "visit-step-sla:";
 

@@ -1,6 +1,6 @@
 //! CTR-CD-001/002. An indexed failure is one input to custody, never permission
 //! to dispatch. In particular an elapsed deadline cannot prove non-execution.
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,18 +53,4 @@ pub(super) async fn spend(
     .execute(&mut **tx)
     .await?;
     Ok(result.rows_affected() == 1)
-}
-
-/// In the existing recovery tick, cover anomalous instances even when no
-/// activation or failure was registered. Do not read payloads or produce work.
-pub(super) async fn overdue(pool: &PgPool) -> Result<(i64, i64, i64, i64), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT count(*) FILTER (WHERE role='AG'),
-                count(*) FILTER (WHERE role='OW'),
-                count(*) FILTER (WHERE role='SY'),
-                count(*) FILTER (WHERE recovery_remaining=0)
-           FROM workflow_custody WHERE next_trigger_at <= statement_timestamp()",
-    )
-    .fetch_one(pool)
-    .await
 }

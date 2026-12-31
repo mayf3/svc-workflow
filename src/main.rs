@@ -76,17 +76,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         write_enabled,
                     )
                     .await;
-                if worker_stats.custody_overdue != last_custody {
-                    if let Some((sla, wake, lease, exhausted)) = worker_stats.custody_overdue {
+                let observed = (worker_stats.custody_overdue, worker_stats.exhaustion_routes);
+                if last_custody.as_ref() != Some(&observed) {
+                    if let (Some((sla, wake, lease, zero_credit)), Some(routes)) = &observed {
                         tracing::info!(
-                            sla,
-                            wake,
-                            lease,
-                            exhausted,
-                            "overdue custody by recovery trigger"
+                            sla, wake, lease, zero_credit,
+                            creator_gates = routes.gate_count(),
+                            missing_gate = routes.missing_gate,
+                            incomplete_gate = routes.incomplete_gate,
+                            missing_credit = routes.missing_credit,
+                            "overdue custody and recovery gate routing"
                         );
                     }
-                    last_custody = worker_stats.custody_overdue;
+                    last_custody = Some(observed);
                 }
                 if !write_enabled {
                     continue;
