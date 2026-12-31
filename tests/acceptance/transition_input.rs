@@ -6,6 +6,9 @@ use svc_workflow::application::workflow_instance::{
 };
 use ExecuteWorkflowTransitionError as Error;
 
+#[path = "trace_evidence.rs"]
+mod trace_evidence;
+
 async fn receipt(
     r: &Rig,
     cmd: &ExecuteWorkflowTransitionCommand,
@@ -42,6 +45,15 @@ async fn snapshot(r: &Rig, id: Uuid) -> Value {
 }
 
 async fn input_rig() -> Rig {
+    publish_input(json!({
+        "type":"object","properties":{"digest":{"type":"string","pattern":"^[a-f0-9]{64}$"}},
+        "required":["digest"],"additionalProperties":false,
+        "x-control-plane":{"mode":"reference-only","maxBytes":128}
+    }))
+    .await
+}
+
+async fn publish_input(submission_schema: Value) -> Rig {
     let pool = common::create_pool().await;
     let (_, domain) = common::seed_principal_and_domain(&pool).await;
     let owner = common::seed_second_principal(&pool).await;
@@ -51,11 +63,7 @@ async fn input_rig() -> Rig {
     sqlx::query(
         "UPDATE workflow_transition_definitions SET submission_schema=$1 WHERE transition_id=$2",
     )
-    .bind(
-        json!({"type":"object","properties":{"digest":{"type":"string","pattern":"^[a-f0-9]{64}$"}},
-                    "required":["digest"],"additionalProperties":false,
-                    "x-control-plane":{"mode":"reference-only","maxBytes":128}}),
-    )
+    .bind(submission_schema)
     .bind(fx.advance_start_work)
     .execute(&pool)
     .await
