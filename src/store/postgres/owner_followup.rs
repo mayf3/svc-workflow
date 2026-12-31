@@ -39,11 +39,15 @@ pub const FOLLOWUP_DELIVERY_BATCH_LIMIT: i64 = 20;
 /// CTR-OF-007 delivery lease upper bound (never longer than 30 seconds).
 pub const FOLLOWUP_DELIVERY_LEASE_SECONDS: i64 = 30;
 
+mod technical;
+pub use technical::TechnicalBinding;
+
 /// Installation boundary, never a grant. Restrict candidate selection before
 /// pagination and recheck the locked original before any worker mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowupScope {
     All,
+    Technical(TechnicalBinding),
     Instance {
         domain_id: Uuid,
         workflow_instance_id: Uuid,
@@ -53,7 +57,7 @@ pub enum FollowupScope {
 impl FollowupScope {
     fn filters(self) -> (Option<Uuid>, Option<Uuid>) {
         match self {
-            Self::All => (None, None),
+            Self::All | Self::Technical(_) => (None, None),
             Self::Instance {
                 domain_id,
                 workflow_instance_id,
@@ -64,6 +68,7 @@ impl FollowupScope {
     fn includes(self, domain: Uuid, instance: Uuid) -> bool {
         match self {
             Self::All => true,
+            Self::Technical(s) => domain == s.domain,
             Self::Instance {
                 domain_id,
                 workflow_instance_id,
@@ -991,6 +996,9 @@ async fn discover_one_case(
     scope: FollowupScope,
 ) -> Result<DiscoverOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    if !scope.pin_authority(&mut tx).await? {
+        return Ok(DiscoverOutcome::Ineligible);
+    }
     let Some(facts) = lock_open_case(&mut tx, case_id, scope).await? else {
         return Ok(DiscoverOutcome::Ineligible);
     };
@@ -1006,7 +1014,17 @@ async fn discover_one_case(
         return Ok(DiscoverOutcome::Skipped);
     }
     let fence = current_owner_fence(&mut tx, facts.domain_id).await?;
+    if scope
+        .eligible_locked(&mut tx, case_id, fence)
+        .await?
+        .is_none()
+    {
+        return Ok(DiscoverOutcome::Ineligible);
+    }
     let now = database_now(&mut tx).await?;
+    if !scope.allows_owner(fence.owner_principal_id, fence.eligibility_epoch, now) {
+        return Ok(DiscoverOutcome::Ineligible);
+    }
     let mut plan = initial_plan(
         FollowupCoordinates {
             domain_id: facts.domain_id,
@@ -1114,6 +1132,9 @@ async fn progress_one_case(
     scope: FollowupScope,
 ) -> Result<ProgressOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    if !scope.pin_authority(&mut tx).await? {
+        return Ok(ProgressOutcome::Ineligible);
+    }
     let Some(facts) = lock_open_case(&mut tx, case_id, scope).await? else {
         return Ok(ProgressOutcome::Ineligible);
     };
@@ -1134,7 +1155,21 @@ async fn progress_one_case(
         }
         None => false,
     };
+    if scope
+        .eligible_locked(&mut tx, case_id, fence)
+        .await?
+        .is_none()
+    {
+        return Ok(ProgressOutcome::Ineligible);
+    }
     let now = database_now(&mut tx).await?;
+    if !scope.allows_owner(
+        obligation.owner_principal_id,
+        obligation.eligibility_epoch,
+        now,
+    ) {
+        return Ok(ProgressOutcome::Ineligible);
+    }
     let plan = plan_progress(
         &obligation,
         &ProgressInput {
@@ -1161,12 +1196,14 @@ async fn discover_new_cases(
     scope: FollowupScope,
 ) -> Result<(), FollowupError> {
     let (domain, instance) = scope.filters();
+    let selected = technical::discovery_guard(scope);
     let query = format!(
         "SELECT c.assistance_case_id, c.created_at
            FROM workflow_assistance_cases c
            JOIN workflow_instances wi ON wi.workflow_instance_id = c.workflow_instance_id
           WHERE {OPEN_CASE_FILTER}
             AND ($4::uuid IS NULL OR (wi.domain_id = $4 AND wi.workflow_instance_id = $5))
+            AND {selected}
             AND NOT EXISTS (
                 SELECT 1 FROM workflow_owner_followups f
                  WHERE f.assistance_case_id = c.assistance_case_id)
@@ -1185,6 +1222,7 @@ async fn discover_new_cases(
             .bind(limit)
             .bind(domain)
             .bind(instance)
+            .bind(scope.technical_pin())
             .fetch_all(pool)
             .await
             .map_err(storage)?;
@@ -1229,6 +1267,7 @@ async fn progress_due_obligations(
     scope: FollowupScope,
 ) -> Result<(), FollowupError> {
     let (domain, instance) = scope.filters();
+    let selected = technical::progress_guard(scope);
     // Exclude a held first wake before LIMIT only when plan_progress
     // has no work. A stale fence can still require a first freeze or the
     // third-round handoff. The hard deadline always bypasses this hint.
@@ -1241,6 +1280,7 @@ async fn progress_due_obligations(
              ON wi.workflow_instance_id = f.workflow_instance_id
           WHERE f.state IN ('WAITING', 'PENDING')
             AND ($4::uuid IS NULL OR (wi.domain_id = $4 AND wi.workflow_instance_id = $5))
+            AND {selected}
             AND (f.deadline_at <= clock_timestamp()
                  OR (f.state = 'WAITING' AND f.next_check_at <= clock_timestamp()
                      AND NOT EXISTS (
@@ -1269,6 +1309,7 @@ async fn progress_due_obligations(
             .bind(limit)
             .bind(domain)
             .bind(instance)
+            .bind(scope.technical_pin())
             .fetch_all(pool)
             .await
             .map_err(storage)?;
@@ -1368,6 +1409,7 @@ pub struct FollowupDeliveryClaim {
     pub attempt_count: u8,
     pub request: OwnerFollowupRequest,
     pub request_key: String,
+    binding: technical::ClaimBinding,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -1515,6 +1557,9 @@ async fn claim_one_followup_round(
     scope: FollowupScope,
 ) -> Result<ClaimOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    if !scope.pin_authority(&mut tx).await? {
+        return Ok(ClaimOutcome::Skipped);
+    }
     let Some((case_row, instance)) = lock_delivery_case_and_instance(&mut tx, case_id).await?
     else {
         return Ok(ClaimOutcome::Skipped);
@@ -1526,10 +1571,22 @@ async fn claim_one_followup_round(
         return Ok(ClaimOutcome::Skipped);
     };
     let fence = current_owner_fence(&mut tx, instance.domain_id).await?;
-    let now = database_now(&mut tx).await?;
     let Some(mut round) = lock_round(&mut tx, case_id, round_no).await? else {
         return Ok(ClaimOutcome::Skipped);
     };
+    let Some(binding) = scope.eligible_locked(&mut tx, case_id, fence).await? else {
+        return Ok(ClaimOutcome::Skipped);
+    };
+    let now = database_now(&mut tx).await?;
+    if !scope.allows_owner(Some(round.owner_principal_id), round.eligibility_epoch, now)
+        || !scope.allows_owner(
+            obligation.owner_principal_id,
+            obligation.eligibility_epoch,
+            now,
+        )
+    {
+        return Ok(ClaimOutcome::Skipped);
+    }
 
     let coordinates = obligation.coordinates;
     if !scope.includes(coordinates.domain_id, coordinates.workflow_instance_id)
@@ -1612,6 +1669,7 @@ async fn claim_one_followup_round(
             let attempt_count = round.attempt_count;
             tx.commit().await.map_err(storage)?;
             Ok(ClaimOutcome::Claimed(FollowupDeliveryClaim {
+                binding,
                 case_id,
                 round_no,
                 attempt_count,
@@ -1638,6 +1696,7 @@ pub async fn claim_due_followup_rounds_in(
     scope: FollowupScope,
 ) -> Result<FollowupClaimBatch, FollowupError> {
     let (domain, instance) = scope.filters();
+    let selected = technical::claim_guard(scope);
     // Filter held sends before LIMIT so they cannot starve a later Case.
     // Expired leases, superseded rounds and closed Cases must still reach
     // the normal release/invalidation path even if their first wake is held.
@@ -1646,6 +1705,7 @@ pub async fn claim_due_followup_rounds_in(
            FROM workflow_owner_followup_rounds f
           WHERE frozen_at IS NULL
             AND ($2::uuid IS NULL OR (f.domain_id = $2 AND f.workflow_instance_id = $3))
+            AND {selected}
             AND ((delivery_state = 'UNSENT' AND next_delivery_at <= clock_timestamp()
                   AND NOT (EXISTS (
                        SELECT 1 FROM ({CURRENT_RECIPIENT}) r
@@ -1670,6 +1730,7 @@ pub async fn claim_due_followup_rounds_in(
     .bind(limit)
     .bind(domain)
     .bind(instance)
+    .bind(scope.technical_pin())
     .fetch_all(pool)
     .await
     .map_err(storage)?;
@@ -1711,7 +1772,24 @@ pub async fn record_followup_ack(
     round_no: u8,
     request_key: &str,
 ) -> Result<FollowupAckOutcome, FollowupError> {
+    record_ack(pool, case_id, round_no, request_key, None).await
+}
+
+async fn record_ack(
+    pool: &PgPool,
+    case_id: Uuid,
+    round_no: u8,
+    request_key: &str,
+    claim: Option<&FollowupDeliveryClaim>,
+) -> Result<FollowupAckOutcome, FollowupError> {
     let mut tx = pool.begin().await.map_err(storage)?;
+    // A receipt still reconciles the old delivery if authority is no longer
+    // available. It must not advance the obligation under a new route.
+    let pinned = if let Some(scope) = claim.and_then(|sent| sent.binding.technical()) {
+        scope.pin_authority(&mut tx).await?
+    } else {
+        true
+    };
     let Some((case_row, instance)) = lock_delivery_case_and_instance_wait(&mut tx, case_id).await?
     else {
         return Ok(FollowupAckOutcome::Skipped);
@@ -1739,6 +1817,11 @@ pub async fn record_followup_ack(
             "followup acknowledgement key mismatch".into(),
         ));
     }
+    let fence = current_owner_fence(&mut tx, instance.domain_id).await?;
+    let current = match claim {
+        Some(sent) if pinned => sent.still_current(&mut tx, &obligation, &round, fence).await?,
+        _ => pinned,
+    };
     let now = database_now(&mut tx).await?;
     let acknowledged = acknowledge_delivery(&mut round, now).map_err(domain)?;
     if !acknowledged {
@@ -1746,7 +1829,10 @@ pub async fn record_followup_ack(
         return Ok(FollowupAckOutcome::AlreadyAcked);
     }
     update_round(&mut tx, &round).await?;
-    let fence = current_owner_fence(&mut tx, instance.domain_id).await?;
+    if !current {
+        tx.commit().await.map_err(storage)?;
+        return Ok(FollowupAckOutcome::Recorded { obligation_updated: false });
+    }
     let mut obligation_updated = false;
     if let Some(next) = obligation_after_ack(
         &obligation,

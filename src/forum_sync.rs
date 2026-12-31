@@ -393,7 +393,11 @@ fn owner_followup_scope(flag: Option<&str>, wake_config_valid: bool) -> Option<F
     if !wake_config_valid {
         return None;
     }
-    let (domain, instance) = flag?.strip_prefix("instance:")?.split_once(':')?;
+    let flag = flag?;
+    if flag.starts_with("technical:") {
+        return FollowupScope::technical(flag);
+    }
+    let (domain, instance) = flag.strip_prefix("instance:")?.split_once(':')?;
     let canonical = |raw: &str| {
         let id = Uuid::parse_str(raw).ok()?;
         (!id.is_nil() && id.to_string() == raw).then_some(id)
@@ -1958,10 +1962,11 @@ async fn send_hr_wake_if_current(
 /// initial wake URL is verified and only its path is replaced with the exact
 /// loopback followup route. Every call performs at most one token fetch and
 /// one POST, each bounded at 5 seconds.
-async fn deliver_owner_followup_round(
+async fn post_owner_followup_round(
     forum: &ForumClient,
     request: &OwnerFollowupRequest,
     request_key: &str,
+    guard: Option<(&PgPool, &owner_followup::FollowupDeliveryClaim)>,
 ) -> Result<(), FollowupAttemptFailure> {
     let config = match &forum.config.owner_assistance_wake {
         Ok(Some(config)) => config,
@@ -1994,6 +1999,24 @@ async fn deliver_owner_followup_round(
     let body = request.to_json_bytes().map_err(|error| {
         FollowupAttemptFailure::DeterministicStop(error.to_string())
     })?;
+    // Serial batches can outlive a lease. Check the original claim and
+    // receiver after the token fetch. Never hold a database lock over HTTP.
+    if let Some(scope @ FollowupScope::Technical(_)) = forum.owner_followup_scope {
+        let Some((pool, claim)) = guard else {
+            return Err(FollowupAttemptFailure::DeterministicStop(
+                "Owner followup claim required".into(),
+            ));
+        };
+        if request != &claim.request
+            || request_key != claim.request_key
+            || !claim.ready_to_send(pool, scope).await.unwrap_or(false)
+            || !scope.live_for_send(request.owner_principal_id, chrono::Utc::now())
+        {
+            return Err(FollowupAttemptFailure::Retryable(
+                "Owner followup claim no longer verifiable".into(),
+            ));
+        }
+    }
     let response = forum
         .owner_wake_http
         .post(&url)
@@ -2072,16 +2095,16 @@ async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient, scope: Follow
     };
     let mut delivered = 0usize;
     for claim in batch.claims {
-        match deliver_owner_followup_round(forum, &claim.request, &claim.request_key).await {
+        let attempt = post_owner_followup_round(
+            forum,
+            &claim.request,
+            &claim.request_key,
+            Some((pool, &claim)),
+        )
+        .await;
+        match attempt {
             Ok(()) => {
-                match crate::store::postgres::owner_followup::record_followup_ack(
-                    pool,
-                    claim.case_id,
-                    claim.round_no,
-                    &claim.request_key,
-                )
-                .await
-                {
+                match claim.acknowledge(pool).await {
                     Ok(outcome) => {
                         delivered += 1;
                         tracing::info!(
@@ -4411,6 +4434,14 @@ mod owner_followup_tests {
         (addr, server)
     }
 
+    async fn deliver_owner_followup_round(
+        forum: &ForumClient,
+        request: &OwnerFollowupRequest,
+        request_key: &str,
+    ) -> Result<(), FollowupAttemptFailure> {
+        post_owner_followup_round(forum, request, request_key, None).await
+    }
+
     #[test]
     fn owner_followup_url_derivation_and_default_off_toggle() {
         assert_eq!(
@@ -4441,6 +4472,42 @@ mod owner_followup_tests {
         assert!(owner_followup_channel_enabled(Some("1"), true));
         assert!(owner_followup_channel_enabled(Some("true"), true));
         assert!(owner_followup_channel_enabled(Some("TRUE"), true));
+    }
+
+    #[test]
+    fn owner_followup_scope_rejects_incomplete_or_ambiguous_bindings() {
+        let (domain, version, node, owner, scheduler) = (
+            Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(),
+        );
+        let prefix = format!("technical:{domain}:{version}:{node}:{owner}:{scheduler}");
+        let raw = format!("{prefix}:11:1000:2000");
+        assert!(!owner_followup_channel_enabled(Some(&raw), true));
+        assert_eq!(owner_followup_scope(Some(&raw), false), None);
+        let pin = owner_followup_scope(Some(&raw), true).unwrap();
+        assert!(matches!(pin, FollowupScope::Technical(_)));
+        let at = |ms| chrono::DateTime::from_timestamp_millis(ms).unwrap();
+        assert!(!pin.live_for_send(owner, at(999)));
+        assert!(pin.live_for_send(owner, at(1000)));
+        assert!(!pin.live_for_send(scheduler, at(1001)));
+        assert!(!pin.live_for_send(owner, at(2000)));
+        for bad in [
+            prefix.to_string(),
+            raw.replace(&scheduler.to_string(), &owner.to_string()),
+            raw.replace(&domain.to_string(), &Uuid::nil().to_string()),
+            raw.replace(&version.to_string(), &version.simple().to_string()),
+            raw.replace(&node.to_string(), ""),
+            format!("{raw}:"),
+            format!("{prefix}:11:2000:2000"),
+            format!("{prefix}:0:1000:2000"),
+            format!("{prefix}:11:-1:2000"),
+            format!("{prefix}:9007199254740992:10:20"),
+            format!("{prefix}:11:01000:2000"),
+            format!("{prefix}:11:1000:253402300800000"),
+            format!(" {raw}"),
+            format!("{raw}\n"),
+        ] {
+            assert_eq!(owner_followup_scope(Some(&bad), true), None, "{bad}");
+        }
     }
 
     #[test]
