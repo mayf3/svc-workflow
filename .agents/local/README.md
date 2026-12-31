@@ -36,6 +36,14 @@ SVC_WORKFLOW_ARCHITECTURE_V0_4_12
 
 # === Active Governing Implementation & Refinement Authorities ===
 
+SVC_WORKFLOW_CUSTODY_DELIVERY_V1
+  path: docs/specs/SVC_WORKFLOW_CUSTODY_DELIVERY_V1.md
+  kind: implementation_spec
+  status: accepted (effective on main only)
+  implementation_authority: contracts
+  production_apply_authority: none
+  accepted_proposal_head: 14591b68f648d003e711ec86a093ca72f9dff4b3
+
 SVC_WORKFLOW_HUMAN_WORK_ITEM_GRANT_V1
   path: docs/specs/SVC_WORKFLOW_HUMAN_WORK_ITEM_GRANT_V1.md
   kind: implementation_spec

@@ -1,7 +1,14 @@
 ---
 spec_id: SVC_WORKFLOW_CUSTODY_DELIVERY_V1
 title: 在途实例的唯一托管坐标与独立复核交付凭据
-status: proposed
+status: accepted
+accepted_by: "Codex Root under owner delegation restricted to recovery custody and independent delivery evidence"
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-31T04:31:00+00:00"
+accepted_proposal_head: 14591b68f648d003e711ec86a093ca72f9dff4b3
+accepted_proposal_spec_sha256: e3e153a472278e4d9c6602a82a21615304100e6a3a2179f89d7cd78c6546e16b
+integration_base: 81549fe637686cf83416f9938ce02fcbd31b6ff9
+acceptance_scope: "Only effective on main after independent review of all corrections and this final head and passing checks. No production switch, migration, external action or backfill."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
