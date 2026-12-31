@@ -478,3 +478,48 @@ async fn delivery_is_not_disclosed_when_audit_fails_or_permission_changes() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn stored_malformed_version_is_rejected_even_on_an_unmarked_first_edge() {
+    let pool = common::create_pool().await;
+    let (_, domain) = common::seed_principal_and_domain(&pool).await;
+    let owner = common::seed_second_principal(&pool).await;
+    common::seed_domain_owner(&pool, domain, owner).await;
+    let reviewer = common::seed_second_principal(&pool).await;
+    for variant in ["context", "nested", "neighbor", "mixed"] {
+        let fx = seed_model3_draft(&pool, domain, reviewer, Some(schema())).await;
+        if variant == "context" {
+            sqlx::query("UPDATE workflow_definition_versions SET context_schema=$1 WHERE definition_version_id=$2")
+                .bind(json!({"type":"object","x-workflow-delivery":null})).bind(fx.version_id)
+                .execute(&pool).await.unwrap();
+        } else {
+            let marker = match variant {
+                "nested" => {
+                    json!({"type":"object","properties":{"x":{"x-workflow-delivery":null}}})
+                }
+                "neighbor" => schema(),
+                _ => json!({"type":"object","x-workflow-delivery-stage-v1":1}),
+            };
+            sqlx::query("UPDATE workflow_transition_definitions SET submission_schema=$1 WHERE transition_id=$2")
+                .bind(marker).bind(fx.terminate_work_failed).execute(&pool).await.unwrap();
+        }
+        // A historical version predating the first publication gate. Once published,
+        // the fixture uses only the native execution path and immutable declarations.
+        sqlx::query("UPDATE workflow_definition_versions SET version_status='PUBLISHED' WHERE definition_version_id=$1")
+            .bind(fx.version_id).execute(&pool).await.unwrap();
+        let id = fx.version_id;
+        let r = Rig {
+            pool: pool.clone(),
+            domain,
+            owner,
+            reviewer,
+            fx,
+        };
+        let (instance, _, v) = create_instance(&pool, owner, domain, id, &["m"]).await;
+        let visit = current_visit_of(&pool, instance).await;
+        let cmd = transition_command(owner, instance, v, r.fx.advance_start_work, None);
+        r.invalid(cmd.clone()).await;
+        r.invalid(cmd).await;
+        assert_eq!(visit, current_visit_of(&pool, instance).await, "{variant}");
+    }
+}

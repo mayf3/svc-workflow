@@ -35,6 +35,48 @@ fn storage(_: sqlx::Error) -> Error {
     Error::StorageError("delivery evidence unavailable".into())
 }
 
+/// Called with the instance's exact definition version already locked. Only
+/// skip the full graph read when there is no reserved key anywhere. This also
+/// catches JSON null, nested markers and a mixed *unselected* transition.
+pub(super) async fn validate_version(
+    tx: &mut Transaction<'_, Postgres>,
+    version: Uuid,
+    model: i16,
+) -> Result<(), Error> {
+    use crate::domain::definition::model::{SemanticModelVersion, WorkflowGraph};
+    let marked: Option<(Option<Value>,)> = sqlx::query_as(
+        r#"SELECT v.context_schema FROM workflow_definition_versions v
+            WHERE v.definition_version_id=$1 AND (
+                v.context_schema @? '$.**."x-workflow-delivery"' OR EXISTS(
+                  SELECT FROM workflow_transition_definitions t
+                   WHERE t.definition_version_id=$1
+                     AND t.submission_schema @? '$.**."x-workflow-delivery"'))"#,
+    )
+    .bind(version)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let Some((context_schema,)) = marked else {
+        return Ok(());
+    };
+    let (nodes, transitions) =
+        crate::store::postgres::definition_repository::graph_on_tx(tx, version)
+            .await
+            .map_err(storage)?;
+    let graph = WorkflowGraph {
+        nodes,
+        transitions,
+        context_schema,
+    };
+    let model = SemanticModelVersion::try_from(model).map_err(|_| invalid())?;
+    if !delivery::validate(model, &graph).is_empty() {
+        return Err(Error::SubmissionValidationFailed(
+            "invalid delivery marker in the current definition".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) struct Review<'a> {
     pub instance: Uuid,
     pub visit: Uuid,
@@ -68,7 +110,6 @@ pub(super) async fn verify(
              FROM workflow_delivery_sources d
              JOIN workflow_events e ON e.event_id=d.producer_event_id
              JOIN workflow_instances i ON i.workflow_instance_id=d.workflow_instance_id
-             JOIN workflow_definition_versions v ON v.definition_version_id=i.definition_version_id
              JOIN workflow_submissions p ON p.submission_id=d.producer_submission_id
              JOIN workflow_context_revisions c ON c.context_revision_id=d.context_revision_id
             WHERE d.workflow_instance_id=$1 AND i.current_node_visit_id=$2 AND d.review_visit_id=$2
@@ -76,13 +117,7 @@ pub(super) async fn verify(
               AND d.input_digest=$5 AND d.artifact_sha256=$6
               AND ((d.review_kind='HUMAN_WORK_ITEM' AND $7)
                  OR (d.review_kind='DISPATCH_INTENT' AND NOT $7))
-              AND NOT coalesce(v.context_schema @? '$.**."x-workflow-delivery"', false)
               AND NOT EXISTS (SELECT FROM workflow_activation_closures x WHERE x.activation_id=d.activation_id)
-              AND NOT EXISTS (
-                SELECT FROM (SELECT v.context_schema AS s UNION ALL SELECT t.submission_schema
-                   FROM workflow_transition_definitions t WHERE t.definition_version_id=v.definition_version_id) schemas
-                 WHERE s @? '$.**."x-workflow-delivery-binding-v1"'
-                    OR s @? '$.**."x-workflow-delivery-stage-v1"')
               AND NOT EXISTS (SELECT FROM workflow_events other
                    WHERE other.workflow_instance_id=i.workflow_instance_id
                      AND other.target_node_visit_id=d.review_visit_id

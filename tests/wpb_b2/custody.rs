@@ -245,3 +245,37 @@ async fn every_remaining_balance_and_evidence_class_through_the_real_rewind() {
         }
     }
 }
+
+#[tokio::test]
+async fn closed_write_gate_observes_without_taking_over_or_spending() {
+    let (pool, r) = fixture(EffectEvidence::TrustedNotExecuted).await;
+    let (other, w) = fixture(EffectEvidence::EffectUnknown).await;
+    owner_case(&other, &w).await;
+    let a = insert(&pool, &r).await;
+    let b = insert(&other, &w).await;
+    expire(&pool, a).await;
+    expire(&other, b).await;
+    let stats = responsibility_worker::tick_with_gate(&pool, false).await;
+    assert_eq!(
+        (
+            stats.taken_over,
+            stats.rewound,
+            stats.wakes_emitted,
+            stats.errors
+        ),
+        (0, 0, 0, 0)
+    );
+    assert!(stats.custody_overdue.unwrap().2 >= 1);
+    for (data, row) in [(&r, a), (&w, b)] {
+        assert_eq!(budget(&pool, data.workflow_instance_id).await, 2);
+        assert_eq!(state(&pool, row).await, ("open".into(), 0, None, 0));
+        assert!(rewinds(&pool, data.dispatch_intent_id.unwrap())
+            .await
+            .is_empty());
+        assert!(wake_keys(&pool, data.workflow_instance_id).await.is_empty());
+    }
+    let enabled = responsibility_worker::tick_with_gate(&pool, true).await;
+    assert!(enabled.rewound >= 1 && enabled.wakes_emitted >= 1);
+    assert_eq!(budget(&pool, r.workflow_instance_id).await, 1);
+    assert_eq!(budget(&pool, w.workflow_instance_id).await, 1);
+}

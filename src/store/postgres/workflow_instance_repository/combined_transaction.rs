@@ -181,6 +181,14 @@ pub(crate) async fn revise_context_and_transition_atomically(
         deterministic_failure!(ReviseContextAndTransitionError::LegacyCommandNotSupported);
     }
 
+    domain_result!(super::delivery::validate_version(
+        &mut tx,
+        instance.definition_version_id,
+        semantic_model_version,
+    )
+    .await
+    .map_err(ReviseContextAndTransitionError::from));
+
     if command.expected_workflow_state_version != instance.workflow_state_version {
         deterministic_failure!(
             ReviseContextAndTransitionError::WorkflowStateVersionConflict {
@@ -297,13 +305,6 @@ pub(crate) async fn revise_context_and_transition_atomically(
     // commit.
     // ---------------------------------------------------------------
     if let Some(schema) = transition.submission_schema.as_ref() {
-        if crate::domain::definition::delivery::contains(
-            schema, crate::domain::definition::delivery::OPT_IN,
-        ) {
-            deterministic_failure!(ReviseContextAndTransitionError::SubmissionValidationFailed(
-                "delivery requires a separate review of the current context".into(),
-            ));
-        }
         if crate::domain::definition::acceptance_binding::contains_annotation_at_any_depth(schema) {
             deterministic_failure!(ReviseContextAndTransitionError::SubmissionValidationFailed(
                 "combined revise-and-transition is not permitted while the bound \

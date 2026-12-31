@@ -60,28 +60,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(pool.clone(), &config);
     {
         let actor = state.workflow_policy_actor_principal_id;
+        let write_enabled = state.auth_v1_canary_config.write_enabled;
         let producer_pool = pool.clone();
         let admission_client = state.admission_client.clone();
         svc_workflow::t7_oracle::startup_self_check();
-    tokio::spawn(async move {
+        tokio::spawn(async move {
             let mut last_custody = None;
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tick.tick().await;
-                let gate =
-                    AdmissionGate::new(admission_client.as_ref()).with_pool(Some(&producer_pool));
-                let worker_stats = svc_workflow::store::postgres::responsibility_worker::tick(&producer_pool).await;
+                let worker_stats =
+                    svc_workflow::store::postgres::responsibility_worker::tick_with_gate(
+                        &producer_pool,
+                        write_enabled,
+                    )
+                    .await;
                 if worker_stats.custody_overdue != last_custody {
                     if let Some((sla, wake, lease, exhausted)) = worker_stats.custody_overdue {
-                        tracing::info!(sla, wake, lease, exhausted, "overdue custody by recovery trigger");
+                        tracing::info!(
+                            sla,
+                            wake,
+                            lease,
+                            exhausted,
+                            "overdue custody by recovery trigger"
+                        );
                     }
                     last_custody = worker_stats.custody_overdue;
                 }
-                    if worker_stats.taken_over + worker_stats.rewound + worker_stats.wakes_emitted > 0 {
-                        tracing::info!(taken_over = worker_stats.taken_over, rewound = worker_stats.rewound, wakes_emitted = worker_stats.wakes_emitted, "wpb responsibility worker tick");
-                    }
-                    if let Err(error)=svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_configured(&producer_pool,actor,gate).await {
+                if !write_enabled {
+                    continue;
+                }
+                if worker_stats.taken_over > 0 {
+                    tracing::info!(
+                        taken_over = worker_stats.taken_over,
+                        rewound = worker_stats.rewound,
+                        wakes_emitted = worker_stats.wakes_emitted,
+                        "wpb responsibility worker tick"
+                    );
+                }
+                let gate =
+                    AdmissionGate::new(admission_client.as_ref()).with_pool(Some(&producer_pool));
+                if let Err(error)=svc_workflow::store::postgres::workflow_instance_repository::owner_obligation::reconcile::reconcile_configured(&producer_pool,actor,gate).await {
                     tracing::warn!(code=%error.code,"owner obligation producer deferred");
                 }
             }

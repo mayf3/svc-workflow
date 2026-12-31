@@ -314,6 +314,16 @@ pub(super) async fn finish_reserved_transition(
     }
 
     // ---------------------------------------------------------------
+    // Validate all declarations, including edges that were not selected.
+    validation_result!(
+        super::delivery::validate_version(
+            &mut tx,
+            instance.definition_version_id,
+            semantic_model_version,
+        )
+        .await
+    );
+
     // Step 9: Read source node definition (for primary check)
     // ---------------------------------------------------------------
     let source_node = validation_result!(

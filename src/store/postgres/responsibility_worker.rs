@@ -75,6 +75,17 @@ const DUE: &str = "
           SELECT FROM workflow_responsibility_claim_audit au
           WHERE au.responsibility_id=r.responsibility_id AND au.event='eligibility_rewind'))";
 
+/// Service entry point. Read-only installations still report overdue holders.
+/// Check before discovery and before any claim, lease, audit or outbox write.
+pub async fn tick_with_gate(pool: &PgPool, write_enabled: bool) -> WorkerStats {
+    if write_enabled {
+        tick(pool).await
+    } else {
+        observe(pool, WorkerStats::default()).await
+    }
+}
+
+/// Existing recovery primitive for pre-authorized callers.
 pub async fn tick(pool: &PgPool) -> WorkerStats {
     let mut stats = WorkerStats::default();
     let mut after: Option<Uuid> = None;
@@ -127,6 +138,10 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
         }
     }
     stats.taken_over = stats.rewound + stats.wakes_emitted;
+    observe(pool, stats).await
+}
+
+async fn observe(pool: &PgPool, mut stats: WorkerStats) -> WorkerStats {
     match super::custody::overdue(pool).await {
         Ok(counts) => {
             stats.custody_overdue = Some(counts);
