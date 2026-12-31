@@ -29,10 +29,11 @@ use super::transition_receipt::{
 };
 use super::transition_validation;
 use super::transition_validation::{
-    lock_instance, read_current_visit, read_semantic_model_version, read_source_node,
-    read_target_node, read_transition, resolve_assignee, validate_control_plane_policy,
-    validate_definition_version_status, validate_principal_enabled, validate_return_references,
-    validate_submission_schema, validate_submission_size, validate_transition_hard_gates,
+    compile_submission_schema, lock_instance, read_current_visit, read_semantic_model_version,
+    read_source_node, read_target_node, read_transition, resolve_assignee,
+    validate_control_plane_policy, validate_definition_version_status, validate_principal_enabled,
+    validate_return_input, validate_return_ownership, validate_submission_input,
+    validate_submission_size, validate_transition_hard_gates,
 };
 
 /// Execute the full atomic transition workflow inside a single transaction.
@@ -295,14 +296,19 @@ pub(super) async fn finish_reserved_transition(
     // One ingress per Visit. An opt-in TASK is either assigned to a machine,
     // or all of its choices require the dedicated human command. The ordinary
     // path cannot select a sibling edge to avoid this requirement.
-    if is_visit_activation && human_deadline.is_none() {
-        let dedicated: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
+    let admit_after_validation = if is_visit_activation && human_deadline.is_none() {
+        // CTR-TIA-001. A binding anywhere in this version's context schema
+        // preserves its original receipt discipline, even for a null marker.
+        let (dedicated, unbound): (bool, bool) = sqlx::query_as(
+            r#"SELECT EXISTS (
                SELECT FROM workflow_activations a
                WHERE a.node_visit_id=$1 AND a.activation_kind='HUMAN_WORK_ITEM'
                  AND EXISTS (SELECT FROM workflow_transition_definitions t
                    WHERE t.source_node_id=$2 AND t.definition_version_id=$3
-                     AND t.metadata ? 'humanWorkItem'))",
+                     AND t.metadata ? 'humanWorkItem')),
+               NOT COALESCE(v.context_schema @? '$.**."x-workflow-delivery-binding-v1"', false)
+             FROM workflow_definition_versions v
+             WHERE v.definition_version_id=$3 AND v.semantic_model_version=3"#,
         )
         .bind(current_visit.node_visit_id)
         .bind(current_visit.node_id)
@@ -315,9 +321,33 @@ pub(super) async fn finish_reserved_transition(
                 "current activation requires a confirmed human submission".into()
             ));
         }
+        unbound
+    } else {
+        false
+    };
+
+    // Only a fresh reservation reaches this point. Existing keys are resolved
+    // above the instance lock. Never delete a receipt or classify by HTTP status.
+    macro_rules! input_result {
+        (reject $failure:expr) => {{
+            let err = $failure;
+            if admit_after_validation {
+                tx.rollback()
+                    .await
+                    .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
+            } else if transition_validation::is_deterministic_error(&err) {
+                deterministic_failure!(err);
+            }
+            return Err(err);
+        }};
+        ($result:expr) => {{
+            match $result {
+                Ok(value) => value,
+                Err(err) => input_result!(reject err),
+            }
+        }};
     }
 
-    // ---------------------------------------------------------------
     // Validate all declarations, including edges that were not selected.
     validation_result!(
         super::delivery::validate_version(
@@ -405,6 +435,12 @@ pub(super) async fn finish_reserved_transition(
         deterministic_failure!(error);
     }
 
+    // Check only the envelope here. A well-formed context rejected by the
+    // managed transition rules below remains an authoritative decision.
+    if context_payload.is_some_and(|v| !v.is_object()) {
+        input_result!(reject ExecuteWorkflowTransitionError::InvalidInput("invalid_input".into()));
+    }
+
     let changed_context = match super::owner_obligation::transition_context::validate(
         &mut tx,
         instance_uuid,
@@ -459,8 +495,7 @@ pub(super) async fn finish_reserved_transition(
 
     match (&cmd.submission_payload, has_submission_schema) {
         (None, true) => {
-            // Schema exists but no payload — submission required
-            deterministic_failure!(ExecuteWorkflowTransitionError::SubmissionRequired);
+            input_result!(reject ExecuteWorkflowTransitionError::SubmissionRequired);
         }
         (None, false) => {
             // No schema, no payload — no submission
@@ -470,7 +505,7 @@ pub(super) async fn finish_reserved_transition(
             // Payload provided — validate and create submission
 
             // Size check
-            validation_result!(validate_submission_size(payload));
+            input_result!(validate_submission_size(payload));
 
             // Control-plane thinning guard (CTR-TCP-001): evaluated before
             // schema validation so the structured `inline_body_forbidden` /
@@ -478,21 +513,19 @@ pub(super) async fn finish_reserved_transition(
             // when the schema itself would reject the unknown keys generically.
             // Only active when the edge schema declares the reference-only
             // `x-control-plane` policy.
-            validation_result!(validate_control_plane_policy(
+            input_result!(validate_control_plane_policy(
                 &transition.submission_schema,
                 payload,
             ));
 
-            // Schema validation
-            validation_result!(validate_submission_schema(
-                &transition.submission_schema,
-                payload,
-            ));
+            let validator =
+                validation_result!(compile_submission_schema(&transition.submission_schema));
+            input_result!(validate_submission_input(validator.as_ref(), payload));
 
-            // RETURN-specific reference validation
             if effect == "RETURN" {
+                let root = input_result!(validate_return_input(payload));
                 validation_result!(
-                    validate_return_references(&mut tx, payload, instance_uuid,).await
+                    validate_return_ownership(&mut tx, payload, instance_uuid, root).await
                 );
             }
             final_submission_id = Some(submission_id);

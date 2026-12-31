@@ -9,6 +9,8 @@ use tower::ServiceExt;
 
 #[path = "sealed_wake.rs"]
 mod sealed_wake;
+#[path = "transition_input.rs"]
+mod transition_input;
 
 fn schema() -> Value {
     json!({"type":"object","x-workflow-delivery":1})

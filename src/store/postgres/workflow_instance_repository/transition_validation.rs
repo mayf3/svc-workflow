@@ -530,28 +530,41 @@ pub(super) fn validate_control_plane_policy(
     )
 }
 
-/// Validate submission payload against a JSON schema.
+/// Keep definition failures distinct from structurally invalid arguments.
+/// Both still use the public submission_validation_failed response.
+pub(super) fn compile_submission_schema(
+    schema: &Option<serde_json::Value>,
+) -> Result<Option<jsonschema::Validator>, ExecuteWorkflowTransitionError> {
+    schema
+        .as_ref()
+        .map(jsonschema::validator_for)
+        .transpose()
+        .map_err(|e| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(format!(
+                "submission schema compilation failed: {e}"
+            ))
+        })
+}
+
+pub(super) fn validate_submission_input(
+    validator: Option<&jsonschema::Validator>,
+    payload: &serde_json::Value,
+) -> Result<(), ExecuteWorkflowTransitionError> {
+    if let Some(validator) = validator {
+        validator.validate(payload).map_err(|e| {
+            ExecuteWorkflowTransitionError::SubmissionValidationFailed(format!(
+                "submission payload failed schema validation: {e}"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_submission_schema(
     schema: &Option<serde_json::Value>,
     payload: &serde_json::Value,
 ) -> Result<(), ExecuteWorkflowTransitionError> {
-    if let Some(schema_value) = schema {
-        let validator = jsonschema::validator_for(schema_value).map_err(|e| {
-            ExecuteWorkflowTransitionError::SubmissionValidationFailed(format!(
-                "submission schema compilation failed: {}",
-                e
-            ))
-        })?;
-
-        validator.validate(payload).map_err(|e| {
-            ExecuteWorkflowTransitionError::SubmissionValidationFailed(format!(
-                "submission payload failed schema validation: {}",
-                e
-            ))
-        })?;
-    }
-
-    Ok(())
+    validate_submission_input(compile_submission_schema(schema)?.as_ref(), payload)
 }
 
 /// Validate RETURN submission references.
@@ -565,6 +578,13 @@ pub(super) async fn validate_return_references(
     payload: &serde_json::Value,
     instance_uuid: Uuid,
 ) -> Result<(), ExecuteWorkflowTransitionError> {
+    let root = validate_return_input(payload)?;
+    validate_return_ownership(tx, payload, instance_uuid, root).await
+}
+
+pub(super) fn validate_return_input(
+    payload: &serde_json::Value,
+) -> Result<Uuid, ExecuteWorkflowTransitionError> {
     // Aggregate every missing/invalid contract field first so the caller sees
     // the full RETURN contract in one error instead of fixing fields one at a
     // time (root cause of repeated 422 with no progress).
@@ -588,6 +608,15 @@ pub(super) async fn validate_return_references(
         .and_then(|s| Uuid::parse_str(s).ok())
         .expect("validated by collect_return_contract_errors");
 
+    Ok(root_cause)
+}
+
+pub(super) async fn validate_return_ownership(
+    tx: &mut Transaction<'_, Postgres>,
+    payload: &serde_json::Value,
+    instance_uuid: Uuid,
+    root_cause: Uuid,
+) -> Result<(), ExecuteWorkflowTransitionError> {
     // Verify rootCauseNodeVisitId exists and belongs to this instance
     let root_visit: Option<(Uuid,)> = sqlx::query_as(
         "SELECT node_visit_id FROM workflow_node_visits \
