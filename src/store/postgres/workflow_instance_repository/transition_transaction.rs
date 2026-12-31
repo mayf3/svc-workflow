@@ -822,6 +822,28 @@ pub(super) async fn finish_reserved_transition(
 
     let target_visit_number = visit_number.0.unwrap_or(1);
 
+    let seal = validation_result!(
+        super::delivery::verify(
+            &mut tx,
+            super::delivery::Review {
+                instance: instance_uuid,
+                visit: instance.current_node_visit_id,
+                actor: principal_uuid,
+                schema: transition.submission_schema.as_ref(),
+                payload: cmd.submission_payload.as_ref(),
+                confirmed_human: human_deadline.is_some(),
+                primary_terminal: is_visit_activation
+                    && effect == "ADVANCE"
+                    && source_node.node_type_enum() == NodeType::TASK
+                    && source_node.primary_advance_transition_id == Some(transition_uuid)
+                    && target_node.node_type_enum() == NodeType::TERMINAL
+                    && changed_context.is_none()
+                    && final_submission_id.is_some(),
+            },
+        )
+        .await
+    );
+
     // All deterministic validation is complete. Runtime fact writes start here;
     // any following error rolls back the receipt and all partial facts.
     //
@@ -1002,6 +1024,10 @@ pub(super) async fn finish_reserved_transition(
             .then_some(effective_context_revision_id),
     )
     .await?;
+
+    if let Some(approval) = seal {
+        approval.insert(&mut tx, instance_uuid, event_id, principal_uuid, submission_id).await?;
+    }
 
     // ---------------------------------------------------------------
     // Step 17b: WORKFLOW_EXECUTION_CONTROL_V1 outbox facts (CTR-SWEC-007/008).

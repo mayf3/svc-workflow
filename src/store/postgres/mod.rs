@@ -19,6 +19,7 @@ pub mod provisioning_repository;
 pub(crate) mod publication;
 pub mod repository_rows;
 pub mod responsibility_chain;
+mod custody;
 pub mod responsibility_worker;
 pub mod workflow_instance_repository;
 pub(crate) mod write_path_enabled;

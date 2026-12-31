@@ -827,10 +827,21 @@ async fn end_to_end_assistance_decision_handoff_v1_contract() {
             "resolution": { "message": "已依本人授权解案并继续发布" }
         })),
     );
+    // Answering alone does not reopen the visit or release the human gate.
+    let prior:(String,bool,i32,i64)=sqlx::query_as(
+        "SELECT role,next_trigger_at IS NULL,recovery_remaining,assistance_used
+         FROM workflow_custody WHERE workflow_instance_id=$1 AND assistance_case_id=$2")
+        .bind(instance_id).bind(case_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(prior,("HU".into(),true,2,1));
     let (st, res_owner) = resolve().await;
     assert_eq!(resolve().await, (StatusCode::OK, res_owner.clone()));
     assert_eq!(st, StatusCode::OK, "owner resolve failed: {res_owner}");
     assert_eq!(res_owner["status"], "RESOLVED");
+    let restored:(i32,i64)=sqlx::query_as(
+        "SELECT recovery_remaining,assistance_used FROM workflow_custody
+           WHERE workflow_instance_id=$1 AND node_visit_id=$2 AND assistance_case_id IS NULL")
+        .bind(instance_id).bind(visit_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(restored,(1,0));
     assert_eq!(
         res_owner["humanGateResolutionLink"]["verificationReceiptId"],
         receipt_id.to_string()

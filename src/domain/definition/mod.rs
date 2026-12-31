@@ -6,6 +6,7 @@
 
 pub mod acceptance_binding;
 pub mod control_plane;
+pub(crate) mod delivery;
 pub mod digest;
 pub mod error;
 pub mod graph;

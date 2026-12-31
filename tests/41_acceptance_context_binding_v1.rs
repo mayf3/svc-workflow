@@ -32,6 +32,8 @@
 
 #[path = "common/mod.rs"]
 mod common;
+#[path = "acceptance/delivery.rs"]
+mod delivery;
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -1817,7 +1819,7 @@ mod http_roundtrip {
     use svc_workflow::auth::{AuthV1CanaryConfig, JwksConfig};
     use svc_workflow::http::{self, AppState, HttpConfig};
 
-    fn build_app(pool: sqlx::PgPool, jwks_url: &str) -> axum::Router {
+    pub(super) fn build_app(pool: sqlx::PgPool, jwks_url: &str) -> axum::Router {
         let config = HttpConfig {
             admission: crate::common::admitting_config(),
             bind_addr: "127.0.0.1:0".parse().unwrap(),

@@ -292,11 +292,26 @@ async fn wpb_b2_pg_trusted_rewind_allowed_unknown_and_observed_denied() {
     let visit: uuid::Uuid = sqlx::query_scalar(
         "SELECT node_visit_id FROM workflow_activations WHERE workflow_instance_id=$1 AND activation_kind='DISPATCH_INTENT'",
     ).bind(instance).fetch_one(&pool).await.expect("dispatch activation");
+    // Prove the positive case without silently overriding contradictory
+    // evidence for the very same operation below.
+    let (clean, other) = chain_fixture().await;
+    let active = sqlx::query_scalar(
+        "SELECT node_visit_id FROM workflow_activations WHERE workflow_instance_id=$1",
+    ).bind(other).fetch_one(&clean).await.unwrap();
+    let reg = registration(other, active, EffectEvidence::TrustedNotExecuted);
+    let responsibility_chain::RegisterOutcome::Inserted(trusted) =
+        responsibility_chain::register_failure(&clean, &reg).await.unwrap() else { panic!() };
+    assert!(responsibility_chain::rewind_original_eligibility(
+        &clean, trusted.responsibility_id, "test", uuid::Uuid::new_v4()
+    ).await.unwrap());
+
     for (evidence, expected) in [
         (EffectEvidence::EffectObserved, false),
         (EffectEvidence::EffectUnknown, false),
         (EffectEvidence::MissingPreconditionOrAuth, false),
-        (EffectEvidence::TrustedNotExecuted, true),
+        // CTR-CD-002: this same Visit and logical operation is already
+        // observed, unknown and blocked. The later claim cannot erase that.
+        (EffectEvidence::TrustedNotExecuted, false),
     ] {
         let reg = registration(instance, visit, evidence);
         let record = match responsibility_chain::register_failure(&pool, &reg).await.expect("registered") {

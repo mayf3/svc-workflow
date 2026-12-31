@@ -245,6 +245,7 @@ async fn svc_recovery_worker_rewind_atomic_once_across_ticks() {
     responsibility_worker::tick(&pool).await;
     allow_audit(&pool, &key).await;
     assert_eq!(state(&pool, id).await, ("open".into(), 0, None, 0));
+    assert_eq!(custody::budget(&pool, r.workflow_instance_id).await, 2);
     assert!(rewinds(&pool, activation).await.is_empty());
     for _ in 0..3 {
         expire(&pool, id).await;
@@ -903,3 +904,6 @@ mod cursor_postgres;
 
 #[path = "liveness_postgres.rs"]
 mod liveness_postgres;
+
+#[path = "custody.rs"]
+mod custody;

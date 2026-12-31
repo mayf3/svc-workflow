@@ -102,6 +102,12 @@ impl<R: DefinitionRepository> DefinitionService<R> {
                 &graph,
             ),
         );
+        validation_result.errors.extend(
+            crate::domain::definition::delivery::validate(
+                version.semantic_model_version,
+                &graph,
+            ),
+        );
 
         validation_result
             .errors
