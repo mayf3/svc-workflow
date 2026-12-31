@@ -97,3 +97,104 @@ def stop_confirmed(request_stop, detached, *, timeout=18, monotonic=time.monoton
         if monotonic() >= deadline:
             raise TimeoutError("Stop unconfirmed. Reconcile without resending.") from failure
         pause(0.15)
+
+
+def receipt_digest(record):
+    """Digest of a canonical release record including the trailing newline."""
+    raw = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256((raw + "\n").encode()).hexdigest()
+
+
+def verify_off_history(raw, plan, evidence, *, now):
+    """Validate a verified ledger suffix against an independently pinned OFF plan.
+
+    The installer checks plan + release digests and calls the normal live probes
+    for the returned identity. This function never invokes a service, takes a
+    lock, manufactures a receipt or treats missing observations as a success.
+    """
+    import datetime
+    import uuid
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Unconfirmed OFF deployment history")
+
+    def same(a, b):
+        return json.dumps(a, sort_keys=True, allow_nan=False) == json.dumps(
+            b, sort_keys=True, allow_nan=False)
+
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(pairs) == len(obj))
+        return obj
+
+    def sha(value):
+        require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value))
+        return value
+
+    def epoch(text):
+        dt = datetime.datetime.fromisoformat(text)
+        require(dt.tzinfo is not None)
+        return int(dt.timestamp())
+
+    size, state = plan["prefixBytes"], plan["anchor"]
+    require(type(size) is int and 0 < size <= len(raw))
+    require(hashlib.sha256(raw[:size]).hexdigest() == sha(state["ledger"]))
+    require(state["crossWake"] is False and state["followup"] is False)
+    require(type(plan["core"]) is int and plan["core"] > 1)
+    require(type(state["pid"]) is int and state["pid"] > 1)
+    require(type(state["started"]) is int and 0 < state["started"] <= now)
+    require(len(evidence) <= len(plan["steps"]))
+    pids, seen = {plan["core"], state["pid"]}, set()
+    require(len(pids) == 2)
+    offsets = [size + m.start() for m in re.finditer(rb"(?m)^\{", raw[size:])] + [len(raw)]
+    require(len(offsets) == len(evidence)+1 and offsets[0] == size)
+    common = plan["release"]
+    require(common["otherRealmState"] == "absent" and common["migrationMaxVersion"] == state["migration"])
+    require(common["migrationBundleDigest"] == sha(state["migrations"]))
+    require(all(common[k].strip() for k in ("launchctlTarget", "actor", "authRef", "osUser")))
+    require(common["actor"] != "unattributed" and not common["authRef"].endswith("build-only"))
+    last = epoch(plan["observedAt"])
+    require(state["started"] <= last <= now)
+    sha(state["plistSha256"])
+    sha(state["envSha256"])
+    sha(state["artifact"])
+    require(re.fullmatch("[0-9a-f]{40}",state["source"]))
+    for i, (intent, proof) in enumerate(evidence):
+        step = plan["steps"][i]
+        part = raw[offsets[i]:offsets[i+1]]
+        row = json.loads(part, object_pairs_hook=unique)
+        token = step["attemptId"]
+        require(str(uuid.UUID(token)) == token and uuid.UUID(token).version == 4 and token not in seen)
+        seen.add(token)
+        before, after = intent["before"], proof["after"]
+        require(same(before, state) and same(intent["step"], step))
+        require(same(intent["core"], plan["core"]) and same(proof["core"], plan["core"]))
+        require(proof["verified"] is True and proof["oldExited"] is True)
+        require(proof["attemptId"] == token and intent["attemptId"] == token)
+        require(proof["startSha256"] == receipt_digest(intent))
+        require(same(intent["pre"], proof["post"]) and same(intent["pre"]["core"], plan["core"]))
+        for k in ("keys", "visits"):
+            sha(intent["pre"][k])
+        retained = intent["pre"]["retained"]
+        sha(retained["originals"])
+        require(all(type(retained[k]) is int and retained[k] >= 0
+                    for k in ("count", "custody", "effects", "submitted")))
+        pid, started = after["pid"], after["started"]
+        require(type(pid) is int and pid > 1 and pid not in pids)
+        pids.add(pid)
+        require(type(started) is int and started > state["started"])
+        require(last <= epoch(intent["at"]) <= epoch(row["deployedAt"]) <= started
+                <= epoch(proof["readAt"]) <= now)
+        last = epoch(proof["readAt"])
+        artifact, source = sha(step["artifact"]), step["source"]
+        require(re.fullmatch("[0-9a-f]{40}", source))
+        require(same(row, dict(common, deployedAt=row["deployedAt"], sourceSha=source,
+            attemptId=token, previousArtifactSha256=sha(state["artifact"]),
+            targetPreimageSha256=state["artifact"], artifactSha256=artifact,
+            verification=dict(healthz="200", readyz="200", authHttpStatus="401",
+                              runningBinaryPath=plan["executable"]))))
+        state = dict(state, pid=pid, started=started, source=source, artifact=artifact,
+                     ledger=hashlib.sha256(raw[:offsets[i+1]]).hexdigest())
+        require(same(state, after))
+    return state
