@@ -35,6 +35,10 @@ case "$3" in
   rev-parse)
     [[ "$4" == "--verify" && "$5" == "$TEST_SOURCE_SHA^{commit}" ]]
     printf '%s\n' "$TEST_SOURCE_SHA" ;;
+  merge-base)
+    [[ "${TEST_UNREACHABLE:-0}" == 0 && "$4" == "--is-ancestor" && "$5" == "$TEST_SOURCE_SHA" && "$6" == refs/remotes/origin/main ]] ;;
+  cat-file)
+    [[ "${TEST_NO_CONSUMER:-0}" == 0 && "$4" == "-e" && "$5" == "$TEST_SOURCE_SHA:src/store/postgres/workflow_instance_repository/sealed_wake/enqueue.rs" ]] ;;
   worktree)
     case "$4" in
       add)
@@ -492,8 +496,35 @@ test_term_releases_owned_lock_without_verifying() {
   expect_failure_without_receipt_change
 }
 
+test_sealed_catalog_survives_compatible_downgrade() {
+  setup_case
+  write_ledger
+  local candidate="$SERVICE_DIR/releases/$SOURCE_SHA"
+  local sql=0054_sealed_wake.sql digest inode
+  echo 'SELECT 54;' > "$SERVICE_DIR/migrations/$sql"
+  cp "$SERVICE_DIR/migrations/$sql" "$candidate/migrations/"
+  digest="$(cd "$candidate" && shasum -a 256 migrations/*.sql | shasum -a 256 | awk '{print $1}')"
+  jq --arg sha "$digest" '.migrationMaxVersion="0054" | .migrationBundleDigest=$sha' \
+    "$candidate/provenance.json" > "$CASE_DIR/provenance"
+  cp "$CASE_DIR/provenance" "$candidate/provenance.json"
+  jq --arg sha "$digest" '.migrationMaxVersion="0054" | .migrationBundleDigest=$sha' \
+    "$SERVICE_DIR/ledger.json" >"$CASE_DIR/ledger.before"
+  cp "$CASE_DIR/ledger.before" "$SERVICE_DIR/ledger.json"
+  inode="$(ls -id "$SERVICE_DIR/migrations" | awk '{print $1}')"
+  local deny
+  for deny in TEST_UNREACHABLE TEST_NO_CONSUMER; do
+    if env PATH="$CASE_DIR/bin:$PATH" "$deny=1" bash "$RELEASE_SCRIPT" deploy "$SOURCE_SHA" > "$CASE_DIR/output" 2>&1; then return 1; fi
+    grep -q 'sealed-wake' "$CASE_DIR/output"
+    cmp "$SERVICE_DIR/ledger.json" "$CASE_DIR/ledger.before"
+  done
+  PATH="$CASE_DIR/bin:$PATH" bash "$RELEASE_SCRIPT" deploy "$SOURCE_SHA" > "$CASE_DIR/output" 2>&1 || { cat "$CASE_DIR/output"; return 1; }
+  [[ "$(ls -id "$SERVICE_DIR/migrations" | awk '{print $1}')" == "$inode" ]]
+  cmp "$SERVICE_DIR/migrations/$sql" "$candidate/migrations/$sql"
+}
+
 failures=0
 for test in \
+  test_sealed_catalog_survives_compatible_downgrade \
   test_preserves_historical_receipt \
   test_repeat_deploy_same_sha_preserves_previous_receipt \
   test_verify_preserves_attribution_and_history \
