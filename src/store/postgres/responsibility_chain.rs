@@ -550,6 +550,16 @@ pub(super) async fn rewind_locked(
             Rewind::Denied
         });
     }
+    if !super::custody::spend(
+        tx,
+        instance,
+        visit,
+        super::custody::Recovery::Rewind { activation },
+    )
+    .await?
+    {
+        return Ok(Rewind::Denied);
+    }
     // ACC-FRC-006 records one command fact even for an already-due intent.
     // CTR-DKC-004 keeps its feed key unchanged. Only a later deadline can
     // move earlier. Sample the event time once, separately from that key.

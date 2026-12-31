@@ -1030,12 +1030,22 @@ async fn human_choice_creates_one_eligible_machine_successor_and_never_reissues_
             agent,
         )
         .await;
+    let before:(String,Uuid,bool,i32)=sqlx::query_as(
+        "SELECT role,holder_id,next_trigger_at IS NULL AND trigger_kind IS NULL,recovery_remaining
+         FROM workflow_custody WHERE workflow_instance_id=$1")
+        .bind(wf).fetch_one(&c.pool).await.unwrap();
+    assert_eq!(before,("HU".into(),c.actor,true,2));
     let (s, out) = c.success(id, "ADVANCE").await;
     let next = uuid(&out["result"]["nextNodeVisitId"]);
     assert_eq!(
         activation_state(&c.pool, next).await,
         (Some("DISPATCH_INTENT".to_string()), Some(false))
     );
+    let after:(String,Uuid,i32,i64)=sqlx::query_as(
+        "SELECT role,holder_id,recovery_remaining,assistance_used FROM workflow_custody
+         WHERE workflow_instance_id=$1 AND node_visit_id=$2 AND trigger_kind='SLA'")
+        .bind(wf).bind(next).fetch_one(&c.pool).await.unwrap();
+    assert_eq!(after,("AG".into(),agent,1,0));
     let machine_activation = c.activation(next).await;
     assert_eq!(
         work_item_get(

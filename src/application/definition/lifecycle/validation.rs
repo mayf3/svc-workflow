@@ -63,6 +63,12 @@ impl<R: DefinitionRepository> DefinitionService<R> {
                 &graph,
             ),
         );
+        result.errors.extend(
+            crate::domain::definition::delivery::validate(
+                version.semantic_model_version,
+                &graph,
+            ),
+        );
 
         result.valid = result.errors.is_empty();
 

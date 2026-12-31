@@ -14,6 +14,8 @@ pub struct WorkerStats {
     pub taken_over: u64,
     pub rewound: u64,
     pub wakes_emitted: u64,
+    /// End-of-pass gaps. None means that the scan failed, never a zero.
+    pub custody_overdue: Option<(i64, i64, i64, i64)>,
     // Retain the old metric keys. This worker never certifies a closure.
     pub stale_closed: u64,
     pub bounded_exit: u64,
@@ -35,7 +37,7 @@ const TARGET: &str = "
       LEFT JOIN workflow_m5_case_births birth ON birth.assistance_case_id=c.assistance_case_id
      WHERE i.execution_class='BUSINESS' AND r.effect_evidence<>'trusted_not_executed'
        AND c.workflow_instance_id=i.workflow_instance_id AND c.node_visit_id=r.node_visit_id
-       AND c.status IN ('OWNER_PENDING','HUMAN_REQUIRED')
+       AND c.status='OWNER_PENDING'
        AND NOT EXISTS (SELECT FROM workflow_owner_obligation_intents x WHERE x.case_id=c.assistance_case_id)
        AND NOT EXISTS (SELECT FROM workflow_owner_managed_instances x WHERE x.workflow_instance_id=i.workflow_instance_id)
        AND NOT EXISTS (SELECT FROM workflow_owner_dependency_origins x WHERE x.created_instance_id=i.workflow_instance_id)
@@ -50,10 +52,19 @@ const DUE: &str = "
     FROM workflow_responsibility_records r
     JOIN workflow_instances i ON i.workflow_instance_id=r.workflow_instance_id
         AND i.current_node_visit_id=r.node_visit_id AND NOT i.cancelled AND i.archived_at IS NULL
+    JOIN workflow_custody_credit credit ON credit.workflow_instance_id=i.workflow_instance_id AND credit.remaining>0
     JOIN workflow_node_visits v ON v.node_visit_id=i.current_node_visit_id
         AND v.workflow_instance_id=i.workflow_instance_id
     JOIN workflow_node_definitions n ON n.node_id=v.node_id AND n.node_type<>'TERMINAL'
    WHERE r.status='open' AND r.lease_expires_at < now()
+     AND i.execution_class='BUSINESS'
+     AND (r.next_eligible_at IS NULL OR r.next_eligible_at <= now())
+     AND EXISTS (SELECT FROM domains d WHERE d.domain_id=i.domain_id AND d.enabled)
+     AND (r.effect_evidence<>'trusted_not_executed' OR EXISTS (
+          SELECT FROM workflow_custody c WHERE c.workflow_instance_id=r.workflow_instance_id
+            AND c.node_visit_id=r.node_visit_id AND c.role='SY'
+            AND c.reason='LEASE_RECOVERY' AND c.dispatch_eligible_at<=now()
+            AND c.next_trigger_at<=now()))
      AND ((r.effect_evidence<>'trusted_not_executed' AND r.dispatch_intent_id IS NULL)
        OR EXISTS (SELECT FROM workflow_activations a
                    WHERE a.workflow_instance_id=i.workflow_instance_id AND a.node_visit_id=r.node_visit_id
@@ -64,6 +75,17 @@ const DUE: &str = "
           SELECT FROM workflow_responsibility_claim_audit au
           WHERE au.responsibility_id=r.responsibility_id AND au.event='eligibility_rewind'))";
 
+/// Service entry point. Read-only installations still report overdue holders.
+/// Check before discovery and before any claim, lease, audit or outbox write.
+pub async fn tick_with_gate(pool: &PgPool, write_enabled: bool) -> WorkerStats {
+    if write_enabled {
+        tick(pool).await
+    } else {
+        observe(pool, WorkerStats::default()).await
+    }
+}
+
+/// Existing recovery primitive for pre-authorized callers.
 pub async fn tick(pool: &PgPool) -> WorkerStats {
     let mut stats = WorkerStats::default();
     let mut after: Option<Uuid> = None;
@@ -116,6 +138,19 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
         }
     }
     stats.taken_over = stats.rewound + stats.wakes_emitted;
+    observe(pool, stats).await
+}
+
+async fn observe(pool: &PgPool, mut stats: WorkerStats) -> WorkerStats {
+    match super::custody::overdue(pool).await {
+        Ok(counts) => {
+            stats.custody_overdue = Some(counts);
+        }
+        Err(_) => {
+            stats.errors += 1;
+            tracing::warn!("custody deadline scan unavailable");
+        }
+    }
     stats
 }
 
@@ -168,6 +203,17 @@ async fn recover(
     }
     let action = match destination {
         Some((case, owner, reason)) => {
+            if !super::custody::spend(
+                &mut tx,
+                instance,
+                visit,
+                super::custody::Recovery::Wake { case, owner },
+            )
+            .await?
+            {
+                tx.rollback().await?;
+                return Ok(None);
+            }
             if !outbox::queue_owner_assistance_wake(&mut tx, instance, visit, case, owner, &reason)
                 .await?
             {

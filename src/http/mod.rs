@@ -31,7 +31,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 52;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 53;
 
 const TIMER_PATH: &str = "/internal/v1/workflow-execution/timers";
 const UNRUNNABLE_PATH: &str = "/internal/v1/workflow-execution/execution-unrunnable";
@@ -45,10 +45,16 @@ pub(crate) fn is_execution_receipt(path: &str) -> bool {
         && path.ends_with("/execution-escalation-receipt")
 }
 
+pub(crate) fn is_delivery_read(path: &str) -> bool {
+    path.starts_with("/internal/v1/workflow-instances/") && path.ends_with("/delivery")
+}
+
 fn request_span(request: &axum::extract::Request) -> tracing::Span {
     let path = request.uri().path();
     if is_execution_receipt(path) {
         tracing::debug_span!("request", method = %request.method(), route = "execution-escalation-receipt")
+    } else if is_delivery_read(path) {
+        tracing::debug_span!("request", method = %request.method(), route = "delivery")
     } else if is_timer_route(path) {
         // A rejected query can contain arbitrary secrets, even at debug level.
         tracing::debug_span!("request", method = %request.method(), path)
@@ -74,6 +80,10 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}",
             get(handlers::instances::detail),
+        )
+        .route(
+            "/internal/v1/workflow-instances/{workflowInstanceId}/delivery",
+            get(handlers::instances::delivery),
         )
         .route(
             "/internal/v1/workflow-instances/{workflowInstanceId}/readiness",

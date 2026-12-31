@@ -181,6 +181,14 @@ pub(crate) async fn revise_context_and_transition_atomically(
         deterministic_failure!(ReviseContextAndTransitionError::LegacyCommandNotSupported);
     }
 
+    domain_result!(super::delivery::validate_version(
+        &mut tx,
+        instance.definition_version_id,
+        semantic_model_version,
+    )
+    .await
+    .map_err(ReviseContextAndTransitionError::from));
+
     if command.expected_workflow_state_version != instance.workflow_state_version {
         deterministic_failure!(
             ReviseContextAndTransitionError::WorkflowStateVersionConflict {

@@ -88,6 +88,9 @@ jobs:
           mkdir -p "$receipts"
           cargo test --locked --test 28_visit_activation_v1 --test 28_visit_entry_facts -- \
             --test-threads=1 --nocapture | tee "$root/native.log"
+          cargo test --locked --test 41_acceptance_context_binding_v1 -- --test-threads=1
+          cargo test --locked --test 49_assistance_decision_handoff_v1 -- \
+            end_to_end_assistance_decision_handoff_v1_contract --exact --test-threads=1
           case_name='escalation_receipt::lost_escalation_reply_keeps_one_owner_wake'
           cargo test --locked --test 36_execution_control_v1 -- "$case_name" --exact --test-threads=1 | tee "$root/receipt.log"
           grep -Fq "test $case_name ... ok" "$root/receipt.log"

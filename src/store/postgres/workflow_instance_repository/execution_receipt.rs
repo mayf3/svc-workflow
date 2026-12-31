@@ -228,6 +228,15 @@ pub(crate) async fn record(
         Decision::Unbound => "SCHEDULER_BINDING_REQUIRED",
         Decision::Malformed => "INVALID_QUERY",
     };
+    record_read(tx, actor, operation, decision).await
+}
+
+pub(super) async fn record_read(
+    tx: &mut Tx<'_>,
+    actor: Uuid,
+    operation: String,
+    decision: &'static str,
+) -> Result<Audit, Unavailable> {
     let audit = Audit {
         id: Uuid::new_v4(),
         actor,

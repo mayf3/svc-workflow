@@ -11,6 +11,7 @@ mod graph_read;
 mod graph_write;
 mod input_contract;
 mod lifecycle_transactions;
+pub(crate) use lifecycle_transactions::graph_on_tx;
 
 use crate::application::definition::DefinitionRepository;
 use crate::domain::definition::error::DefinitionError;

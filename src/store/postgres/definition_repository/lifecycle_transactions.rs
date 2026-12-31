@@ -323,27 +323,18 @@ impl PgDefinitionRepository {
         }
 
         // 5. Re-read complete graph inside tx
-        let nodes: Vec<NodeDefinition> = sqlx::query_as::<_, NodeDefinitionRow>(
-            "SELECT node_id, definition_version_id, node_key, display_name, order_index, node_type::TEXT AS node_type, assignee_ref_type::TEXT AS assignee_ref_type, fixed_principal_id, assignee_input_key, instructions, primary_advance_transition_id, metadata, created_at FROM workflow_node_definitions WHERE definition_version_id = $1 ORDER BY order_index",
-        )
-        .bind(version_id)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(map_db_error)?
-        .into_iter()
-        .map(|r| r.into_domain())
-        .collect();
-
-        let transitions: Vec<TransitionDefinition> = sqlx::query_as::<_, TransitionDefinitionRow>(
-            "SELECT transition_id, definition_version_id, transition_key, display_name, source_node_id, target_node_id, transition_effect::TEXT AS transition_effect, submission_schema, metadata, created_at FROM workflow_transition_definitions WHERE definition_version_id = $1 ORDER BY transition_key",
-        )
-        .bind(version_id)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(map_db_error)?
-        .into_iter()
-        .map(|r| r.into_domain())
-        .collect();
+        let (nodes, transitions) = graph_on_tx(tx, version_id).await.map_err(map_db_error)?;
+        let graph = crate::domain::definition::model::WorkflowGraph {
+            nodes,
+            transitions,
+            context_schema: version.context_schema.clone(),
+        };
+        let errors =
+            crate::domain::definition::delivery::validate(version.semantic_model_version, &graph);
+        if !errors.is_empty() {
+            return Err(DefinitionError::GraphValidationFailed(errors));
+        }
+        let (nodes, transitions) = (graph.nodes, graph.transitions);
 
         // 6. Re-compute digest from data read inside tx to verify consistency
         let node_key_map: HashMap<_, _> = nodes
@@ -633,4 +624,35 @@ impl PgDefinitionRepository {
 
         self.get_version_inner(version_id).await
     }
+}
+
+/// The version row must already be locked by the caller. Publication and
+/// marked-command execution use the very same current graph, on this connection.
+pub(crate) async fn graph_on_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    version_id: uuid::Uuid,
+) -> Result<(Vec<NodeDefinition>, Vec<TransitionDefinition>), sqlx::Error> {
+    let nodes: Vec<NodeDefinition> = sqlx::query_as::<_, NodeDefinitionRow>(
+        "SELECT node_id, definition_version_id, node_key, display_name, order_index, node_type::TEXT AS node_type, assignee_ref_type::TEXT AS assignee_ref_type, fixed_principal_id, assignee_input_key, instructions, primary_advance_transition_id, metadata, created_at FROM workflow_node_definitions WHERE definition_version_id = $1 ORDER BY order_index",
+    )
+    .bind(version_id)
+    .fetch_all(&mut **tx)
+    .await
+    ?
+    .into_iter()
+    .map(|r| r.into_domain())
+    .collect();
+
+    let transitions: Vec<TransitionDefinition> = sqlx::query_as::<_, TransitionDefinitionRow>(
+        "SELECT transition_id, definition_version_id, transition_key, display_name, source_node_id, target_node_id, transition_effect::TEXT AS transition_effect, submission_schema, metadata, created_at FROM workflow_transition_definitions WHERE definition_version_id = $1 ORDER BY transition_key",
+    )
+    .bind(version_id)
+    .fetch_all(&mut **tx)
+    .await
+    ?
+    .into_iter()
+    .map(|r| r.into_domain())
+    .collect();
+
+    Ok((nodes, transitions))
 }

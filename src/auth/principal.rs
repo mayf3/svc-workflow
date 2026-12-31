@@ -68,7 +68,7 @@ impl FromRequestParts<AppState> for AuthenticatedPrincipal {
 
         let principal = state.auth_verifier.verify(token).await?;
         let path = parts.uri.path();
-        if crate::http::is_execution_receipt(path) {
+        if crate::http::is_execution_receipt(path) || crate::http::is_delivery_read(path) {
             // The receipt reader owns durable, redacted audit. Malformed query
             // fields and caller-controlled request IDs must stay out of traces.
             return Ok(principal);

@@ -183,7 +183,7 @@ async fn audit_security(
     Ok(audit_id)
 }
 
-async fn actor_state(
+pub(super) async fn actor_state(
     tx: &mut Transaction<'_, Postgres>,
     actor: Uuid,
 ) -> Result<Option<bool>, WorkflowQueryError> {
@@ -305,7 +305,7 @@ pub(crate) async fn load_base(
         .map_err(storage)
 }
 
-async fn classify_visibility(
+pub(super) async fn classify_visibility(
     tx: &mut Transaction<'_, Postgres>,
     base: &QueryBaseRow,
     actor: Uuid,

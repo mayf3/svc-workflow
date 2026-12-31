@@ -315,3 +315,55 @@ pub(crate) async fn readiness(
     .map(Json)
     .map_err(ApiError::from_query)
 }
+
+pub(crate) async fn delivery(
+    State(state): State<AppState>,
+    principal: AuthenticatedPrincipal,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ApiError> {
+    use crate::application::workflow_instance::query_types::WorkflowQueryError;
+    use crate::store::postgres::workflow_instance_repository::delivery_read::{read, Read};
+    let (parts, body) = request.into_parts();
+    let id = if parts.method == axum::http::Method::GET
+        && parts.uri.query().is_none()
+        && axum::body::to_bytes(body, 0).await.is_ok()
+    {
+        parts
+            .uri
+            .path()
+            .strip_prefix("/internal/v1/workflow-instances/")
+            .and_then(|p| p.strip_suffix("/delivery"))
+            .and_then(|s| {
+                uuid::Uuid::parse_str(s)
+                    .ok()
+                    .filter(|id| id.to_string() == s)
+            })
+    } else {
+        None
+    };
+    let result = read(
+        &state.pool,
+        principal.principal_id.into_uuid(),
+        principal.has_scope("workflow.read"),
+        id,
+    )
+    .await
+    .map_err(|_| {
+        ApiError::service_unavailable("delivery_unavailable", "delivery read unavailable")
+    })?;
+    match result {
+        Read::Allowed(value) => Ok((
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(value),
+        )
+            .into_response()),
+        Read::Malformed => Err(ApiError::bad_request(
+            "invalid_request",
+            "invalid delivery query",
+        )),
+        Read::NoScope => Err(ApiError::forbidden()),
+        Read::Invisible => Err(ApiError::from_query(
+            WorkflowQueryError::WorkflowInstanceNotFoundOrNotVisible,
+        )),
+    }
+}
