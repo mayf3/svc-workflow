@@ -10,7 +10,7 @@ authority_action: NEW
 repo: mayf3/svc-workflow
 candidate_base: 5c2ce36a7cbfd64b153811f36fa65b5c647a9751
 scope: [transition-input-admission]
-governed_by: [SVC_WORKFLOW_PRODUCT_BOUNDARY_V19, SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3, SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V2, SVC_WORKFLOW_INVALID_RETURN_REFERENCES_HTTP_422_V1, SVC_WORKFLOW_CUSTODY_DELIVERY_V1, POSTGRES_STORAGE_CONTRACT_V0_4]
+governed_by: [SVC_WORKFLOW_PRODUCT_BOUNDARY_V19, SVC_WORKFLOW_VISIT_ACTIVATION_IMPL_V3, SVC_WORKFLOW_ACCEPTANCE_CONTEXT_BINDING_V2, SVC_WORKFLOW_INVALID_RETURN_REFERENCES_HTTP_422_V1, SVC_WORKFLOW_CUSTODY_DELIVERY_V1, SVC_WORKFLOW_MODEL3_DELIVERY_BINDING_V1]
 architecture_authority: SVC_WORKFLOW_ARCHITECTURE_V0_4_13
 external_authorities: []
 supersedes: []
@@ -26,11 +26,11 @@ A caller can correct a structurally invalid submission at the original command p
 
 ## 2. Scope
 
-Only the ordinary execute-transition transaction, including its existing optional context input. Keep human work items, combined commands, other operations and prior receipts unchanged. No new endpoint, migration, credential, retry, history edit or production authorization.
+Only ordinary model 3 execute-transition requests for versions outside CTR-ODB-005, including the existing optional context input. Preserve models 1 and 2 (CTR-VAI-012), entire original-delivery binding versions, human work items, combined commands, other operations and prior receipts. No new endpoint, migration, credential, retry, history edit or production authorization.
 
 ## 3. Authority
 
-NEW / BRIEF / CONTROLLED. The inherited architecture §5.10 (V0.4.0 through V0.4.13) defers deterministic completion to child contracts. This admission rule precedes the command outcomes in `docs/contracts/WORKFLOW_TRANSITION_CONTRACT_V0_1.md` (IMPLEMENTATION_CONTRACT, 5e828d83101c76111380b3c0de40175bc884b6ff, §§15–17). Its legacy completed-failure table applies to admitted commands. The specific structural failures in CTR-TIA-001 now fail *before* admission. This changes the durable outcome for those inputs. No accepted command loses its replay semantics. Keep V0.4 storage invariants, CTR-ACB-004/005, access order, immutable evidence and existing public error mappings.
+NEW / BRIEF / CONTROLLED. The inherited architecture §5.10 (V0.4.0 through V0.4.13) defers deterministic completion to child contracts. This admission rule precedes the command outcomes in `docs/contracts/WORKFLOW_TRANSITION_CONTRACT_V0_1.md` (IMPLEMENTATION_CONTRACT, 5e828d83101c76111380b3c0de40175bc884b6ff, §§15–17). Its legacy completed-failure table applies to admitted commands. The specific structural failures in CTR-TIA-001 now fail *before* admission. This changes the durable outcome for those inputs. No accepted command loses its replay semantics. Keep POSTGRES_STORAGE_CONTRACT_V0_4 including CTR-PGS04-002, independent entry and rejection evidence under CTR-STS-003, CTR-ACB-004/005, access order, immutable evidence and existing public error mappings.
 
 ## 4. State
 
@@ -56,7 +56,9 @@ DEC-001. Keep the reservation inside the transaction. Decide whether to admit un
 
 ### CTR-TIA-001 — Structural rejection
 
-For a fresh ordinary reservation only, after all preceding guards and before effects, reject a missing required submission, oversize input, disallowed inline fields, failure against a successfully compiled submission schema, malformed RETURN field shape or malformed context envelope (non-object) by explicitly rolling back the transaction before returning its existing client error. No durable reservation, attempt audit, business fact, custody update, acceptance or outbox may survive that input. A rollback error is a storage failure. Decide by validation site and typed cause, never by HTTP class, message matching or releasing an existing key.
+The existing locked instance, version and trusted ingress determine eligibility before classification. Use the authoritative model and original-delivery binding marker in the exact version's context schema. Presence of `x-workflow-delivery-binding-v1`, even malformed, excludes the entire version including edges without an annotation. Missing or inconsistent authoritative information cannot opt in. The separate `x-workflow-delivery` final acceptance annotation alone is no exclusion. Models 1 and 2, excluded versions and human entry retain their full historical receipt paths.
+
+For a fresh eligible ordinary reservation only, after all preceding guards and before effects, reject a missing required submission, oversize input, disallowed inline fields, failure against a successfully compiled submission schema, malformed RETURN field shape or malformed context envelope (non-object) by explicitly rolling back the transaction before returning its existing client error. Roll back only the current transaction, including its tentative reservation, any transactional attempt audit, business facts, custody, acceptance and outbox. Keep independent ingress and rejection evidence, including the protected refusal evidence required by CTR-PGS04-002 and CTR-STS-003. A rollback error is a storage failure. Decide by validation site and typed cause, never by HTTP class, message matching or releasing an existing key.
 
 ### CTR-TIA-002 — Preserve established decisions
 
@@ -64,7 +66,7 @@ An existing key wins before input checks. Keep exact replay, conflict and PROCES
 
 ## 10. Acceptance
 
-ACC-TIA-001 covers both contracts. Use isolated PostgreSQL with production migrations and real execution calls. Assert no surviving receipt or runtime delta after malformed input. Then accept the corrected payload with exactly the same principal and key once. Replay it, change it and race competing calls. Require one effect, unchanged prior results and no suppression of conflicts. Cover pre-existing completed and pending keys, semantic failures and the unchanged human route. Run the affected negative suites and bind results to the reviewed tree. A second transition, a freed existing key or a synthetic success fails acceptance.
+ACC-TIA-001 covers both contracts. Use isolated PostgreSQL with production migrations and real execution calls. Assert no surviving receipt or runtime delta after malformed input. Then accept the corrected payload with exactly the same principal and key once. Replay it, change it and race competing calls. Require one effect, unchanged prior results and no suppression of conflicts. Cover pre-existing completed and pending keys, semantic failures and the unchanged human route. On both legacy models and on bound model 3 versions exercise the same invalid-then-corrected sequence and require the original deterministic failure and a conflict rather than a fresh execution. For eligible model 3 include a final acceptance edge and verify only an independent, valid submission can produce an acceptance. Run the affected negative suites and bind results to the reviewed tree. A second transition, a freed existing key or a synthetic success fails acceptance.
 
 ## 11. Alternatives
 
