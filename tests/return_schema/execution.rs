@@ -325,6 +325,32 @@ async fn preserve_five_keys_and_open_business_fields_and_legacy_no_submission() 
 }
 
 #[tokio::test]
+async fn correction_reuses_the_original_http_key_before_admission_only() {
+    let svc = Service::start().await;
+    let draft = published(&svc, repaired(true)).await;
+    let run = Run::start(&svc, &draft, "back", repaired(true)).await;
+    let start = run.position().await;
+    let facts = run.counts().await;
+    let idem = key();
+    let bad = json!({"summary": ""});
+    let good = json!({"summary": "corrected"});
+
+    let rejected = run.apply(run.forward, start.1, bad.clone(), &idem).await;
+    assert_eq!(rejected.0, 422, "{rejected:?}");
+    assert_eq!(rejected.1["error"]["code"], "submission_validation_failed");
+    assert_eq!(run.position().await, start);
+    assert_eq!(run.counts().await, facts);
+
+    let accepted = run.apply(run.forward, start.1, good.clone(), &idem).await;
+    assert_eq!(accepted.0, 200, "{accepted:?}");
+    let once = run.counts().await;
+    assert_eq!(once.1, facts.1 + 1);
+    assert_eq!(run.apply(run.forward, start.1, good, &idem).await, accepted);
+    assert_eq!(run.apply(run.forward, start.1, bad, &idem).await.0, 409);
+    assert_eq!(run.counts().await, once);
+}
+
+#[tokio::test]
 async fn foreign_references_fail_and_budget_exhaustion_survives_real_owner_resolution() {
     use svc_workflow::application::workflow_instance::assistance::resolve_assistance;
     use svc_workflow::domain::ids::{AssistanceCaseId, PrincipalId};
