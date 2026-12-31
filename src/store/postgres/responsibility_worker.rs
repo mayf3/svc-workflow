@@ -2,6 +2,7 @@
 //! Discover actionable work, re-read its fences under lock and commit exactly
 //! one recovery action together with its ownership transfer and audits.
 
+pub use super::human_inbox::recovery::ExhaustionRoutes;
 use super::{outbox, responsibility_chain as chain};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -9,13 +10,16 @@ use uuid::Uuid;
 const ACTOR: &str = "wpb-responsibility-worker";
 const PAGE: i64 = 256;
 
-#[derive(Debug, Default, Clone, Copy, serde::Serialize)]
+#[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct WorkerStats {
     pub taken_over: u64,
     pub rewound: u64,
     pub wakes_emitted: u64,
     /// End-of-pass gaps. None means that the scan failed, never a zero.
     pub custody_overdue: Option<(i64, i64, i64, i64)>,
+    /// Idempotent pointers to existing creator gates. Never serialize the index.
+    #[serde(skip)]
+    pub exhaustion_routes: Option<ExhaustionRoutes>,
     // Retain the old metric keys. This worker never certifies a closure.
     pub stale_closed: u64,
     pub bounded_exit: u64,
@@ -146,8 +150,9 @@ pub async fn tick(pool: &PgPool) -> WorkerStats {
 }
 
 async fn observe(pool: &PgPool, mut stats: WorkerStats) -> WorkerStats {
-    match super::custody::overdue(pool).await {
-        Ok(counts) => {
+    match super::human_inbox::recovery::overdue(pool).await {
+        Ok((counts, routes)) => {
+            stats.exhaustion_routes = Some(routes);
             stats.custody_overdue = Some(counts);
         }
         Err(_) => {

@@ -169,6 +169,18 @@ async fn seed_v1_configured(
     context_schema: Option<Value>,
     terminal_schema: Option<Value>,
 ) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
+    seed_v1_entry(pool, domain_id, agent_id, options, context_schema, terminal_schema, None).await
+}
+
+async fn seed_v1_entry(
+    pool: &PgPool,
+    domain_id: Uuid,
+    agent_id: Uuid,
+    options: Option<Value>,
+    context_schema: Option<Value>,
+    terminal_schema: Option<Value>,
+    entry_metadata: Option<Value>,
+) -> (Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid, Uuid) {
     let def_id = Uuid::new_v4();
     let ver_id = Uuid::new_v4();
     let def_key = format!("v1-test-{}", &Uuid::new_v4().to_string()[..8]);
@@ -224,6 +236,10 @@ async fn seed_v1_configured(
     sqlx::query("UPDATE workflow_node_definitions SET primary_advance_transition_id = $1 WHERE node_id = $2")
         .bind(t2).bind(work_id).execute(pool).await.expect("primary work");
 
+    if let Some(metadata) = entry_metadata {
+        sqlx::query("UPDATE workflow_node_definitions SET metadata=$2 WHERE node_id=$1")
+            .bind(start_id).bind(metadata).execute(pool).await.unwrap();
+    }
     if let Some(schema) = context_schema {
         sqlx::query("UPDATE workflow_definition_versions SET context_schema=$2 WHERE definition_version_id=$1")
             .bind(ver_id).bind(schema).execute(pool).await.unwrap();
