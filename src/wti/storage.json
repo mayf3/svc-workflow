@@ -52,7 +52,8 @@
     "0050_technical_offer_fence.sql": "6e47c131662fef93823cfb79bd24a20bd456de3c0880223ae028e453b14c8cd7e8516bff79e5924366e6397a3673a757",
     "0051_human_work_item_receipts.sql": "dc53be24d11d670cb3215c1f66f8bdc0716582119ab8cf9751a771e34343c0d188ae94681b9360db70764cece7ca2897",
     "0052_human_work_item_grants.sql": "ad5cf87dc9aac2250c423cefd7537ddbe55fda9ce0e2dbd38bc4633ec2ca295fd2372925d2822664a8babb0bc3422cbe",
-    "0053_custody_delivery.sql": "11326e877af45881a260cd41b490e61c1f9b13cf4c190291b29278f3e67523f1162e80d21b840ee5d78ea0126a5cacd1"
+    "0053_custody_delivery.sql": "11326e877af45881a260cd41b490e61c1f9b13cf4c190291b29278f3e67523f1162e80d21b840ee5d78ea0126a5cacd1",
+    "0054_sealed_wake.sql": "0e26b9b95f7aac6815d0440bb60c2066fb05aa503cfac52dbd2ab6b37469dc5d2fe2108fc159dd9981b5523eb24f39b9"
   },
   "capture": {
     "workflow_instances": "workflow_instance_id",
@@ -148,7 +149,10 @@
     "workflow_reconcile_scan_cursors",
     "workflow_responsibility_claim_audit",
     "workflow_responsibility_records",
+    "workflow_subscriptions",
     "workflow_timers",
-    "workflow_transition_definitions"
+    "workflow_transition_definitions",
+    "workflow_wake_admission_holds",
+    "workflow_wake_ledger"
   ]
 }

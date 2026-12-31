@@ -88,6 +88,10 @@ pub async fn tick_with_gate(pool: &PgPool, write_enabled: bool) -> WorkerStats {
 /// Existing recovery primitive for pre-authorized callers.
 pub async fn tick(pool: &PgPool) -> WorkerStats {
     let mut stats = WorkerStats::default();
+    if let Err(error) = super::workflow_instance_repository::sealed_wake::reconcile(pool).await {
+        stats.errors += 1;
+        tracing::warn!(code=?error.as_database_error().and_then(|e| e.code()), "admission custody unavailable");
+    }
     let mut after: Option<Uuid> = None;
     let discovery = format!(
         "SELECT r.responsibility_id,r.workflow_instance_id {DUE}

@@ -2149,6 +2149,46 @@ async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient, scope: Follow
 
 /// The background loop. Spawned by main when any channel is enabled.
 pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
+    run_loop_with_wakes(pool, config, None).await;
+}
+
+/// Local creation is a separate, opt-in batch. A legacy caller cannot
+/// implicitly acquire it by enabling any of the delivery channels.
+pub struct SealedWakes {
+    client: Option<crate::auth::admission::AdmissionClient>,
+}
+
+impl SealedWakes {
+    pub fn configured(write_enabled: bool, switch: Option<&str>, client: Option<crate::auth::admission::AdmissionClient>) -> Option<Self> {
+        (write_enabled && switch == Some("true")).then_some(Self { client })
+    }
+
+    /// One native batch. None indicates a storage failure, never a zero count.
+    pub async fn run_once(&self, pool: &PgPool) -> Option<usize> {
+        crate::store::postgres::workflow_instance_repository::sealed_wake::batch(pool, self.client.as_ref()).await.ok()
+    }
+
+    async fn run(self, pool: PgPool, interval: u64) {
+        let mut tick = tokio::time::interval(Duration::from_millis(interval));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut passes = tokio::task::JoinSet::new();
+        loop {
+            tick.tick().await;
+            let pool = pool.clone();
+            let pass = Self { client: self.client.clone() };
+            // Dropping the parent cancels the outstanding local transaction,
+            // just like the other channels; never detach a drain pass.
+            passes.spawn(async move { pass.run_once(&pool).await });
+            match passes.join_next().await {
+                Some(Ok(Some(0))) => {}
+                Some(Ok(Some(settled))) => tracing::info!(settled, "sealed wake batch settled"),
+                _ => tracing::warn!("sealed wake batch unavailable; retaining original identities"),
+            }
+        }
+    }
+}
+
+pub async fn run_loop_with_wakes(pool: PgPool, config: OutboxReconcilerConfig, wakes: Option<SealedWakes>) {
     tracing::info!(channels = ?config.enabled_channel_names(), interval_ms = config.poll_interval_ms, "outbox reconciler loop started");
     // Each worker still drives the same ordered pass, with only its own
     // channel enabled. A slow binding ensure or delivery therefore delays
@@ -2207,6 +2247,9 @@ pub async fn run_loop(pool: PgPool, config: OutboxReconcilerConfig) {
     // workers, whose own JoinSets also abort any in-flight pass. Ordinary
     // operation never cancels a delivery to enforce a channel time budget.
     let mut workers = tokio::task::JoinSet::new();
+    if let Some(wakes) = wakes {
+        workers.spawn(wakes.run(pool.clone(), poll_interval_ms));
+    }
     for (channel, config) in channels {
         if config.any_channel_enabled() {
             workers.spawn(run_channel_loop(pool.clone(), channel, config));

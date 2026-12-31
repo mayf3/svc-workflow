@@ -73,6 +73,15 @@ def check_outbox_retry_ast_binding() -> dict:
         body = source_binding.function_body(tokens, name)
         sql, skeletons[name] = source_binding.single_sql_query(body)
         updates[name] = source_binding.update_parts(sql, permanent)
+        for guard in (" AND delivered_at IS NULL", " AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'"):
+            # Both old settlement functions must preserve both exclusions.
+            try:
+                source_binding.update_parts(sql.replace(guard, "", 1), permanent)
+            except ValueError as error:
+                if str(error) != "failure settlement predicate changed":
+                    raise
+            else:
+                raise RuntimeError(f"missing settlement guard accepted for {name}")
     contract = json.loads((ROOT / "formal" / "reliability" / "binding-contract.json").read_text(encoding="utf-8"))
     for name in ("mark_attempt_failed", "mark_dead_lettered"):
         if skeletons[name] != contract["skeletons"][name]:

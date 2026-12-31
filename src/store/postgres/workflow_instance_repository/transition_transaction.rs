@@ -60,6 +60,10 @@ pub(crate) async fn execute_workflow_transition_atomically(
         .map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
 
     let principal_uuid = cmd.principal_id.into_uuid();
+    // A proven, pre-effect admission rejection can leave technical custody
+    // only. Roll back this scope (including the receipt) before observing it.
+    sqlx::query("SAVEPOINT before_transition_receipt")
+        .execute(&mut *tx).await.map_err(|e| ExecuteWorkflowTransitionError::StorageError(e.to_string()))?;
     let command_id = Uuid::new_v4();
     let audit_id = Uuid::new_v4();
     // ---------------------------------------------------------------
@@ -651,22 +655,30 @@ pub(super) async fn finish_reserved_transition(
     // A RETURN source is historical evidence, not the new target. Validate
     // its exact prior responsibility and canonical successor before applying
     // the shared enabled-target checks to the responsibility we will persist.
+    macro_rules! admitted_target {
+        ($result:expr,$original:expr) => {{
+            match $result.and_then(|checked| checked.responsibility($original)) {
+                Ok(id) => Some(id),
+                Err(error) => {
+                    if human_deadline.is_none() && is_visit_activation {
+                        super::sealed_wake::observe_rejection(tx, _actual_command_id, &cmd, &error).await
+                            .map_err(|_| ExecuteWorkflowTransitionError::StorageError("admission readback unavailable".into()))?;
+                    }
+                    return Err(ExecuteWorkflowTransitionError::AdmissionFailed(error));
+                }
+            }
+        }};
+    }
     let target_assignee_id = if effect == "RETURN" {
         if let Some(original) = target_assignee_id {
-            let validated = admission
+            admitted_target!(admission
                 .admit_historical_target_on_tx(
                     &mut tx,
                     instance_uuid,
                     target_node.node_id,
                     original,
                 )
-                .await
-                .map_err(ExecuteWorkflowTransitionError::AdmissionFailed)?;
-            Some(
-                validated
-                    .responsibility(original)
-                    .map_err(ExecuteWorkflowTransitionError::AdmissionFailed)?,
-            )
+                .await, original)
         } else {
             None
         }
@@ -771,15 +783,9 @@ pub(super) async fn finish_reserved_transition(
     // (self-starves a max_connections=1 deployment until acquire timeout).
     let target_assignee_id = if effect != "RETURN" {
         if let Some(original) = target_assignee_id {
-            let validated = admission
+            admitted_target!(admission
                 .admit_on_tx(&mut tx, [original])
-                .await
-                .map_err(ExecuteWorkflowTransitionError::AdmissionFailed)?;
-            Some(
-                validated
-                    .responsibility(original)
-                    .map_err(ExecuteWorkflowTransitionError::AdmissionFailed)?,
-            )
+                .await, original)
         } else {
             None
         }

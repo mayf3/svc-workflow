@@ -31,6 +31,7 @@ pub mod query_rows;
 pub mod query_visibility;
 pub mod query_worklists;
 pub mod repair_transaction;
+pub(crate) mod sealed_wake;
 pub mod revise_transaction;
 pub mod revise_validation;
 pub mod row_types;

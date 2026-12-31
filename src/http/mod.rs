@@ -31,7 +31,7 @@ pub use state::{AppState, ExecutionControlConfig, HttpConfig};
 pub const API_CONTRACT_VERSION: &str = "internal-v0";
 pub const SERVICE_VERSION: &str = "0.3.1";
 pub const SCHEMA_VERSION: &str = "0023";
-pub const EXPECTED_MIGRATION_VERSION: i64 = 53;
+pub const EXPECTED_MIGRATION_VERSION: i64 = 54;
 
 const TIMER_PATH: &str = "/internal/v1/workflow-execution/timers";
 const UNRUNNABLE_PATH: &str = "/internal/v1/workflow-execution/execution-unrunnable";
@@ -49,9 +49,17 @@ pub(crate) fn is_delivery_read(path: &str) -> bool {
     path.starts_with("/internal/v1/workflow-instances/") && path.ends_with("/delivery")
 }
 
+pub(crate) fn is_sealed_wake(path: &str) -> bool {
+    path == "/internal/v1/workflow-subscriptions"
+        || path.starts_with("/internal/v1/workflow-subscriptions/")
+        || path.starts_with("/internal/v1/workflow-wakes/")
+}
+
 fn request_span(request: &axum::extract::Request) -> tracing::Span {
     let path = request.uri().path();
-    if is_execution_receipt(path) {
+    if is_sealed_wake(path) {
+        tracing::debug_span!("request", method = %request.method(), route = "sealed-wake")
+    } else if is_execution_receipt(path) {
         tracing::debug_span!("request", method = %request.method(), route = "execution-escalation-receipt")
     } else if is_delivery_read(path) {
         tracing::debug_span!("request", method = %request.method(), route = "delivery")
@@ -70,6 +78,12 @@ pub fn router(state: AppState, config: &HttpConfig) -> Router {
         .route("/healthz", get(handlers::health::healthz))
         .route("/readyz", get(handlers::health::readyz))
         .route("/version", get(handlers::health::version))
+        // These commands own their redacted audit, including authenticated
+        // write-gate denials. The same canary write flag is checked in-tx.
+        .route("/internal/v1/workflow-subscriptions", post(handlers::sealed_wake::handle))
+        .route("/internal/v1/workflow-subscriptions/{id}", axum::routing::patch(handlers::sealed_wake::handle))
+        .route("/internal/v1/workflow-wakes/{wakeId}",get(handlers::sealed_wake::handle))
+        .route("/internal/v1/workflow-wakes/{wakeId}/rearm",post(handlers::sealed_wake::handle))
         .route(
             "/internal/v1/workflow-instances",
             post(handlers::instances::create).layer(middleware::from_fn_with_state(

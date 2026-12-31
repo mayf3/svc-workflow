@@ -109,7 +109,7 @@ def inspect(source, migrations, expected):
     files["http"] = source["src/http/mod.rs"]
     inventory = json.loads(files["storage.json"])
     versions = re.findall(rb"pub const EXPECTED_MIGRATION_VERSION: i64 = (\d+);", files["http"])
-    require(versions == [b"53"], "unreviewed readiness version")
+    require(versions == [b"54"], "unreviewed readiness version")
     require(sorted(migrations) == sorted(inventory["migrations"]),
             "migration directory changed")
     tables = {"_sqlx_migrations"}
@@ -126,7 +126,8 @@ def inspect(source, migrations, expected):
             and tables == set(captured).union(fenced), "storage partition")
     require(captured.get(CREDIT) == "workflow_instance_id"
             and {"workflow_human_work_item_commands", "workflow_human_work_item_grants",
-                 "workflow_acceptances"}.issubset(fenced), "custody scope")
+                 "workflow_acceptances", "workflow_subscriptions", "workflow_wake_ledger",
+                 "workflow_wake_admission_holds"}.issubset(fenced), "custody scope")
     rules = re.findall(r"WHEN '(\w+)' THEN '(\w+)'", files["schema.sql"].decode())
     require(sorted(rules) == sorted(captured.items()), "capture table or key")
     actual = re.findall(
@@ -168,7 +169,7 @@ def negative_cases(files, migrations, expected):
         ("src/wti/new_writer.rs", b"", b"// new writer", "managed source set changed"),
         ("src/application/trace_admission.rs", b"return Stop;", b"return ContinueNativeChecks;",
          "unreviewed src/application/trace_admission.rs"),
-        ("src/http/mod.rs", b"i64 = 53;", b"i64 = 50;", "unreviewed readiness version"),
+        ("src/http/mod.rs", b"i64 = 54;", b"i64 = 53;", "unreviewed readiness version"),
         ("src/wti/storage.rs", b'str = "2";', b'str = "1";', "source version"),
         ("src/wti/schema.sql", b"WHEN 'workflow_custody_credit'", b"WHEN 'unknown'", "capture table or key"),
         ("src/wti/schema.sql", b"GRANT INSERT ON public.", b"GRANT DELETE ON public.", "unreviewed src/wti/schema.sql"),
@@ -179,11 +180,12 @@ def negative_cases(files, migrations, expected):
         ("src/wti/verify.rs", b'only(event, "CUSTODY_BIRTH"', b'only(event, "UNBOUND"', "birth evidence"),
         ("src/wti/serial.rs", b"SELECT d.definition_key", b"SELECT d.display_name", "published key binding"),
         (MIGRATION, b"custody_on_birth", b"inactive", "migration bytes changed"),
-        ("0054_unreviewed.sql", b"", b"CREATE TABLE other(k int)", "migration directory changed"),
+        ("0054_sealed_wake.sql", b"wf_wake_pair()", b"unpaired()", "migration bytes changed"),
+        ("0055_unreviewed.sql", b"", b"CREATE TABLE other(k int)", "migration directory changed"),
     ]
     for name, old, new, reason in cases:
         source, db = files.copy(), migrations.copy()
-        target = db if name in migrations or name.startswith("0054") else source
+        target = db if name in migrations or name.startswith("0055") else source
         original = target.get(name, b"")
         require(old in original, f"stale negative case for {name}")
         target[name] = original.replace(old, new, 1)

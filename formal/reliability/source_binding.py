@@ -197,7 +197,8 @@ def update_parts(sql: str, permanent: bool) -> dict:
     tokens = sql_tokens(sql)
     require(tokens[:3] == ["update", "workflow_outbox", "set"], "wrong update target")
     where = tokens.index("where")
-    require(tokens[where:] == sql_tokens("WHERE outbox_id=$1 AND delivered_at IS NULL"),
+    require(tokens[where:] == sql_tokens(
+        "WHERE outbox_id=$1 AND delivered_at IS NULL AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'"),
             "failure settlement predicate changed")
     fields = {}
     for assignment in split_arguments(tokens[3:where]):
