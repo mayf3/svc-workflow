@@ -111,14 +111,17 @@ impl Service {
             "creator"
         } else if dispatch {
             "scheduler"
-        } else if actor == self.cfg.clients["assignee"].principal_id {
-            "assignee"
         } else {
-            "assignee2"
+            self.cfg
+                .assignees()
+                .iter()
+                .copied()
+                .find(|name| self.cfg.clients[*name].principal_id == actor)
+                .context("actor")?
         };
         let client = self.cfg.clients.get(role).context("actor")?;
         ensure!(actor == client.principal_id);
-        authenticate(
+        let token_until = authenticate(
             &self.jwks,
             call.token()?,
             client,
@@ -141,6 +144,28 @@ impl Service {
             call.headers.get("idempotency-key"),
             call.headers.get("content-type")
         ]))?;
+        if self.cfg.serial() && create {
+            match self
+                .authorize_create(&mut tx, call, &packet, &binding, token_until)
+                .await
+            {
+                Ok(false) => {}
+                Ok(true) => {
+                    audit(&mut tx, launch, actor, "ingress", "RECEIVED_REPLAY").await?;
+                    tx.commit().await?;
+                    return Ok(Reply {
+                        code: 202,
+                        body: br#"{"status":"RECEIVED"}"#.to_vec(),
+                    });
+                }
+                Err(e) if e.to_string() == "CONFLICT" => {
+                    audit(&mut tx, launch, actor, "ingress", "CONFLICT_QUARANTINE").await?;
+                    tx.commit().await?;
+                    return Ok(Reply::error(409, "CONFLICT"));
+                }
+                Err(e) => return Err(e),
+            }
+        }
         let inserted=sqlx::query("INSERT INTO wti.entry(launch,invocation,actor,route,handoff_hash,sender_hash,binding_hash,input_hash,ordinal)
    SELECT $1,$2,$3,$4,$5,$6,$7,$8,coalesce(max(ordinal),0)+1 FROM wti.entry ON CONFLICT DO NOTHING")
    .bind(launch).bind(invocation).bind(actor).bind(&route).bind(&handoff_hash).bind(sender).bind(&binding).bind(&input_hash).execute(&mut *tx).await?.rows_affected();

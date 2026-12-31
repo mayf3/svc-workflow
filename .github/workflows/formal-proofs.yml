@@ -122,3 +122,37 @@ jobs:
           path: ${{ runner.temp }}/native-liveness
           if-no-files-found: ignore
           retention-days: 30
+
+  workflow-trace-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Reject WTI source, schema and custody coverage drift
+        run: python3 -IB formal/workflow_trace_source/verify.py
+      - name: Build the default and isolated entrypoints separately
+        run: |
+          cargo check --locked --bin svc-workflow
+          cargo build --locked --features wti-isolated --bin wti-svc-isolated
+      - name: Reconcile native PG16 and isolated source guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x /usr/lib/postgresql/16/bin/initdb
+          log="$RUNNER_TEMP/wti-source.log"
+          cargo test --locked --features wti-isolated --lib -- \
+            'wti::' 'application::trace_admission::tests' --test-threads=1 | tee "$log"
+          for case_name in \
+            storage::tests::source_bytes_and_version_are_reviewed \
+            verify::birth_tests::custody_is_a_creation_only_exact_native_row \
+            database::checks::applied_catalog_guards_are_observed_independently \
+            database::checks::native_commit_order_and_bidirectional_witness
+          do
+            grep -Fxq "test wti::$case_name ... ok" "$log"
+          done

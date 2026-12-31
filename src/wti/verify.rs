@@ -12,6 +12,35 @@ pub(super) struct Cut {
     pub gaps: Vec<Value>,
     pub checkpoint: String,
 }
+fn event_objects(event: &Value, birth: bool) -> Result<()> {
+    let mut required = BTreeSet::from(["EVENT", "INSTANCE", "DEFINITION", "CONTEXT"]);
+    if birth {
+        required.insert("CUSTODY_BIRTH");
+    }
+    for item in event["objects"].as_array().context("objects")? {
+        ensure!(
+            item["sourceVersion"] == "1" && required.remove(text(&item["stage"])?),
+            "unexpected event object"
+        );
+    }
+    ensure!(required.is_empty(), "missing event object");
+    Ok(())
+}
+
+fn verify_birth(event: &Value, root: Uuid, row: &Value) -> Result<()> {
+    ensure!(
+        *row == json!({
+            "workflow_instance_id": root,
+            "remaining": 2,
+            "human_reset_at": null,
+            "resumed_visit_id": null,
+            "resumed_at": null
+        }),
+        "invalid custody birth"
+    );
+    only(event, "CUSTODY_BIRTH", row)
+}
+
 fn object(e: &Value, stage: &str) -> Result<Vec<u8>> {
     let o = e["objects"]
         .as_array()
@@ -79,8 +108,18 @@ impl Service {
         let (root_id,closed,fenced,catalog):(Uuid,bool,bool,Value)=sqlx::query_as("SELECT instance,closed,fenced,catalog FROM wti.policy WHERE NOT stopped AND valid_until>extract(epoch from clock_timestamp())*1000")
     .fetch_one(&mut **tx).await?;
         ensure!(
-            root_id == authorized && catalog == self.db.catalog,
+            root_id == authorized
+                && catalog == self.db.catalog
+                && catalog["sourceVersion"] == storage::SOURCE_VERSION,
             "CONFLICT"
+        );
+        if self.cfg.serial() {
+            self.verify_pin(tx).await?;
+        }
+        storage::applied(tx).await?;
+        ensure!(
+            storage::inspect(tx).await? == self.db.trigger_digest,
+            "storage drift"
         );
         let ledger: String = sqlx::query_scalar(include_str!("ledger.sql"))
             .fetch_optional(&mut **tx)
@@ -120,12 +159,16 @@ impl Service {
                 );
                 for item in e["objects"].as_array().context("objects")? {
                     ensure!(
-                        item["classification"] == "CONTROLLED"
+                        (item["stage"] != "CUSTODY_BIRTH" || kind == "SVC_EVENT")
+                            && item["classification"] == "CONTROLLED"
                             && number(&item["expiresAt"])? == self.expiry
                     );
                 }
                 ensure!(keys.insert(hash(&e["eventKey"])?));
-                events.insert((kind, stage, record), e.clone());
+                ensure!(
+                    events.insert((kind, stage, record), e.clone()).is_none(),
+                    "duplicate source coordinate"
+                );
                 batch.push(e);
             }
             members.insert(stream, batch);
@@ -268,6 +311,8 @@ impl Service {
                     && row["workflow_instance_id"] == root_id.to_string()
             );
             let event = get("SVC_EVENT", "COMMITTED", e)?;
+            ensure!((row["event_type"] == "INSTANCE_CREATED") == (i == 0));
+            event_objects(event, i == 0)?;
             only(event, "EVENT", row)?;
             if i + 1 == native.len() {
                 only(event, "INSTANCE", &instance)?;
@@ -276,6 +321,23 @@ impl Service {
     JOIN wti.delta receipt ON receipt.tx=d.tx AND receipt.native_key=r.command_id AND receipt.native_table='workflow_command_receipts' AND receipt.operation='INSERT'
     WHERE d.native_table='workflow_events' AND d.native_key=$2 AND r.receipt_status='COMPLETED' AND r.principal_id=$3")
     .bind(command).bind(e).bind(uuid(text(&row["actor_principal_id"])?)?).fetch_one(&mut **tx).await?;
+            if i == 0 {
+                let credit: Value = sqlx::query_scalar(
+                    "SELECT to_jsonb(c) FROM workflow_custody_credit c WHERE workflow_instance_id=$1",
+                )
+                .bind(root_id)
+                .fetch_one(&mut **tx)
+                .await?;
+                verify_birth(event, root_id, &credit)?;
+                original(
+                    tx,
+                    "workflow_custody_credit",
+                    root_id,
+                    Some(launch),
+                    &credit,
+                )
+                .await?;
+            }
             only(get("SVC_DECISION", "RESULT", launch)?, "RECEIPT", &receipt)?;
             only(event, "DEFINITION", &graph)?;
             let then: Value = serde_json::from_slice(&object(event, "INSTANCE")?)?;
@@ -520,3 +582,7 @@ impl Service {
         self.verify().await
     }
 }
+
+#[cfg(test)]
+#[path = "birth_tests.rs"]
+mod birth_tests;
