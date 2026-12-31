@@ -1,6 +1,13 @@
 ---
 authority_id: SVC_WORKFLOW_PRODUCT_BOUNDARY_V19
-status: proposed
+status: accepted
+accepted_by: mayf3
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-31T06:47:57+00:00"
+accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
+accepted_proposal_spec_sha256: f266774e60596f49cd54471cdfda40341b69b5baf5988eb35764c0c76b042b60
+integration_base: 27c87489ab5afdd0cc40dbf67828e9874494f0e8
+acceptance_scope: "Effective on main after independent final review and passing checks. No production switch, enrollment, database migration, historical repair or release."
 authority_kind: product_direction
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

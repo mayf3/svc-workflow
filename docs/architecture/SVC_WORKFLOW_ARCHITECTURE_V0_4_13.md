@@ -1,6 +1,13 @@
 ---
 authority_id: SVC_WORKFLOW_ARCHITECTURE_V0_4_13
-status: proposed
+status: accepted
+accepted_by: mayf3
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-31T06:47:57+00:00"
+accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
+accepted_proposal_spec_sha256: da303d6652543450cfd87d8f3504c332c79b2ce96798b8b3020807c68165fb7f
+integration_base: 27c87489ab5afdd0cc40dbf67828e9874494f0e8
+acceptance_scope: "Effective on main after independent final review and passing checks. No production switch, enrollment, database migration, historical repair or release."
 authority_kind: architecture
 owning_repository: mayf3/svc-workflow
 implementation_authority: none

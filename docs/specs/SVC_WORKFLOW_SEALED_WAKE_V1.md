@@ -1,7 +1,14 @@
 ---
 spec_id: SVC_WORKFLOW_SEALED_WAKE_V1
 title: 已封存交付的同域订阅与下游建单
-status: proposed
+status: accepted
+accepted_by: mayf3
+accepted_date: "2026-12-31"
+accepted_at: "2026-12-31T06:47:57+00:00"
+accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
+accepted_proposal_spec_sha256: 7a0b1cee2cd54606304017e999a0ba58d138a7585f38bae4a5407e057d004f03
+integration_base: 27c87489ab5afdd0cc40dbf67828e9874494f0e8
+acceptance_scope: "Effective on main after independent final review and passing checks. No production switch, enrollment, database migration, historical repair or release."
 spec_kind: implementation
 authority_level: governing_spec
 implementation_authority: contracts
