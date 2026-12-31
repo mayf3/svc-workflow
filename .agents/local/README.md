@@ -20,21 +20,29 @@ The repository uses the following precedence for the domain each authority actua
 ```text
 # === Active Top-Level Product Direction & Architecture ===
 
-SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
-  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
+SVC_WORKFLOW_PRODUCT_BOUNDARY_V19
+  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V19.md
   kind: product_direction
   status: accepted (effective on main only)
-  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
-  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
+  accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
+  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
 
-SVC_WORKFLOW_ARCHITECTURE_V0_4_12
-  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
+SVC_WORKFLOW_ARCHITECTURE_V0_4_13
+  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_13.md
   kind: architecture
   status: accepted (effective on main only)
-  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
-  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_11
+  accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
+  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_12
 
 # === Active Governing Implementation & Refinement Authorities ===
+
+SVC_WORKFLOW_SEALED_WAKE_V1
+  path: docs/specs/SVC_WORKFLOW_SEALED_WAKE_V1.md
+  kind: implementation_spec
+  status: accepted (effective on main only)
+  implementation_authority: contracts
+  production_apply_authority: none
+  accepted_proposal_head: d2f21c8cacafaeb4d2211b9eb2ce64e1f314a143
 
 SVC_WORKFLOW_CUSTODY_DELIVERY_V1
   path: docs/specs/SVC_WORKFLOW_CUSTODY_DELIVERY_V1.md
@@ -156,6 +164,14 @@ SVC_WORKFLOW_WORK_ELIGIBILITY_PROJECTION_V2
 
 # === Superseded History (Descending Order) ===
 
+SVC_WORKFLOW_PRODUCT_BOUNDARY_V18
+  path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
+  kind: product_direction
+  status: superseded
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+  supersedes: SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
+  superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V19
+
 SVC_WORKFLOW_PRODUCT_BOUNDARY_V17
   path: docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V17.md
   kind: product_direction
@@ -270,6 +286,14 @@ SVC_WORKFLOW_PRODUCT_BOUNDARY_V1
   kind: product_direction
   status: superseded
   superseded_by: SVC_WORKFLOW_PRODUCT_BOUNDARY_V2
+
+SVC_WORKFLOW_ARCHITECTURE_V0_4_12
+  path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
+  kind: architecture
+  status: superseded
+  accepted_proposal_head: 124e901d239d5fc4abf52e5136fdbb964d731d0c
+  supersedes: SVC_WORKFLOW_ARCHITECTURE_V0_4_11
+  superseded_by: SVC_WORKFLOW_ARCHITECTURE_V0_4_13
 
 SVC_WORKFLOW_ARCHITECTURE_V0_4_11
   path: docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_11.md
@@ -491,10 +515,10 @@ Authoring, independent semantic review, and acceptance are distinct acts. A revi
 ## Governing and persistence locations
 
 ```text
-PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
-PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
-ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V18.md
-ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_12.md
+PRODUCT_DIRECTION = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V19.md
+PRIMARY_ARCHITECTURE = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_13.md
+ACCEPTED_PRODUCT_SUCCESSOR = docs/product/SVC_WORKFLOW_PRODUCT_BOUNDARY_V19.md
+ACCEPTED_ARCHITECTURE_SUCCESSOR = docs/architecture/SVC_WORKFLOW_ARCHITECTURE_V0_4_13.md
 ARCHITECTURE_REFINEMENTS = docs/architecture/
 LEGACY_IMPLEMENTATION_CONTRACTS = docs/contracts/
 EXTERNAL_HTTP_CONTRACT_BUNDLE = contracts/workflow-http/
