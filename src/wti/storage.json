@@ -53,7 +53,7 @@
     "0051_human_work_item_receipts.sql": "dc53be24d11d670cb3215c1f66f8bdc0716582119ab8cf9751a771e34343c0d188ae94681b9360db70764cece7ca2897",
     "0052_human_work_item_grants.sql": "ad5cf87dc9aac2250c423cefd7537ddbe55fda9ce0e2dbd38bc4633ec2ca295fd2372925d2822664a8babb0bc3422cbe",
     "0053_custody_delivery.sql": "11326e877af45881a260cd41b490e61c1f9b13cf4c190291b29278f3e67523f1162e80d21b840ee5d78ea0126a5cacd1",
-    "0054_sealed_wake.sql": "e9dbdb4738d0af9337e8ce921625e7066f2a77e90d18d7b544495db1a6bfbf020e8619d422aaa034952499f15484cdc4"
+    "0054_sealed_wake.sql": "0e26b9b95f7aac6815d0440bb60c2066fb05aa503cfac52dbd2ab6b37469dc5d2fe2108fc159dd9981b5523eb24f39b9"
   },
   "capture": {
     "workflow_instances": "workflow_instance_id",

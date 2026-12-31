@@ -353,6 +353,38 @@ async fn owner_commands_are_closed_and_recheck_access() {
     assert!(n >= 12);
 }
 
+// The existing entry has already obtained a real creation receipt for the
+// same upstream pointers. A shadow record must never mint a second child.
+async fn original_entry(p: &Pair, source: Uuid) -> Uuid {
+    let payload: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('source',workflow_instance_id,'from',$2::uuid,
+                   'receipt',acceptance_id,'digest',artifact_sha256)
+           FROM workflow_acceptances WHERE workflow_instance_id=$1",
+    )
+    .bind(source)
+    .bind(p.a.fx.version_id)
+    .fetch_one(&p.a.pool)
+    .await
+    .unwrap();
+    let cmd = create_command(p.a.owner, p.a.domain, p.b.version_id, payload, json!({}));
+    let key = cmd.idempotency_key.clone();
+    let child = svc_workflow::application::workflow_instance::create::create_workflow_instance(
+        &p.a.pool,
+        common::admitting_gate(),
+        cmd,
+    )
+    .await
+    .unwrap()
+    .workflow_instance_id;
+    let confirmed: bool = sqlx::query_scalar(
+        "SELECT count(*)=1 FROM workflow_events e JOIN workflow_command_receipts r USING(command_id)
+         WHERE e.workflow_instance_id=$1 AND e.event_type='INSTANCE_CREATED'
+           AND r.principal_id=$2 AND r.idempotency_key=$3 AND r.receipt_status='COMPLETED'",
+    ).bind(child).bind(p.a.owner).bind(key).fetch_one(&p.a.pool).await.unwrap();
+    assert!(confirmed);
+    child
+}
+
 #[tokio::test]
 async fn shadow_is_frozen_across_disable_and_switch() {
     let p = Pair::new().await;
@@ -363,8 +395,12 @@ async fn shadow_is_frozen_across_disable_and_switch() {
     let mut other = q.body();
     other["mode"] = json!("SHADOW");
     q.register(other).await;
-    let old = p.ids(p.seal().await).await[0];
-    let shadow = q.ids(q.seal().await).await[0];
+    let source = p.seal().await;
+    let other_source = q.seal().await;
+    let old = p.ids(source).await[0];
+    let shadow = q.ids(other_source).await[0];
+    let first = original_entry(&p, source).await;
+    let second = original_entry(&q, other_source).await;
     let wake = worker();
     assert_eq!(wake.run_once(&p.a.pool).await, Some(0));
     assert_eq!(
@@ -398,7 +434,20 @@ async fn shadow_is_frozen_across_disable_and_switch() {
     let later = q.ids(q.seal().await).await[0];
     assert_eq!(wake.run_once(&p.a.pool).await, Some(1));
     assert_eq!(p.states(old).await.2, None);
-    assert_eq!(p.states(next).await.0, "CREATED");
+    let active = p.states(next).await.2.unwrap();
+    assert_ne!(active, first);
+    for (pair, ids) in [(&p, vec![first, active]), (&q, vec![second])] {
+        let only_expected: bool = sqlx::query_scalar(
+            "SELECT count(*)=cardinality($2::uuid[]) AND bool_and(workflow_instance_id=ANY($2))
+             FROM workflow_instances WHERE definition_version_id=$1",
+        )
+        .bind(pair.b.version_id)
+        .bind(ids)
+        .fetch_one(&pair.a.pool)
+        .await
+        .unwrap();
+        assert!(only_expected);
+    }
     for id in [shadow, later] {
         assert_eq!(q.states(id).await, ("ARMED".into(), 0, None, false, false));
         let read = q.delivery(id).await;
@@ -1006,4 +1055,165 @@ async fn stop_and_drain_never_orphan_a_child() {
         other => panic!("duplicate {other}"),
     }
     assert_eq!(channel.run_once(pool).await, Some(0));
+}
+
+#[tokio::test]
+async fn mode_requires_an_explicit_string_on_both_commands() {
+    let p = Pair::new().await;
+    let mut closed = p.body();
+    closed["enabled"] = json!(false);
+    closed["mode"] = json!("SHADOW");
+    let variants = [
+        json!({"ACTIVE":null}),
+        json!({"SHADOW":null}),
+        json!(true),
+        json!(null),
+        json!(["ACTIVE"]),
+    ];
+    for v in &variants {
+        let mut body = p.body();
+        body["mode"] = v.clone();
+        assert_eq!(
+            p.write(SUB, &Uuid::new_v4().to_string(), body).await.0,
+            400,
+            "{v}"
+        );
+    }
+    let edge = p.register(closed).await;
+    let path = format!("{SUB}/{edge}");
+    assert_eq!(
+        p.write(&path, "tuple", json!([1, true, "ACTIVE"])).await.0,
+        400
+    );
+    for v in variants {
+        let body = json!({"mode":v,"expectedGeneration":1,"enabled":true});
+        assert_eq!(
+            p.write(&path, &Uuid::new_v4().to_string(), body).await.0,
+            400
+        );
+    }
+    assert!(p.ids(p.seal().await).await.is_empty());
+    assert_eq!(
+        p.write(
+            &path,
+            "activate",
+            json!({"mode":"ACTIVE","expectedGeneration":1,"enabled":true})
+        )
+        .await
+        .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn after_independent_resolution_same_visit_has_a_new_provable_rejection() {
+    use svc_workflow::application::workflow_instance::assistance::resolve_assistance;
+    use svc_workflow::domain::workflow_instance::assistance::ResolveAssistanceCommand;
+    let (p, id) = armed_pair().await;
+    let pool = &p.a.pool;
+    assert_eq!(worker().run_once(pool).await, Some(1));
+    let child = p.states(id).await.2.unwrap();
+    let start =
+        p.a.submit(transition_command(
+            p.a.owner,
+            child,
+            1,
+            p.b.advance_start_work,
+            Some(json!({"result":"ready"})),
+        ))
+        .await
+        .unwrap();
+    let v = current_visit_of(pool, child).await;
+    let version = start.workflow_state_version;
+    let tag = format!("age_{}", id.simple());
+    let ddl = format!(
+        "CREATE FUNCTION {tag}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN NEW.observed_at=NEW.observed_at-interval '301 seconds';RETURN NEW;END $$;
+        CREATE TRIGGER {tag} BEFORE INSERT ON workflow_wake_admission_holds FOR EACH ROW
+          WHEN (NEW.workflow_instance_id='{child}') EXECUTE FUNCTION {tag}()"
+    );
+    sqlx::raw_sql(&ddl).execute(pool).await.unwrap();
+    let attempt = |n| transition_command(p.a.reviewer, child, n, p.b.return_work_start, None);
+    let err = execute(pool, AdmissionGate::disabled(), attempt(version))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ExecuteWorkflowTransitionError::AdmissionFailed(_)),
+        "{err:?}"
+    );
+    let first = hold(pool, child).await;
+    let opened = request_assistance(
+        pool,
+        RequestAssistanceCommand {
+            principal_id: PrincipalId::from_uuid(p.a.reviewer),
+            idempotency_key: Uuid::new_v4().to_string(),
+            command_schema_version: "v1".into(),
+            workflow_instance_id: WorkflowInstanceId::from_uuid(child),
+            current_node_visit_id: NodeVisitId::from_uuid(v),
+            expected_workflow_state_version: version,
+            request: AssistancePayload {
+                message: "recheck".into(),
+                supporting_payload: None,
+            },
+        },
+        5,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome(pool, child).await.0, "OW");
+    let cleared = resolve_assistance(
+        pool,
+        ResolveAssistanceCommand {
+            principal_id: PrincipalId::from_uuid(p.a.owner),
+            idempotency_key: Uuid::new_v4().to_string(),
+            command_schema_version: "v1".into(),
+            assistance_case_id: AssistanceCaseId::from_uuid(opened.assistance_case_id),
+            expected_workflow_state_version: opened.workflow_state_version,
+            resolution: AssistancePayload {
+                message: "rechecked".into(),
+                supporting_payload: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(current_visit_of(pool, child).await, v);
+    assert!(cleared.workflow_state_version > version);
+    assert_eq!(outcome(pool, child).await.0, "AG");
+    let cmd = attempt(cleared.workflow_state_version);
+    for _ in 0..2 {
+        let err = execute(pool, AdmissionGate::disabled(), cmd.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ExecuteWorkflowTransitionError::AdmissionFailed(_)),
+            "{err:?}"
+        );
+        assert_eq!(outcome(pool, child).await.0, "SY");
+    }
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {tag} ON workflow_wake_admission_holds; DROP FUNCTION {tag}()"
+    ))
+    .execute(pool)
+    .await
+    .unwrap();
+    responsibility_worker::tick_with_gate(pool, true).await;
+    let rows: Vec<(Uuid, i32, String, String, String)> = sqlx::query_as(
+        "SELECT activation_id,state_version,observed_at::text,request_digest,disposition
+           FROM workflow_wake_admission_holds WHERE workflow_instance_id=$1 ORDER BY state_version",
+    )
+    .bind(child)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0],
+        (rows[1].0, version, first.0, first.3, "SUPERSEDED".into())
+    );
+    assert_eq!(rows[1].1, cleared.workflow_state_version);
+    assert_eq!(rows[1].4, "BLOCKED");
+    assert_eq!(outcome(pool, child).await.3, "ADMISSION_BLOCKED");
+    assert_eq!(current_visit_of(pool, child).await, v);
+    assert!(p.a.rows(child).await.is_empty());
 }

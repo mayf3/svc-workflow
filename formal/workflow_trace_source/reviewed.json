@@ -27,7 +27,7 @@
     "src/wti/serial_tests.rs": "ee8140406e374af5b37a9138ccd5b5a7b1395c9720cad8d828f78f79935b7c61",
     "src/wti/snapshot.rs": "db5818898a4e59ecf13db2619df634d801f7c7119dae42167eb1f7ab4da6ad01",
     "src/wti/snapshot_tests.rs": "030eb6247b3ed9fb7fa52d74c057cca78925cf74b6c318c3b9dbbf09b939918d",
-    "src/wti/storage.json": "d678d8176cdefb59974a065ac51ed124a094b97cf6857833512cc3f3b684178f",
+    "src/wti/storage.json": "829f788032e42e45330d104b17dd9574f8b9ec57925c5812c099feb98617355d",
     "src/wti/storage.rs": "f0fba752b7b44bc687e14b1153b549f2340843c183db3225ae66bdf45a66d7ef",
     "src/wti/storage.sql": "617b8429b9118bbc9515faea34ab21c3ca4e1986810725da46486766ffefc84a",
     "src/wti/storage_tests.rs": "655972a9319ddc952bbd748feda73bbc206efb7fa930ff415b412969c5063798",

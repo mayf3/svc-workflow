@@ -43,15 +43,19 @@ struct Rearm {
 }
 
 pub(super) async fn apply(tx: &mut Tx<'_>, req: &Request, o: Owner, body: Value) -> Result<Value> {
+    // serde also accepts tuple structs and externally tagged unit variants.
+    // Invalid representations must never opt a subscription into delivery.
+    if !body.is_object()
+        || body
+            .get("mode")
+            .is_some_and(|v| !matches!(v.as_str(), Some("ACTIVE" | "SHADOW")))
+    {
+        return Err(Problem::Malformed);
+    }
     let bad = |_| Problem::Malformed;
     match req {
         Request::Create => create(tx, o, serde_json::from_value(body).map_err(bad)?).await,
-        Request::Change(id) => {
-            if body.get("mode") == Some(&Value::Null) {
-                return Err(Problem::Malformed);
-            }
-            change(tx, *id, o, serde_json::from_value(body).map_err(bad)?).await
-        }
+        Request::Change(id) => change(tx, *id, o, serde_json::from_value(body).map_err(bad)?).await,
         Request::Rearm(id) => rearm(tx, *id, o, serde_json::from_value(body).map_err(bad)?).await,
         Request::Read(_) => Err(Problem::Malformed),
     }

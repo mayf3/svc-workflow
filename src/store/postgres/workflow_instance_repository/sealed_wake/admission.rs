@@ -77,7 +77,7 @@ pub(crate) async fn observe_rejection(
             AND NOT EXISTS (SELECT FROM workflow_assistance_cases WHERE node_visit_id=$2
                          AND status IN ('OWNER_PENDING','HUMAN_REQUIRED'))
             AND NOT EXISTS (SELECT FROM workflow_command_receipts WHERE principal_id=$4 AND idempotency_key=$9)
-         ON CONFLICT(activation_id) DO NOTHING")
+         ON CONFLICT(activation_id,state_version) DO NOTHING")
         .bind(instance).bind(visit).bind(activation).bind(actor).bind(cmd.expected_workflow_state_version)
         .bind(hash).bind(status).bind(error.sanitized_code()).bind(&cmd.idempotency_key)
         .execute(&mut *tx).await?;
@@ -88,14 +88,14 @@ pub(crate) async fn observe_rejection(
 /// Existing responsibility loop only. A moved case retains its native clock.
 /// Any fresh authority to execute must come from the ordinary command path.
 pub(crate) async fn reconcile(pool: &sqlx::PgPool) -> std::result::Result<(), sqlx::Error> {
-    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT workflow_instance_id,activation_id FROM workflow_wake_admission_holds
+    let rows: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        "SELECT workflow_instance_id,activation_id,state_version FROM workflow_wake_admission_holds
          WHERE checked_at IS NULL AND observed_at+interval '300 seconds'<=statement_timestamp()
-         ORDER BY observed_at,activation_id LIMIT 64",
+         ORDER BY observed_at,activation_id,state_version LIMIT 64",
     )
     .fetch_all(pool)
     .await?;
-    for (instance, id) in rows {
+    for (instance, id, version) in rows {
         let mut tx = pool.begin().await?;
         publication::instance(&mut tx, instance).await?;
         let locked = sqlx::query(
@@ -110,13 +110,14 @@ pub(crate) async fn reconcile(pool: &sqlx::PgPool) -> std::result::Result<(), sq
         sqlx::query(
             "UPDATE workflow_wake_admission_holds h SET checked_at=clock_timestamp(),
                 disposition=CASE WHEN EXISTS (
-                   SELECT FROM workflow_custody c WHERE c.workflow_instance_id=$1 AND c.activation_id=$2
+                   SELECT FROM workflow_custody c JOIN workflow_instances i USING(workflow_instance_id)
+                    WHERE c.workflow_instance_id=$1 AND c.activation_id=$2 AND i.workflow_state_version=h.state_version
                      AND c.role='SY' AND c.trigger_kind='LEASE' AND c.assistance_case_id IS NULL
                      AND c.reason=h.reason AND c.node_visit_id=h.node_visit_id)
                    THEN 'BLOCKED' ELSE 'SUPERSEDED' END
-              WHERE h.activation_id=$2 AND h.workflow_instance_id=$1 AND checked_at IS NULL
+              WHERE h.activation_id=$2 AND h.workflow_instance_id=$1 AND h.state_version=$3 AND checked_at IS NULL
                 AND observed_at+interval '300 seconds'<=statement_timestamp()")
-            .bind(instance).bind(id).execute(&mut *tx).await?;
+            .bind(instance).bind(id).bind(version).execute(&mut *tx).await?;
         tx.commit().await?;
     }
     Ok(())

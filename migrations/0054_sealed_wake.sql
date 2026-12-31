@@ -191,12 +191,12 @@ SELECT w.wake_id, s.domain_id, w.subscription_id,
   JOIN workflow_outbox o USING(outbox_id)
  WHERE w.state IN ('ARMED','ESCALATED') AND w.mode='ACTIVE';
 
--- CTR-CW-006. First proven rejection only. No request body or replay token.
+-- CTR-CW-006. First proven rejection per activation and state version. No request body or replay token.
 -- The historical observation is not a second dispatch or recovery queue.
 CREATE TABLE workflow_wake_admission_holds (
-    activation_id uuid PRIMARY KEY REFERENCES workflow_activations,
+    activation_id uuid NOT NULL REFERENCES workflow_activations,
     workflow_instance_id uuid NOT NULL REFERENCES workflow_wake_ledger(created_instance_id),
-    node_visit_id uuid NOT NULL UNIQUE,
+    node_visit_id uuid NOT NULL,
     state_version integer NOT NULL CHECK (state_version>0),
     request_digest text NOT NULL CHECK (request_digest ~ '^[0-9a-f]{64}$'),
     reason text NOT NULL CHECK (reason IN ('ADMISSION_TEMPORARY','ADMISSION_REJECTED')),
@@ -204,11 +204,13 @@ CREATE TABLE workflow_wake_admission_holds (
     observed_at timestamptz NOT NULL DEFAULT clock_timestamp() CHECK (isfinite(observed_at)),
     checked_at timestamptz CHECK (isfinite(checked_at)),
     disposition text CHECK (disposition IN ('BLOCKED','SUPERSEDED')),
+    PRIMARY KEY(activation_id,state_version),
+    UNIQUE(node_visit_id,state_version),
     CHECK ((checked_at IS NULL)=(disposition IS NULL)),
     FOREIGN KEY (node_visit_id,workflow_instance_id)
         REFERENCES workflow_node_visits(node_visit_id,workflow_instance_id)
 );
-CREATE INDEX wake_unchecked ON workflow_wake_admission_holds(observed_at,activation_id)
+CREATE INDEX wake_unchecked ON workflow_wake_admission_holds(observed_at,activation_id,state_version)
     WHERE checked_at IS NULL;
 CREATE FUNCTION wf_pin_wake_hold() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
