@@ -122,11 +122,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Outbox channels are configured independently.
     let outbox_config = svc_workflow::forum_sync::OutboxReconcilerConfig::from_env();
-    if outbox_config.any_channel_enabled() {
+    let wakes = svc_workflow::forum_sync::SealedWakes::configured(
+        proof_state.auth_v1_canary_config.write_enabled,
+        std::env::var("WORKFLOW_CROSS_WAKE_ENABLED").ok().as_deref(),
+        proof_state.admission_client.clone(),
+    );
+    if outbox_config.any_channel_enabled() || wakes.is_some() {
         tracing::info!(channels = ?outbox_config.enabled_channel_names(), "outbox reconciler starting");
         let reconciler_pool = pool.clone();
         tokio::spawn(async move {
-            svc_workflow::forum_sync::run_loop(reconciler_pool, outbox_config).await;
+            svc_workflow::forum_sync::run_loop_with_wakes(reconciler_pool, outbox_config, wakes).await;
         });
     } else {
         tracing::info!(

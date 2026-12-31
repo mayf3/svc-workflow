@@ -178,6 +178,7 @@ impl Seal {
                 "missing delivery receipt".into(),
             ));
         }
-        Ok(())
+        super::sealed_wake::enqueue(tx, recorded, instance, event)
+            .await.map_err(|_|Error::StorageError("delivery queue unavailable".into()))
     }
 }

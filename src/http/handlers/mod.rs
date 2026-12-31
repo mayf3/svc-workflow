@@ -16,6 +16,7 @@ pub(crate) mod human_work_items;
 pub(crate) mod instances;
 pub(crate) mod provisioning;
 pub(crate) mod responsibility;
+pub(crate) mod sealed_wake;
 pub(crate) mod self_projection;
 pub(crate) mod submissions;
 pub(crate) mod timeline;
@@ -55,6 +56,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
         )
     })?;
     if value.is_empty()
+        || crate::store::postgres::workflow_instance_repository::sealed_wake::reserved(value)
         || value.len() > 128
         || !value
             .as_bytes()

@@ -85,6 +85,11 @@ pub(crate) async fn request_assistance(
         Ok(owner) => owner,
         Err(error) => return deterministic_failure(tx, command_id, error).await,
     };
+    if actor == owner && !super::super::sealed_wake::allow_assistance(&mut tx, instance_id)
+        .await.map_err(storage)? {
+        return deterministic_failure(tx, command_id, AssistanceError::InvalidPayload(
+            "independent assistance required for a subscribed instance".into())).await;
+    }
     let open_exists = has_open_assistance(&mut tx, requested_visit).await?;
     if let Err(error) = super::checks::request_open_case(open_exists) {
         return deterministic_failure(tx, command_id, error).await;

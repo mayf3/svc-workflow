@@ -361,7 +361,7 @@ pub(crate) async fn next_pending_batch(
         "SELECT o.outbox_id, o.workflow_instance_id, o.outbox_kind, o.event_key,
                 o.payload, o.attempt_count
            FROM workflow_outbox o
-          WHERE o.outbox_kind = $1
+          WHERE o.outbox_kind = $1 AND o.outbox_kind <> 'CROSS_WORKFLOW_WAKE'
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= now()
             AND (o.outbox_kind <> 'OWNER_ASSISTANCE_WAKE' OR EXISTS (
@@ -399,7 +399,7 @@ pub(crate) async fn claim_row(
         "SELECT o.outbox_id, o.workflow_instance_id, o.outbox_kind, o.event_key,
                 o.payload, o.attempt_count
            FROM workflow_outbox o
-          WHERE o.outbox_id = $1 AND o.outbox_kind = $2
+          WHERE o.outbox_id = $1 AND o.outbox_kind = $2 AND o.outbox_kind <> 'CROSS_WORKFLOW_WAKE'
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= now()
             AND (o.outbox_kind <> 'OWNER_ASSISTANCE_WAKE' OR EXISTS (
@@ -420,7 +420,7 @@ pub(crate) async fn mark_delivered(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE workflow_outbox SET delivered_at = now(), dead_lettered_at = NULL, last_error = NULL
-          WHERE outbox_id = $1 AND delivered_at IS NULL",
+          WHERE outbox_id = $1 AND delivered_at IS NULL AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'",
     )
     .bind(outbox_id)
     .execute(&mut **tx)
@@ -458,7 +458,7 @@ pub(crate) async fn mark_attempt_failed(
                 dead_lettered_at = CASE
                     WHEN $3::int IS NOT NULL AND attempt_count::bigint + 1 >= $3 THEN now()
                     ELSE dead_lettered_at END
-          WHERE outbox_id = $1 AND delivered_at IS NULL",
+          WHERE outbox_id = $1 AND delivered_at IS NULL AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'",
     )
     .bind(outbox_id)
     .bind(sanitized)
@@ -489,7 +489,7 @@ pub(crate) async fn mark_attempt_failed_scheduled(
             SET attempt_count = LEAST(attempt_count::bigint + 1, 2147483647)::int,
                 next_attempt_at = now() + make_interval(secs => $3),
                 last_error = $2
-          WHERE outbox_id = $1 AND delivered_at IS NULL",
+          WHERE outbox_id = $1 AND delivered_at IS NULL AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'",
     )
     .bind(outbox_id)
     .bind(sanitized)
@@ -516,7 +516,7 @@ pub(crate) async fn mark_dead_lettered(
             SET attempt_count = LEAST(attempt_count::bigint + 1, 2147483647)::int,
                 dead_lettered_at = now(),
                 last_error = $2
-          WHERE outbox_id = $1 AND delivered_at IS NULL",
+          WHERE outbox_id = $1 AND delivered_at IS NULL AND outbox_kind <> 'CROSS_WORKFLOW_WAKE'",
     )
     .bind(outbox_id)
     .bind(sanitized)

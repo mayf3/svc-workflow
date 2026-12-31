@@ -7,6 +7,9 @@ use svc_workflow::application::workflow_instance::execute_transition::{
 };
 use tower::ServiceExt;
 
+#[path = "sealed_wake.rs"]
+mod sealed_wake;
+
 fn schema() -> Value {
     json!({"type":"object","x-workflow-delivery":1})
 }

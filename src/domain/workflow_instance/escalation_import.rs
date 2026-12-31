@@ -496,7 +496,7 @@ impl<'de> Deserialize<'de> for StrictValue {
     }
 }
 
-fn parse_strict_json(bytes: &[u8]) -> Result<Value, EscalationImportError> {
+pub(crate) fn parse_strict_json(bytes: &[u8]) -> Result<Value, EscalationImportError> {
     if bytes.len() > MAX_IMPORT_INPUT_BYTES {
         return Err(EscalationImportError::InvalidInput(
             "input exceeds 65536 bytes".into(),
