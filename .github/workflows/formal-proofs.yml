@@ -98,6 +98,8 @@ jobs:
             bound_followup:: --test-threads=1 | tee "$root/followup.log"
           for case_name in future_cases_use_one_binding_and_recheck_each_named_revision \
             authority_is_bounded_on_each_pass_and_before_claim \
+            late_first_discovery_goes_to_the_original_deadline_without_a_recheck \
+            leased_attempt_is_fenced_before_send_and_late_ack_only_reconciles_it \
             copying_policy_support_does_not_turn_a_voluntary_request_into_exhaustion; do
             grep -Fq "test bound_followup::$case_name ... ok" "$root/followup.log"
           done

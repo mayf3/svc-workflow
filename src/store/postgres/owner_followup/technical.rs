@@ -112,18 +112,18 @@ impl FollowupScope {
         tx: &mut Transaction<'_, Postgres>,
         case_id: Uuid,
         fence: OwnerFence,
-    ) -> Result<bool, FollowupError> {
+    ) -> Result<Option<ClaimBinding>, FollowupError> {
         let Self::Technical(s) = self else {
-            return Ok(true);
+            return Ok(Some(ClaimBinding::Existing));
         };
         if fence.owner_principal_id != Some(s.owner) || fence.eligibility_epoch != s.epoch {
-            return Ok(false);
+            return Ok(None);
         }
         let query = format!(
-            "SELECT idempotency_key,workflow_instance_id,node_visit_id,activation_id,support FROM ({}) matched",
+            "SELECT idempotency_key,workflow_instance_id,node_visit_id,activation_id,support,decision_revision FROM ({}) matched",
             technical_source("$1"," AND c.assistance_case_id=$2")
         );
-        let row: Option<(String, Uuid, Uuid, Uuid, Value)> = sqlx::query_as(&query)
+        let row: Option<(String, Uuid, Uuid, Uuid, Value, i32)> = sqlx::query_as(&query)
             .bind(self.technical_pin())
             .bind(case_id)
             .fetch_optional(&mut **tx)
@@ -135,15 +135,16 @@ impl FollowupScope {
             node_visit_id,
             dispatch_intent_id,
             support,
+            revision,
         )) = row
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let (Some(n), Some(last)) = (
             support["attemptCount"].as_i64(),
             support["lastAttemptId"].as_str(),
         ) else {
-            return Ok(false);
+            return Ok(None);
         };
         if !(1..=9_007_199_254_740_991).contains(&n)
             || !lower_hex(&idempotency_key, 64)
@@ -151,7 +152,7 @@ impl FollowupScope {
                 .strip_prefix("wfeat-")
                 .is_some_and(|v| lower_hex(v, 24))
         {
-            return Ok(false);
+            return Ok(None);
         }
         let q = Lookup {
             idempotency_key,
@@ -173,11 +174,13 @@ impl FollowupScope {
         let issued = execution_receipt::matching(tx, s.scheduler, &q, &hash)
             .await
             .map_err(|_| unavailable())?;
-        Ok(issued.is_some_and(|e| {
-            e.assistance_case_id == case_id
-                && e.owner_principal_id == s.owner
-                && e.requested_by_principal_id == s.scheduler
-        }))
+        Ok(issued
+            .is_some_and(|e| {
+                e.assistance_case_id == case_id
+                    && e.owner_principal_id == s.owner
+                    && e.requested_by_principal_id == s.scheduler
+            })
+            .then_some(ClaimBinding::Technical(s, revision)))
     }
 }
 
@@ -193,13 +196,7 @@ fn unavailable() -> FollowupError {
 // Only fixed SQL identifiers and parameter indices supplied by this module.
 // The installation is bound as data, never interpolated into the statement.
 pub(super) fn discovery_guard(scope: FollowupScope) -> String {
-    let deadline = crate::domain::workflow_instance::owner_followup::DEADLINE_MINUTES;
-    guard(
-        scope,
-        "$6",
-        &format!("clock_timestamp() < c.created_at + interval '{deadline} minutes'"),
-        "c",
-    )
+    guard(scope, "$6", "TRUE", "c")
 }
 pub(super) fn progress_guard(scope: FollowupScope) -> String {
     due_guard(scope, "$6")
@@ -273,7 +270,7 @@ fn technical_source(param: &str, by_case: &str) -> String {
        AND c.created_at<=clock_timestamp()
  )
  SELECT c.assistance_case_id,outer_cmd.idempotency_key,c.workflow_instance_id,
-        c.node_visit_id,a.activation_id,c.support
+        c.node_visit_id,a.activation_id,c.support,r.decision_revision
  FROM original c
  JOIN workflow_activations a ON a.workflow_instance_id=c.workflow_instance_id AND a.node_visit_id=c.node_visit_id
       AND a.owner_principal_id=c.assignee_principal_id AND a.activation_kind='DISPATCH_INTENT'
@@ -318,4 +315,121 @@ fn technical_source(param: &str, by_case: &str) -> String {
                   AND cc.state='ACCEPTED' AND cc.responsible_principal_id=c.owner_id AND cc.receipt_ref=r.custody_receipt_ref)))
  "#
     )
+}
+
+// Process-local snapshot. Nothing is added to the request, durable key or
+// business payload. An ACCEPTED change within a revision is legitimate,
+// but even a new offer to the same recipient cannot reuse this claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClaimBinding {
+    Existing,
+    Technical(TechnicalBinding, i32),
+}
+
+impl ClaimBinding {
+    pub(super) fn technical(self) -> Option<FollowupScope> {
+        match self {
+            Self::Existing => None,
+            Self::Technical(s, _) => Some(FollowupScope::Technical(s)),
+        }
+    }
+}
+
+impl super::FollowupDeliveryClaim {
+    /// A short read fence after token acquisition. The caller must release
+    /// this transaction before HTTP. The peer still checks its own grant.
+    pub async fn ready_to_send(
+        &self,
+        pool: &sqlx::PgPool,
+        scope: FollowupScope,
+    ) -> Result<bool, FollowupError> {
+        let Some(pin) = self.binding.technical() else {
+            return Ok(!matches!(scope, FollowupScope::Technical(_)));
+        };
+        if pin != scope {
+            return Ok(false);
+        }
+        let mut tx = pool.begin().await.map_err(storage)?;
+        if !pin.pin_authority(&mut tx).await? {
+            return Ok(false);
+        }
+        let Some((case, instance)) =
+            super::lock_delivery_case_and_instance(&mut tx, self.case_id).await?
+        else {
+            return Ok(false);
+        };
+        if case.workflow_instance_id != self.request.workflow_instance_id
+            || case.node_visit_id != self.request.node_visit_id
+            || !scope.includes(instance.domain_id, case.workflow_instance_id)
+        {
+            return Ok(false);
+        }
+        let Some(obligation) = super::lock_obligation(&mut tx, self.case_id).await? else {
+            return Ok(false);
+        };
+        let fence = super::current_owner_fence(&mut tx, instance.domain_id).await?;
+        let Some(round) = super::lock_round(&mut tx, self.case_id, self.round_no).await? else {
+            return Ok(false);
+        };
+        let valid = self
+            .still_current(&mut tx, &obligation, &round, fence)
+            .await?;
+        tx.commit().await.map_err(storage)?;
+        Ok(valid)
+    }
+
+    pub(super) async fn still_current(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        obligation: &super::FollowupObligation,
+        round: &super::FollowupRound,
+        fence: OwnerFence,
+    ) -> Result<bool, FollowupError> {
+        use crate::domain::workflow_instance::owner_followup::round_fence_matches;
+        let Some(scope) = self.binding.technical() else {
+            return Ok(true);
+        };
+        if round.coordinates != obligation.coordinates
+            || round.reason != obligation.reason
+            || round.delivery_state != super::RoundDeliveryState::InFlight
+            || round.attempt_count != self.attempt_count
+            || self.round_no != round.round
+            || !round_fence_matches(
+                round,
+                obligation,
+                fence.owner_principal_id,
+                fence.eligibility_epoch,
+            )
+            || super::OwnerFollowupRequest::from_round(round).map_err(super::domain)?
+                != self.request
+            || self.request.request_key() != self.request_key
+            || self.request.assistance_case_id != self.case_id
+            || scope.eligible_locked(tx, self.case_id, fence).await? != Some(self.binding)
+            || super::first_wake_pending(tx, self.case_id, round.owner_principal_id).await?
+        {
+            return Ok(false);
+        }
+        let now = super::database_now(tx).await?;
+        Ok(
+            scope.allows_owner(fence.owner_principal_id, fence.eligibility_epoch, now)
+                && round.lease_expires_at.is_some_and(|until| now < until)
+                && (round.reason == super::FollowupReason::Deadline
+                    || now < obligation.deadline_at),
+        )
+    }
+
+    /// Keep the exact round and attempt from the request across the POST.
+    pub async fn acknowledge(
+        &self,
+        pool: &sqlx::PgPool,
+    ) -> Result<super::FollowupAckOutcome, FollowupError> {
+        super::record_ack(
+            pool,
+            self.case_id,
+            self.round_no,
+            &self.request_key,
+            Some(self),
+        )
+        .await
+    }
 }

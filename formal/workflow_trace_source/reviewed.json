@@ -5,7 +5,7 @@
     "src/application/trace_admission/tests.rs": "8f8f21e400b3c04620f8119be59f295dc40572811eeaf6a6c1b31a426e30495b",
     "src/application/trace_admission.rs": "84739278bfd59ae59424c25e07ae25f8f03afe0e3df91154fcc61af3127aed25",
     "src/auth/admission.rs": "ec18058f83ac51b89dcfd8cb78ebcdc2b399209a0e0648a67e453cc56c3a9c66",
-    "src/forum_sync.rs": "802e14c9ddc54caecbf23d18565c5bdb2b0a8f16a7cfa74d6b64be54a5913908",
+    "src/forum_sync.rs": "b06dbafa5085acf5dc6df9a48904613d8fbf3b93ba1dc427108faad8995f5169",
     "src/http/mod.rs": "182accaa20838278a4c1b17f3763febac3b5f944c530fbe147a8a88022bc7dee",
     "src/lib.rs": "a1c93a177a5c4f989a0d4ffacf21467cf737dedd622227a74807a5e2dca2e57a",
     "src/wti/birth_tests.rs": "4dab6f09157f08b1c0e5012a57e1a3b9457d9e49e0d5c61d9edd365185122ae3",

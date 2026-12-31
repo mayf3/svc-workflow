@@ -199,18 +199,15 @@ async fn future_cases_use_one_binding_and_recheck_each_named_revision(pool: PgPo
     let c = &claims[0];
     assert_eq!((c.case_id, c.round_no, c.attempt_count), (second, 1, 1));
     assert_eq!(c.request.owner_principal_id, b.owner);
+    assert!(c.ready_to_send(&due, scope).await.unwrap());
     assert_eq!(
-        follow::record_followup_ack(&due, c.case_id, c.round_no, &c.request_key)
-            .await
-            .unwrap(),
+        c.acknowledge(&due).await.unwrap(),
         FollowupAckOutcome::Recorded {
             obligation_updated: true
         }
     );
     assert_eq!(
-        follow::record_followup_ack(&due, c.case_id, c.round_no, &c.request_key)
-            .await
-            .unwrap(),
+        c.acknowledge(&due).await.unwrap(),
         FollowupAckOutcome::AlreadyAcked
     );
     let submitted = adh::put_custody(
@@ -302,12 +299,6 @@ async fn authority_is_bounded_on_each_pass_and_before_claim(pool: PgPool) {
     }
     let after_deadline = worker_clock(&pool, 61).await;
     assert_eq!(
-        follow::rediscover_batch_in(&after_deadline, b.pin())
-            .await
-            .unwrap(),
-        follow::RediscoveryStats::default()
-    );
-    assert_eq!(
         follow::rediscover_batch_in(&pool, b.pin())
             .await
             .unwrap()
@@ -349,6 +340,13 @@ async fn authority_is_bounded_on_each_pass_and_before_claim(pool: PgPool) {
         .unwrap()
         .claims
         .is_empty());
+    let claim = follow::claim_due_followup_rounds_in(&due, 1, b.pin())
+        .await
+        .unwrap()
+        .claims
+        .remove(0);
+    assert!(claim.ready_to_send(&due, b.pin()).await.unwrap());
+    assert!(!claim.ready_to_send(&expired, b.pin()).await.unwrap());
     // M5 advances the eligibility epoch. Restoring the role cannot revive
     // the old binding or a pending round created under a revoked grant.
     for enabled in [false, true] {
@@ -369,6 +367,7 @@ async fn authority_is_bounded_on_each_pass_and_before_claim(pool: PgPool) {
         .await
         .unwrap();
         assert!(epoch > b.epoch);
+        assert!(!claim.ready_to_send(&due, b.pin()).await.unwrap());
         for pin in [b.pin(), Binding { epoch, ..b }.pin()] {
             assert!(follow::claim_due_followup_rounds_in(&due, 1, pin)
                 .await
@@ -386,7 +385,13 @@ async fn authority_is_bounded_on_each_pass_and_before_claim(pool: PgPool) {
     }
     let original:(String,i32)=sqlx::query_as("SELECT delivery_state,attempt_count::integer FROM workflow_owner_followup_rounds WHERE assistance_case_id=$1")
         .bind(c).fetch_one(&pool).await.unwrap();
-    assert_eq!(original, ("UNSENT".to_string(), 0));
+    assert_eq!(original, ("IN_FLIGHT".to_string(), 1));
+    assert_eq!(
+        claim.acknowledge(&due).await.unwrap(),
+        FollowupAckOutcome::Recorded {
+            obligation_updated: false
+        }
+    );
 }
 
 #[sqlx::test]
@@ -425,4 +430,129 @@ async fn copying_policy_support_does_not_turn_a_voluntary_request_into_exhaustio
             .await
             .unwrap();
     assert_eq!(all, vec![genuine]);
+}
+
+#[sqlx::test]
+async fn late_first_discovery_goes_to_the_original_deadline_without_a_recheck(pool: PgPool) {
+    let b = Binding::new(&pool).await;
+    let c = b.escalate(&pool).await;
+    b.route(&pool, c, 0, b.owner).await;
+    let due = worker_clock(&pool, 61).await;
+    let stats = follow::rediscover_batch_in(&due, b.pin()).await.unwrap();
+    assert_eq!((stats.discovered, stats.failed), (1, 0));
+    let handoff:(String,String,bool,bool)=sqlx::query_as(
+        "SELECT f.state,f.reason,f.deadline_at=c.created_at+interval '60 minutes',f.next_check_at IS NULL
+         FROM workflow_owner_followups f JOIN workflow_assistance_cases c USING(assistance_case_id)
+         WHERE c.assistance_case_id=$1"
+    ).bind(c).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        handoff,
+        ("GOV_REQUIRED".into(), "DEADLINE".into(), true, true)
+    );
+    // Handoff is durable even when initial delivery is still pending.
+    assert!(follow::claim_due_followup_rounds_in(&due, 1, b.pin())
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+    deliver_first(&pool, 1).await;
+    assert_eq!(
+        follow::rediscover_batch_in(&due, b.pin())
+            .await
+            .unwrap()
+            .progressed,
+        0
+    );
+    assert!(follow::claim_due_followup_rounds_in(&due, 1, b.pin())
+        .await
+        .unwrap()
+        .claims
+        .is_empty());
+    // Another case had its original wake delivered before the same outage.
+    // It gets a single deadline handoff and no ordinary retry.
+    let notified = b.escalate(&pool).await;
+    b.route(&pool, notified, 0, b.owner).await;
+    deliver_first(&pool, 1).await;
+    assert_eq!(
+        follow::rediscover_batch_in(&due, b.pin())
+            .await
+            .unwrap()
+            .discovered,
+        1
+    );
+    let claim = follow::claim_due_followup_rounds_in(&due, 1, b.pin())
+        .await
+        .unwrap()
+        .claims
+        .remove(0);
+    assert_eq!(claim.case_id, notified);
+    assert_eq!(
+        claim.request.reason,
+        svc_workflow::domain::workflow_instance::owner_followup::FollowupReason::Deadline
+    );
+    assert!(claim.ready_to_send(&due, b.pin()).await.unwrap());
+    assert_eq!(
+        claim.acknowledge(&due).await.unwrap(),
+        FollowupAckOutcome::Recorded {
+            obligation_updated: false
+        }
+    );
+}
+
+#[sqlx::test]
+async fn leased_attempt_is_fenced_before_send_and_late_ack_only_reconciles_it(pool: PgPool) {
+    let b = Binding::new(&pool).await;
+    let a = b.escalate(&pool).await;
+    let z = b.escalate(&pool).await;
+    for c in [a, z] {
+        b.route(&pool, c, 0, b.owner).await;
+    }
+    assert_eq!(
+        follow::rediscover_batch_in(&pool, b.pin())
+            .await
+            .unwrap()
+            .discovered,
+        2
+    );
+    deliver_first(&pool, 2).await;
+    let due = worker_clock(&pool, 16).await;
+    assert_eq!(
+        follow::rediscover_batch_in(&due, b.pin())
+            .await
+            .unwrap()
+            .progressed,
+        2
+    );
+    let batch = follow::claim_due_followup_rounds_in(&due, 2, b.pin())
+        .await
+        .unwrap();
+    assert_eq!(batch.claims.len(), 2);
+    let expired = worker_clock(&pool, 17).await;
+    for claim in batch.claims {
+        assert!(claim.ready_to_send(&due, b.pin()).await.unwrap());
+        assert!(!claim.ready_to_send(&expired, b.pin()).await.unwrap());
+        let mut wrong = claim.clone();
+        wrong.attempt_count += 1;
+        assert!(!wrong.ready_to_send(&due, b.pin()).await.unwrap());
+        let at = if claim.case_id == a {
+            // Same recipient after a route replacement is a different offer.
+            b.route(&pool, a, 1, b.creator).await;
+            b.route(&pool, a, 2, b.owner).await;
+            assert!(!claim.ready_to_send(&due, b.pin()).await.unwrap());
+            &due
+        } else {
+            &expired
+        };
+        assert_eq!(
+            claim.acknowledge(at).await.unwrap(),
+            FollowupAckOutcome::Recorded {
+                obligation_updated: false
+            }
+        );
+    }
+    let unchanged:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_owner_followups f JOIN workflow_owner_followup_rounds r USING(assistance_case_id)
+         WHERE f.state='PENDING' AND r.delivery_state='ACKED' AND r.attempt_count=1"
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(unchanged, 2);
 }

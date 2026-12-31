@@ -1962,10 +1962,11 @@ async fn send_hr_wake_if_current(
 /// initial wake URL is verified and only its path is replaced with the exact
 /// loopback followup route. Every call performs at most one token fetch and
 /// one POST, each bounded at 5 seconds.
-async fn deliver_owner_followup_round(
+async fn post_owner_followup_round(
     forum: &ForumClient,
     request: &OwnerFollowupRequest,
     request_key: &str,
+    guard: Option<(&PgPool, &owner_followup::FollowupDeliveryClaim)>,
 ) -> Result<(), FollowupAttemptFailure> {
     let config = match &forum.config.owner_assistance_wake {
         Ok(Some(config)) => config,
@@ -1998,14 +1999,23 @@ async fn deliver_owner_followup_round(
     let body = request.to_json_bytes().map_err(|error| {
         FollowupAttemptFailure::DeterministicStop(error.to_string())
     })?;
-    // A queued batch or token fetch can cross the installation expiry.
-    if forum
-        .owner_followup_scope
-        .is_some_and(|scope| !scope.live_for_send(request.owner_principal_id, chrono::Utc::now()))
-    {
-        return Err(FollowupAttemptFailure::DeterministicStop(
-            "Owner followup installation is no longer eligible".into(),
-        ));
+    // Serial batches can outlive a lease. Check the original claim and
+    // receiver after the token fetch. Never hold a database lock over HTTP.
+    if let Some(scope @ FollowupScope::Technical(_)) = forum.owner_followup_scope {
+        let Some((pool, claim)) = guard else {
+            return Err(FollowupAttemptFailure::DeterministicStop(
+                "Owner followup claim required".into(),
+            ));
+        };
+        if request != &claim.request
+            || request_key != claim.request_key
+            || !claim.ready_to_send(pool, scope).await.unwrap_or(false)
+            || !scope.live_for_send(request.owner_principal_id, chrono::Utc::now())
+        {
+            return Err(FollowupAttemptFailure::Retryable(
+                "Owner followup claim no longer verifiable".into(),
+            ));
+        }
     }
     let response = forum
         .owner_wake_http
@@ -2085,16 +2095,16 @@ async fn drain_owner_followups(pool: &PgPool, forum: &ForumClient, scope: Follow
     };
     let mut delivered = 0usize;
     for claim in batch.claims {
-        match deliver_owner_followup_round(forum, &claim.request, &claim.request_key).await {
+        let attempt = post_owner_followup_round(
+            forum,
+            &claim.request,
+            &claim.request_key,
+            Some((pool, &claim)),
+        )
+        .await;
+        match attempt {
             Ok(()) => {
-                match crate::store::postgres::owner_followup::record_followup_ack(
-                    pool,
-                    claim.case_id,
-                    claim.round_no,
-                    &claim.request_key,
-                )
-                .await
-                {
+                match claim.acknowledge(pool).await {
                     Ok(outcome) => {
                         delivered += 1;
                         tracing::info!(
@@ -4422,6 +4432,14 @@ mod owner_followup_tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (addr, server)
+    }
+
+    async fn deliver_owner_followup_round(
+        forum: &ForumClient,
+        request: &OwnerFollowupRequest,
+        request_key: &str,
+    ) -> Result<(), FollowupAttemptFailure> {
+        post_owner_followup_round(forum, request, request_key, None).await
     }
 
     #[test]
