@@ -147,6 +147,7 @@ load_provenance() {
   migration_max="$(jq -r '.migrationMaxVersion' "$dir/provenance.json")"
   migration_digest="$(jq -r '.migrationBundleDigest' "$dir/provenance.json")"
 
+  [[ "$(jq -r '.sourceSha' "$dir/provenance.json")" == "$sha" ]] || fail "provenance sourceSha mismatch"
   [[ "$tree_state" == "clean" ]] || fail "provenance.treeState != clean: $tree_state"
   [[ "$artifact_sha256" =~ ^[0-9a-f]{64}$ ]] || fail "provenance.artifactSha256 非法: $artifact_sha256"
   [[ "$built_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || fail "provenance.builtAt 非法: $built_at"
@@ -517,6 +518,29 @@ deploy() {
   migration_digest="$(jq -r '.migrationBundleDigest' <<<"$provenance")"
   deployed_at="$(now_iso)"
 
+  # A schema-only local rebuild cannot replace a sealed-wake consumer.
+  # Check the exact migration history and reviewed mainline before any live write.
+  local reuse_catalog=0 installed_catalog retained_catalog=""
+  if [[ -f "$LEDGER" ]]; then
+    retained_catalog="$(jq -rs '.[-1] | if (.migrationMaxVersion | tonumber? // 0) >= 54 then .migrationBundleDigest // "invalid" else "" end' "$LEDGER")"
+  fi
+  if [[ -n "$retained_catalog" || -f "$SERVICE_DIR/migrations/0054_sealed_wake.sql" ]]; then
+    [[ -f "$SERVICE_DIR/migrations/0054_sealed_wake.sql" && ! -L "$SERVICE_DIR/migrations" ]] \
+      || fail "installed sealed-wake catalog missing"
+    installed_catalog="$(migration_bundle_digest "$SERVICE_DIR")"
+    [[ -n "$retained_catalog" && "$installed_catalog" == "$retained_catalog" ]] \
+      || fail "sealed-wake catalog differs from latest deployment"
+    "$GIT" -C "$REPO_ROOT" merge-base --is-ancestor "$sha" refs/remotes/origin/main \
+      || fail "sealed-wake rollback requires an origin/main commit"
+    "$GIT" -C "$REPO_ROOT" cat-file -e "$sha:src/store/postgres/workflow_instance_repository/sealed_wake/enqueue.rs" \
+      || fail "missing sealed-wake runtime"
+    local migration
+    for migration in "$SERVICE_DIR"/migrations/*.sql; do
+      cmp -s "$migration" "$dir/migrations/${migration##*/}" || fail "installed migration not retained"
+    done
+    if [[ "$installed_catalog" == "$migration_digest" ]]; then reuse_catalog=1; fi
+  fi
+
   # 3) 备份当前 binary + migrations（记录 previousArtifactSha256）
   previous_sha256=""
   if [[ -f "$SERVICE_DIR/$BINARY" ]]; then
@@ -532,8 +556,10 @@ deploy() {
 
   # 4) 安装新 binary + exact migrations bundle（不可分割）
   install -m 0755 "$dir/$BINARY" "$SERVICE_DIR/$BINARY"
-  rm -rf "$SERVICE_DIR/migrations"
-  cp -r "$dir/migrations" "$SERVICE_DIR/migrations"
+  if [[ "$reuse_catalog" == 0 ]]; then
+    rm -rf "$SERVICE_DIR/migrations"
+    cp -r "$dir/migrations" "$SERVICE_DIR/migrations"
+  fi
 
   local installed_sha256 deployed_max deployed_digest
   installed_sha256="$("$SHASUM" -a 256 "$SERVICE_DIR/$BINARY" | awk '{print $1}')"
