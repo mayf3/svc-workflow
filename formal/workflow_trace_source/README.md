@@ -29,11 +29,22 @@ cargo test --locked --features wti-isolated --lib -- 'wti::' 'application::trace
   bytes, its applied history, actual catalog and grants. The 0053 credit
   insert is captured and paired even though the Rust writer has no SQL
   statement for it.
-- `reviewed.json` records the reviewed detector inputs, including the private
-  PG16 adapter shared with Auth, and counts of static native SQL write sites
-  by table and operation. These counts only flag changes for review. Comments,
+- The managed file inventory is enumerated independently of `reviewed.json`.
+  It includes the entire `src/wti/`, `src/application/trace_admission/` and
+  `tests/fixtures/wti-pg16/` trees, the feature, module and binary seams,
+  and Rust files referring to the isolation feature or admission API.
+  Added, missing and changed files require a review. Static SQL write sites
+  in Rust are counted by table and operation, separately for `src/wti/`.
+  These counts only flag changes for review. Comments,
   formatting and generated SQL can make static counts ambiguous. The runtime
   fence and independent denominator remain required.
+- The IPC approval, authenticated and bound creation, admission decision,
+  reservation, payload classification and native execution call sites are
+  checked in source order. Controls remove `authorize_create`, turn off its
+  branch, sever pinning or deny the authority binding. Checks precede file
+  digest comparison. CI also requires named admission and serial-profile
+  tests to run successfully. These checks pin the reviewed implementation.
+  They cannot prove control flow or actual execution of the joint service.
 - For any mismatch, review the new operations, including triggers, against
   the accepted scope. Document the disposition, exercise at least one
   success and one refusal, and review the corresponding producer, projection,

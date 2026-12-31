@@ -149,10 +149,18 @@ jobs:
           cargo test --locked --features wti-isolated --lib -- \
             'wti::' 'application::trace_admission::tests' --test-threads=1 | tee "$log"
           for case_name in \
-            storage::tests::source_bytes_and_version_are_reviewed \
-            verify::birth_tests::custody_is_a_creation_only_exact_native_row \
-            database::checks::applied_catalog_guards_are_observed_independently \
-            database::checks::native_commit_order_and_bidirectional_witness
+            application::trace_admission::tests::only_exact_handoff_can_request_a_reservation \
+            application::trace_admission::tests::no_loss_of_protection_evidence_can_fall_through_to_native \
+            application::trace_admission::tests::replay_never_grants_a_second_reservation \
+            application::trace_admission::tests::unknown_denied_or_stale_writer_authority_stops_selected_creates \
+            application::trace_admission::tests::exact_native_commitment_prevents_rebinding_or_false_replay \
+            wti::serial::tests::control_rejects_unknown_fields_missing_bindings_and_expiry \
+            wti::serial::tests::measured_binding_agrees_with_an_independent_control_commitment \
+            wti::serial::tests::author_review_requires_two_distinct_registered_actors_and_no_extra_grants \
+            wti::storage::tests::source_bytes_and_version_are_reviewed \
+            wti::verify::birth_tests::custody_is_a_creation_only_exact_native_row \
+            wti::database::checks::applied_catalog_guards_are_observed_independently \
+            wti::database::checks::native_commit_order_and_bidirectional_witness
           do
-            grep -Fxq "test wti::$case_name ... ok" "$log"
+            grep -Fxq "test $case_name ... ok" "$log"
           done
