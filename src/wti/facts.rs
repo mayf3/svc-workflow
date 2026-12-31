@@ -151,12 +151,22 @@ impl<'a> Writer<'a> {
     FROM workflow_definition_versions v WHERE definition_version_id=$1").bind(ver).fetch_one(&mut **tx).await?;
         let ctx:Value=sqlx::query_scalar("SELECT to_jsonb(c) FROM workflow_context_revisions c WHERE context_revision_id=$1 AND workflow_instance_id=$2")
       .bind(context).bind(instance).fetch_one(&mut **tx).await?;
-        let objects = vec![
+        let mut objects = vec![
             obj("EVENT", event, expiry)?,
             obj("INSTANCE", &instance_row, expiry)?,
             obj("DEFINITION", &graph, expiry)?,
             obj("CONTEXT", &ctx, expiry)?,
         ];
+        if event["event_type"] == "INSTANCE_CREATED" {
+            ensure!(event["event_sequence"] == 1);
+            let row: Value = sqlx::query_scalar(
+                "SELECT to_jsonb(c) FROM workflow_custody_credit c WHERE workflow_instance_id=$1",
+            )
+            .bind(instance)
+            .fetch_one(&mut **tx)
+            .await?;
+            objects.push(obj("CUSTODY_BIRTH", &row, expiry)?);
+        }
         let e = self
             .add(
                 tx,

@@ -8,9 +8,13 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[path = "pg16_lab.rs"]
+mod pg16_lab;
+
 struct Cluster {
     dir: TempDir,
     bin: PathBuf,
+    lab: bool,
 }
 impl Cluster {
     fn tool(&self, name: &str) -> Command {
@@ -24,6 +28,18 @@ impl Cluster {
         c
     }
     fn start() -> Result<Self> {
+        if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--isolated-pg16")) {
+            let dir = tempfile::Builder::new()
+                .prefix("wti-svc-")
+                .tempdir_in("/tmp")?;
+            let cluster = Self {
+                dir,
+                bin: PathBuf::new(),
+                lab: true,
+            };
+            pg16_lab::start(cluster.dir.path())?;
+            return Ok(cluster);
+        }
         let bin = [
             "/opt/homebrew/opt/postgresql@16/bin",
             "/usr/lib/postgresql/16/bin",
@@ -38,6 +54,7 @@ impl Cluster {
                 .prefix("wti-svc-")
                 .tempdir_in("/tmp")?,
             bin,
+            lab: false,
         };
         ensure!(
             cluster
@@ -82,6 +99,10 @@ impl Cluster {
 }
 impl Drop for Cluster {
     fn drop(&mut self) {
+        if self.lab {
+            let _ = pg16_lab::stop(self.dir.path());
+            return;
+        }
         if self.dir.path().join("data/postmaster.pid").exists() {
             let _ = self
                 .tool("pg_ctl")
@@ -101,7 +122,10 @@ pub(super) struct Db {
     pub domain: Uuid,
     pub version: Uuid,
     pub transitions: Vec<Uuid>,
+    pub definition_digest: Option<String>,
+    pub definition_key: Option<String>,
     pub catalog: Value,
+    pub trigger_digest: String,
     _cluster: Cluster,
 }
 pub const PRODUCERS: &[(&str, &[&str])] = &[
@@ -123,6 +147,21 @@ pub const PRODUCERS: &[(&str, &[&str])] = &[
     ("recovery", &["SVC_DECISION"]),
 ];
 impl Db {
+    pub(super) fn checked_stop(&mut self) -> Result<()> {
+        if self._cluster.lab {
+            pg16_lab::stop(self._cluster.dir.path())?;
+            self._cluster.lab = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_cluster(&self) -> Result<()> {
+        if self._cluster.lab {
+            pg16_lab::verify(self._cluster.dir.path())?;
+        }
+        Ok(())
+    }
+
     /// A stop is durable even when the hold cannot be reconciled. Record
     /// completion only after taking the exclusive barrier and proving drain.
     pub async fn revoke(&self) -> Result<Value> {
@@ -147,26 +186,47 @@ impl Db {
         tx.commit().await?;
         Ok(json!({"isolated":true,"inFlight":0}))
     }
+    #[cfg(test)]
     pub async fn new(cfg: &Boot, expiry: i64) -> Result<Self> {
+        Self::initialize(cfg, expiry, None).await
+    }
+
+    pub async fn initialize(
+        cfg: &Boot,
+        expiry: i64,
+        admission: Option<&crate::auth::admission::AdmissionClient>,
+    ) -> Result<Self> {
         let cluster = Cluster::start()?;
         let admin = cluster.pool("wti_setup").await?;
         let migrator =
             sqlx::migrate::Migrator::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"))
                 .await?;
+        storage::review_sources(&migrator)?;
         migrator.run(&admin).await?;
-        let ver: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-            .fetch_one(&admin)
-            .await?;
-        // 0050 adds a grant generation to technical routing, outside the
-        // isolated producer set. Keep an independent, fail-closed version pin.
-        ensure!(ver == 50, "unreviewed storage version");
         let mut tx = admin.begin().await?;
+        storage::applied(&mut tx).await?;
         let domain = Uuid::new_v4();
         let version = Uuid::new_v4();
         let transitions = seed(&mut tx, cfg, domain, version).await?;
+        let definition_digest = if cfg.serial() {
+            // Only the private setup connection exists at this point. Leave
+            // the draft inert until native graph and identity admission pass.
+            tx.commit().await?;
+            let published =
+                serial::publish(&admin, cfg, version, admission.context("admission")?).await?;
+            tx = admin.begin().await?;
+            Some(published)
+        } else {
+            None
+        };
+        let definition_key = match &definition_digest {
+            Some(digest) => Some(serial::published_key(&mut tx, domain, version, digest).await?),
+            None => None,
+        };
         sqlx::raw_sql(include_str!("schema.sql"))
             .execute(&mut *tx)
             .await?;
+        let trigger_digest = storage::inspect(&mut tx).await?;
         let mut producers = vec![];
         for (role, kinds) in PRODUCERS {
             let stream = format!("svc-{domain}-{role}");
@@ -176,8 +236,7 @@ impl Db {
                 .await?;
             producers.push(json!({"routeId":format!("svc/isolated/v1/{role}"),"streamId":stream,"writerEpoch":"1","allowedFactKinds":kinds}));
         }
-        let catalog =
-            json!({"version":"1","sourceVersion":"1","policyVersion":"1","producers":producers});
+        let catalog = json!({"version":"1","sourceVersion":storage::SOURCE_VERSION,"policyVersion":"1","producers":producers});
         sqlx::query("INSERT INTO wti.policy(domain_id,version_id,actor,scope_digest,catalog,valid_until,
     principal_scope,field_classes,permissions,policy_version,valid_from,verifier,verifier_permissions,rule_version)
     VALUES($1,$2,$3,$4,$5,$6,$7,ARRAY['CONTROLLED'],ARRAY['projection','raw'],1,$8,'wti_verify',ARRAY['verify'],1)")
@@ -195,7 +254,10 @@ impl Db {
             domain,
             version,
             transitions,
+            definition_digest,
+            definition_key,
             catalog,
+            trigger_digest,
             _cluster: cluster,
         })
     }
@@ -221,7 +283,10 @@ async fn seed(
     .bind(domain)
     .execute(&mut **tx)
     .await?;
-    for name in ["source", "creator", "scheduler", "assignee", "assignee2"] {
+    for name in ["source", "creator", "scheduler"]
+        .into_iter()
+        .chain(cfg.assignees().iter().copied())
+    {
         let Some(c) = cfg.clients.get(name) else {
             continue;
         };
@@ -240,18 +305,19 @@ async fn seed(
  VALUES($1,$2,1,'DRAFT',3)").bind(version).bind(def).execute(&mut **tx).await?;
     let mut nodes = vec![];
     let mut transitions = vec![];
-    for name in ["assignee", "assignee2"] {
-        let Some(c) = cfg.clients.get(name) else {
-            continue;
-        };
+    for (i, name) in cfg.task_owners().iter().copied().enumerate() {
+        let c = cfg.clients.get(name).context("missing task assignee")?;
+        let key = if cfg.serial() { serial::NODES[i] } else { name };
         let node = Uuid::new_v4();
-        sqlx::query("INSERT INTO workflow_node_definitions(node_id,definition_version_id,node_key,display_name,order_index,node_type,assignee_ref_type,fixed_principal_id)
-  VALUES($1,$2,$3,$3,$4,'TASK','FIXED_PRINCIPAL',$5)").bind(node).bind(version).bind(name).bind(nodes.len() as i32).bind(c.principal_id).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO workflow_node_definitions(node_id,definition_version_id,node_key,display_name,order_index,node_type,assignee_ref_type,fixed_principal_id,metadata)
+  VALUES($1,$2,$3,$3,$4,'TASK','FIXED_PRINCIPAL',$5,$6)").bind(node).bind(version).bind(key).bind(nodes.len() as i32)
+            .bind(c.principal_id).bind(cfg.task_metadata(key)).execute(&mut **tx).await?;
         nodes.push(node);
     }
     let terminal = Uuid::new_v4();
     sqlx::query("INSERT INTO workflow_node_definitions(node_id,definition_version_id,node_key,display_name,order_index,node_type)
- VALUES($1,$2,'done','Done',$3,'TERMINAL')").bind(terminal).bind(version).bind(nodes.len() as i32).execute(&mut **tx).await?;
+ VALUES($1,$2,$4,$5,$3,'TERMINAL')").bind(terminal).bind(version).bind(nodes.len() as i32)
+        .bind(if cfg.serial() {"checked"} else {"done"}).bind(if cfg.serial() {"Checked"} else {"Done"}).execute(&mut **tx).await?;
     nodes.push(terminal);
     for (i, pair) in nodes.windows(2).enumerate() {
         let edge = Uuid::new_v4();
@@ -260,7 +326,11 @@ async fn seed(
         sqlx::query("UPDATE workflow_node_definitions SET primary_advance_transition_id=$1 WHERE node_id=$2").bind(edge).bind(pair[0]).execute(&mut **tx).await?;
         transitions.push(edge);
     }
-    sqlx::query("UPDATE workflow_definition_versions SET version_status='PUBLISHED' WHERE definition_version_id=$1").bind(version).execute(&mut **tx).await?;
+    if cfg.serial() {
+        serial::branches(tx, version, &nodes, &mut transitions).await?;
+    } else {
+        sqlx::query("UPDATE workflow_definition_versions SET version_status='PUBLISHED' WHERE definition_version_id=$1").bind(version).execute(&mut **tx).await?;
+    }
     Ok(transitions)
 }
 
@@ -294,6 +364,7 @@ pub(super) fn fixture() -> Boot {
     c.agent_id = Some("agt_reader".into());
     Boot {
         op: "boot".into(),
+        fixture: serial::Fixture::default(),
         transport_case: retry::TransportCase::default(),
         parent_pid: 0,
         clients,

@@ -188,7 +188,7 @@ pub async fn run() -> Result<()> {
         let cfg = serde_json::from_value(line(&mut ctrl).await?)?;
         Service::boot(cfg).await
     };
-    let svc = match timeout(Duration::from_secs(60), startup).await? {
+    let mut svc = match timeout(Duration::from_secs(60), startup).await? {
         Ok(v) => v,
         Err(e) => {
             diagnostic("startup", &e);
@@ -207,9 +207,16 @@ pub async fn run() -> Result<()> {
         };
         if is_ctrl {
             let c = timeout(Duration::from_secs(5), line(&mut ctrl)).await??;
-            fields(&c, "op")?;
             let op = text(&c["op"])?;
+            if op == "pin" && svc.cfg.serial() {
+                let ok = svc.pin_creation(&c).is_ok();
+                control(ctrl.get_mut(), &json!({"op":"pin","ok":ok})).await?;
+                ensure!(ok, "CONFLICT");
+                continue;
+            }
+            fields(&c, "op")?;
             if op == "stop" {
+                svc.db.checked_stop()?;
                 drop(svc);
                 control(ctrl.get_mut(), &json!({"ok":true,"op":"stop"})).await?;
                 return Ok(());
@@ -218,6 +225,7 @@ pub async fn run() -> Result<()> {
             // summary nor an ordinary page may escape an unresolved hold.
             let mut guard = None;
             let result = if matches!(op, "verify" | "drain") {
+                svc.db.verify_cluster()?;
                 let mut tx = svc.db.reader.begin().await?;
                 sqlx::query("SELECT pg_advisory_xact_lock_shared(471149)")
                     .execute(&mut *tx)

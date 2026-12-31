@@ -22,7 +22,9 @@ mod ingress;
 mod ipc;
 mod outbox;
 mod retry;
+mod serial;
 mod snapshot;
+mod storage;
 mod wire;
 pub use ipc::run;
 
@@ -38,6 +40,8 @@ struct Client {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Boot {
     op: String,
+    #[serde(default)]
+    fixture: serial::Fixture,
     #[serde(default)]
     transport_case: retry::TransportCase,
     parent_pid: i32,
@@ -78,6 +82,9 @@ impl Boot {
         }
         ensure!(self.purpose == "workflow-debug" && self.recipient == "managed-reader");
         if self.transport_case == retry::TransportCase::FirstTransition {
+            // The single-pair transport fault expects just one actual
+            // mutation by the author. This profile has four or more.
+            ensure!(self.fixture != serial::Fixture::AuthorReview);
             ensure!(self.clients.contains_key("assignee2"));
         }
         uuid(&self.run_id)?;
@@ -108,16 +115,14 @@ impl Boot {
             "reader",
             "source",
             "creator",
-            "assignee",
             "scheduler",
             "forum",
             "kick",
             "admission",
-            "assignee2",
-        ] {
-            if role == "assignee2" && !self.clients.contains_key(role) {
-                continue;
-            }
+        ]
+        .into_iter()
+        .chain(self.assignees().iter().copied())
+        {
             let c = self.clients.get(role).context("missing principal")?;
             ensure!(
                 !c.principal_id.is_nil()
@@ -214,6 +219,7 @@ async fn authenticate(v: &JwksVerifier, bearer: &str, client: &Client, scope: &s
 }
 struct Service {
     cfg: Boot,
+    pin: std::sync::OnceLock<serial::Approval>,
     db: database::Db,
     vault: Arc<Vault>,
     jwks: JwksVerifier,
@@ -266,10 +272,12 @@ impl Service {
             core_tls,
         )
         .map_err(|_| anyhow!("admission"))?;
-        let db = database::Db::new(&cfg, expiry).await?;
+        let db = database::Db::initialize(&cfg, expiry, Some(&admission)).await?;
         let vault = Arc::new(Vault::new()?);
         let worker = outbox::worker(&mut cfg, &db, vault.clone(), auth_tls).await?;
+        use crate::store::postgres::workflow_instance_repository::human_work_items::MaterialAuthority;
         let state = AppState {
+            work_item_authority: MaterialAuthority::paired(None, None),
             pool: db.business.clone(),
             workflow_policy_actor_principal_id: None,
             query_service:
@@ -284,6 +292,7 @@ impl Service {
         };
         Ok(Self {
             cfg,
+            pin: std::sync::OnceLock::new(),
             db,
             vault,
             jwks,
@@ -297,9 +306,21 @@ impl Service {
         })
     }
     fn ready(&self) -> Value {
-        json!({"op":"ready","ok":true,"domainId":self.db.domain,"definitionVersionId":self.db.version,
+        let mut ready = json!({"op":"ready","ok":true,"domainId":self.db.domain,"definitionVersionId":self.db.version,
  "transitionDefinitionIds":self.db.transitions,"executionClass":"BUSINESS","catalog":self.db.catalog,"policyVersion":"1",
- "svcKeys":{"RESPONSE":self.response.public(),"CANDIDATE":self.candidate.public(),"SEAL":self.seal.public()}})
+ "svcKeys":{"RESPONSE":self.response.public(),"CANDIDATE":self.candidate.public(),"SEAL":self.seal.public()}});
+        if self.cfg.serial() {
+            ready["fixture"] = json!(if self.cfg.fixture == serial::Fixture::AuthorReview {
+                "AuthorReview"
+            } else {
+                "SerialFive"
+            });
+            ready["definitionDigest"] = json!(self.db.definition_digest);
+            if self.cfg.fixture == serial::Fixture::AuthorReview {
+                ready["definitionKey"] = json!(self.db.definition_key);
+            }
+        }
+        ready
     }
     fn root(&self, instance: Uuid) -> Value {
         json!([self.cfg.tenant_id, self.cfg.environment_id, instance, "1"])

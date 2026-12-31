@@ -194,3 +194,37 @@ async fn successful_revocation_occurs_after_publication_guard_is_clear() -> Resu
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn applied_catalog_guards_are_observed_independently() -> Result<()> {
+    let db = Db::new(&fixture(), now() + 120_000).await?;
+    assert_eq!(db.catalog["sourceVersion"], "2");
+    let mut read = db.verify.begin().await?;
+    storage::applied(&mut read).await?;
+    assert_eq!(storage::inspect(&mut read).await?, db.trigger_digest);
+    read.rollback().await?;
+    let owner = db._cluster.pool("wti_setup").await?;
+    for sql in [
+        "CREATE TABLE unexpected_writer(id uuid)",
+        "ALTER TABLE workflow_instances DISABLE TRIGGER custody_on_birth",
+        "ALTER TABLE workflow_custody_credit DISABLE TRIGGER wti_capture",
+        "ALTER TABLE workflow_acceptances DISABLE TRIGGER wti_fence",
+        "DROP TRIGGER require_birth ON wti.delta",
+        "GRANT UPDATE ON workflow_custody_credit TO wti_business",
+        "GRANT INSERT ON workflow_acceptances TO wti_business",
+        "GRANT UPDATE ON workflow_human_work_item_commands TO wti_worker",
+        "GRANT DELETE ON workflow_events TO wti_append",
+    ] {
+        let mut tx = owner.begin().await?;
+        sqlx::query(sql).execute(&mut *tx).await?;
+        assert!(storage::inspect(&mut tx).await.is_err(), "{sql}");
+        tx.rollback().await?;
+    }
+    let mut tx = owner.begin().await?;
+    sqlx::query("DROP TRIGGER custody_signed ON workflow_human_work_item_commands")
+        .execute(&mut *tx)
+        .await?;
+    assert_ne!(storage::inspect(&mut tx).await?, db.trigger_digest);
+    tx.rollback().await?;
+    Ok(())
+}

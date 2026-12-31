@@ -23,15 +23,23 @@ struct ContextInput {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Transition {
+struct Transition<T = Submission> {
     transition_definition_id: Uuid,
     expected_workflow_state_version: i32,
-    submission_payload: Submission,
+    submission_payload: T,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Submission {
     result: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SyntheticReturn {
+    root_cause_node_visit_id: Uuid,
+    reason_code: String,
+    reason: String,
 }
 
 pub fn input(
@@ -53,8 +61,20 @@ pub fn input(
                 && matches!(v.context_payload.title.as_str(), "wti" | "demo" | "wti-alt")
         });
     }
+    // Only the eleven-edge synthetic profile has a RETURN. Native
+    // transition validation independently checks exact visit ownership.
+    if transitions.len() == 11 {
+        if let Ok(v) = serde_json::from_slice::<Transition<SyntheticReturn>>(data) {
+            return v.transition_definition_id == transitions[5]
+                && v.expected_workflow_state_version >= 5
+                && !v.submission_payload.root_cause_node_visit_id.is_nil()
+                && v.submission_payload.reason_code == "NEEDS_REVISION"
+                && v.submission_payload.reason == "synthetic review";
+        }
+    }
     serde_json::from_slice::<Transition>(data).is_ok_and(|v| {
         transitions.contains(&v.transition_definition_id)
+            && (transitions.len() != 11 || v.transition_definition_id != transitions[5])
             && v.expected_workflow_state_version >= 1
             && matches!(v.submission_payload.result.as_str(), "ok" | "ok-alt")
     })

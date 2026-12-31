@@ -14,7 +14,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA wti TO wti_append,wti_verify,wti_reader,wti_peer,wti_custodian;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO wti_business,wti_worker,wti_verify;
 GRANT SELECT ON principals,domains,domain_role_bindings,workflow_instances,workflow_definition_versions TO wti_reader;
-GRANT SELECT ON workflow_events,workflow_instances,workflow_forum_bindings,workflow_outbox,
+GRANT SELECT ON workflow_custody_credit,workflow_events,workflow_instances,workflow_forum_bindings,workflow_outbox,
  workflow_definition_versions,workflow_node_definitions,workflow_transition_definitions,
  workflow_command_receipts,workflow_activations,workflow_activation_closures,
  workflow_node_visits,workflow_submissions,workflow_context_revisions TO wti_append;
@@ -159,6 +159,13 @@ BEGIN
        OR (d->>'definition_version_id')::uuid<>p.version_id OR (d->>'created_by_principal_id')::uuid<>a
        THEN RAISE EXCEPTION 'unapproved root'; END IF;
       UPDATE wti.policy SET instance=k;
+   ELSIF TG_TABLE_NAME='workflow_custody_credit' THEN
+      -- 0053 fires inside the instance INSERT. Do not depend on the order
+      -- of its deferred row events. Check both sides at the end of the tx.
+      IF TG_OP<>'INSERT' OR d IS DISTINCT FROM jsonb_build_object(
+          'workflow_instance_id',k,'remaining',2,'human_reset_at',null,
+          'resumed_visit_id',null,'resumed_at',null)
+      THEN RAISE EXCEPTION 'unregistered credit change'; END IF;
    ELSIF d ? 'workflow_instance_id' AND p.instance IS DISTINCT FROM (d->>'workflow_instance_id')::uuid
      THEN RAISE EXCEPTION 'wrong root';
    END IF;
@@ -182,10 +189,36 @@ BEGIN
  RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION wti.capture() FROM PUBLIC;
+
+-- This trigger is enqueued by the deferred native captures, after the
+-- original writes. A missing native trigger must not yield a partial birth.
+CREATE FUNCTION wti.require_birth() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+ SET search_path=pg_catalog,wti AS $$
+BEGIN
+ IF NOT EXISTS(
+   SELECT FROM wti.delta i
+   JOIN wti.delta c USING(launch,tx,native_key)
+   JOIN wti.consumption u USING(launch,tx)
+   JOIN public.workflow_events e ON e.workflow_instance_id=i.native_key
+   JOIN wti.delta ev ON ev.native_key=e.event_id AND ev.tx=i.tx AND ev.launch=i.launch
+   JOIN wti.policy p ON p.instance=i.native_key
+   WHERE i.native_table='workflow_instances' AND c.native_table='workflow_custody_credit'
+     AND ev.native_table='workflow_events' AND e.event_sequence=1 AND e.event_type='INSTANCE_CREATED'
+     AND i.operation='INSERT' AND c.operation='INSERT' AND ev.operation='INSERT'
+     AND i.native_key=NEW.native_key AND i.launch=NEW.launch AND i.tx=NEW.tx)
+ THEN RAISE EXCEPTION 'unpaired instance birth'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION wti.require_birth() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER require_birth AFTER INSERT ON wti.delta
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ WHEN (NEW.operation='INSERT' AND NEW.native_table IN ('workflow_instances','workflow_custody_credit'))
+ EXECUTE FUNCTION wti.require_birth();
 DO $$ DECLARE t record; keyname text; BEGIN
  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
    keyname=CASE t.tablename
     WHEN 'workflow_instances' THEN 'workflow_instance_id'
+    WHEN 'workflow_custody_credit' THEN 'workflow_instance_id'
     WHEN 'workflow_m5_epochs' THEN 'domain_id'
     WHEN 'workflow_context_revisions' THEN 'context_revision_id'
     WHEN 'workflow_node_visits' THEN 'node_visit_id'
@@ -206,7 +239,9 @@ DO $$ DECLARE t record; keyname text; BEGIN
      EXECUTE format('CREATE TRIGGER wti_fence AFTER INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION wti.capture()',t.tablename);
    END IF;
    -- PostgreSQL requires UPDATE privilege even for SELECT ... FOR SHARE.
-   EXECUTE format('GRANT UPDATE ON public.%I TO wti_business',t.tablename);
+   IF t.tablename<>'workflow_custody_credit' THEN
+     EXECUTE format('GRANT UPDATE ON public.%I TO wti_business',t.tablename);
+   END IF;
  END LOOP;
 END $$;
 GRANT UPDATE ON workflow_outbox,workflow_forum_bindings TO wti_worker;

@@ -122,3 +122,45 @@ jobs:
           path: ${{ runner.temp }}/native-liveness
           if-no-files-found: ignore
           retention-days: 30
+
+  workflow-trace-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Reject WTI source, schema and custody coverage drift
+        run: python3 -IB formal/workflow_trace_source/verify.py
+      - name: Build the default and isolated entrypoints separately
+        run: |
+          cargo check --locked --bin svc-workflow
+          cargo build --locked --features wti-isolated --bin wti-svc-isolated
+      - name: Reconcile native PG16 and isolated source guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x /usr/lib/postgresql/16/bin/initdb
+          log="$RUNNER_TEMP/wti-source.log"
+          cargo test --locked --features wti-isolated --lib -- \
+            'wti::' 'application::trace_admission::tests' --test-threads=1 | tee "$log"
+          for case_name in \
+            application::trace_admission::tests::only_exact_handoff_can_request_a_reservation \
+            application::trace_admission::tests::no_loss_of_protection_evidence_can_fall_through_to_native \
+            application::trace_admission::tests::replay_never_grants_a_second_reservation \
+            application::trace_admission::tests::unknown_denied_or_stale_writer_authority_stops_selected_creates \
+            application::trace_admission::tests::exact_native_commitment_prevents_rebinding_or_false_replay \
+            wti::serial::tests::control_rejects_unknown_fields_missing_bindings_and_expiry \
+            wti::serial::tests::measured_binding_agrees_with_an_independent_control_commitment \
+            wti::serial::tests::author_review_requires_two_distinct_registered_actors_and_no_extra_grants \
+            wti::storage::tests::source_bytes_and_version_are_reviewed \
+            wti::verify::birth_tests::custody_is_a_creation_only_exact_native_row \
+            wti::database::checks::applied_catalog_guards_are_observed_independently \
+            wti::database::checks::native_commit_order_and_bidirectional_witness
+          do
+            grep -Fxq "test $case_name ... ok" "$log"
+          done
