@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "requirementSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "planSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "traceEvidenceSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "required": ["requirementSha256", "planSha256", "traceEvidenceSha256"]
+}
